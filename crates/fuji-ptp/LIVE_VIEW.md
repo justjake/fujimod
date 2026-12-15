@@ -16,14 +16,23 @@ stores, verifies the selected object's identity after reading, and returns a
 existing API. A handle carries no timestamp.
 The SDK checks JPEG boundary markers and reported length. This API does not implement libgphoto2's alternate fixed preview handle.
 
-Reading never deletes. Call `release_preview(&mut frame, canceled)` explicitly
-when the objects can be released. Tokens belong to their originating tether and most recent read. Either preview
-API invalidates previous tokens on a new read attempt. Stop also invalidates
+On transports that deliver whole replies, use
+`preview_frame_buffered(limits, canceled)` for the same explicit release
+workflow. The transport allocates the replies before these limits can be
+checked. Configure its own memory limits too. Both frame methods keep
+pending stills in the separate capture store accessible through `pending`
+and `save`. Reading a frame never deletes. Call `release_preview(&mut frame, canceled)` explicitly
+when the objects can be released. Tokens belong to their originating tether and most recent read. Any preview
+read invalidates previous tokens when it requests the handle list.
+A canceled or invalid request rejected before I/O leaves the token usable. Stop also invalidates
 tokens, even if termination fails. Release before another read or stop.
 All pending identities are checked before any deletion and each is rechecked
 immediately before deletion. Successful releases are removed from the token.
-Cancellation or failure retains remaining release obligations. A failed delete
-may have reached the camera. Reconnect and examine the current state before retrying. Identity checks cannot detect reuse with
+Cancellation or a busy response leaves the remaining objects available for
+retry. A changed identity or an invalid handle response revokes the entire
+token, even if a later frame has identical metadata. Read a fresh frame
+before releasing anything else. If a delete response is lost, reconnect
+and inspect the current state before retrying. Identity checks cannot detect reuse with
 identical metadata or prevent a camera-side change between check and delete.
 Dropping a token performs no I/O. Debug exposes only lengths and counts.
 

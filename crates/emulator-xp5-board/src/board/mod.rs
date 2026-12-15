@@ -25,6 +25,7 @@ pub mod sd;
 pub mod serial;
 pub mod uart;
 pub mod usb;
+pub mod wifi;
 
 pub struct Companion {
     pub pins: mailbox::Pins,
@@ -146,6 +147,7 @@ fn register_with_resources(
             )?;
         }
         "sdhci" => sd::register(bus, window, &mut resources.sd, &resources.pins)?,
+        "sdh30-sdio" => wifi::register(bus, window)?,
         "sdhci-uhs2" => sd::register_uhs2(bus, window, &resources.sd)?,
         "boot-control" => {
             if window.base != 0xff90e000 || window.size != 4 {

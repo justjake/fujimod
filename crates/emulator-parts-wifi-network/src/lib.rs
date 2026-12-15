@@ -5,3 +5,4 @@ pub mod pc;
 pub mod phone;
 pub mod phone_tcp;
 pub mod virtual_network;
+pub mod wpa2;

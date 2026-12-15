@@ -22,7 +22,7 @@ runs:
     # restore itself can be rate limited (HTTP 429), which sends every tool back
     # to GitHub, so it gets a retry budget, and a failed install runs once more
     # without the partial downloads. Tools that installed are kept.
-    - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+    - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
       id: mise
       continue-on-error: true
       with:
@@ -36,7 +36,7 @@ runs:
       run: |
         rm -rf ~/.local/share/mise/downloads ~/.cache/mise/invocation-downloads
         sleep 30
-    - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+    - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
       if: steps.mise.outcome == 'failure'
       with:
         version: 2026.9.15

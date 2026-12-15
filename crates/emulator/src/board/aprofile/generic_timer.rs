@@ -23,7 +23,7 @@ impl Clock {
             self.ticks_per_second,
         )
     }
-    fn at_count(self, count: u64) -> Result<u64, String> {
+    pub(super) fn at_count(self, count: u64) -> Result<u64, String> {
         self.validate()?;
         if let Some(product) = count.checked_mul(self.ticks_per_second) {
             return Ok(product.div_ceil(self.counter_hz));

@@ -14,7 +14,7 @@ use crate::{
     FirmwareChoice, Library, LibraryError, Stage, StateDir, flash,
     library::{FirmwareFiles, processor_name},
 };
-use fujimod_catalog::reference::StorageSlotId;
+use fujimod_catalog::{rec_readiness::RecReadiness, reference::StorageSlotId};
 use fujimod_catalog_configuration::{RunCpuBackend, RunEngine, RunInputs};
 use fujimod_catalog_controls::{BootCombination, BootMode, PhysicalControls};
 use fujimod_catalog_remote::{Facts, Selection};
@@ -480,12 +480,16 @@ impl Opened {
         if self.holds_applied {
             return Ok(());
         }
-        hold_boot_inputs(
-            &mut self.camera.session,
-            &self.holds.resolved,
-            &self.holds.holds,
-            self.holds.ticks_per_second,
-        )?;
+        self.holds.apply(&mut self.camera.session)?;
+        // The cable stays in after the holds are released, as on the camera.
+        if self.holds.usb {
+            self.camera.usb_cable(true).map_err(|error| {
+                OpenError::at(
+                    Stage::BootRom,
+                    format!("the power-on combination needs the USB cable: {error}"),
+                )
+            })?;
+        }
         self.holds_applied = true;
         Ok(())
     }
@@ -567,6 +571,10 @@ impl Opened {
 pub struct BootHolds {
     resolved: Arc<ResolvedConfiguration>,
     holds: Vec<fujimod_catalog_controls::BootHold>,
+    /// Only a panel we installed before calibration needs replacement at REC.
+    provisional_panel: bool,
+    /// Whether the start plugs the USB cable in before the first instruction.
+    usb: bool,
     ticks_per_second: u64,
 }
 
@@ -576,9 +584,79 @@ impl BootHolds {
         self.holds.iter().map(|hold| hold.id.as_str())
     }
 
+    /// Whether the start has the USB cable plugged in from power-on.
+    pub fn usb(&self) -> bool {
+        self.usb
+    }
+
+    fn connect_provisional(&mut self, session: &mut Session) -> Result<(), OpenError> {
+        // A board can supply its own complete panel, including its contact driver.
+        if session.controls.is_none() {
+            fujimod_emulator_controls::connect_provisional(
+                session,
+                &self.resolved.reference,
+                self.ticks_per_second,
+            )
+            .map_err(|error| OpenError::at(Stage::BootRom, error))?;
+            self.provisional_panel = true;
+        }
+        Ok(())
+    }
+
+    fn apply(&mut self, session: &mut Session) -> Result<(), OpenError> {
+        if !self.holds.is_empty() {
+            self.connect_provisional(session)?;
+        }
+        for hold in &self.holds {
+            let driver = session.contact_driver.as_ref().ok_or_else(|| {
+                OpenError::at(Stage::BootRom, "boot holds need the contact driver")
+            })?;
+            let control = driver
+                .hold_control(&hold.id)
+                .map_err(|error| OpenError::at(Stage::BootRom, error))?;
+            let position = driver
+                .boot_position(&hold.id, hold.stage.as_deref())
+                .map_err(|error| OpenError::at(Stage::BootRom, error))?;
+            session
+                .set_position(&control, &position)
+                .map_err(|error| OpenError::at(Stage::BootRom, error))?;
+        }
+        Ok(())
+    }
+
     /// Release each hold and connect the controls the running firmware loads.
-    pub fn release(&self, session: &mut Session) -> Result<(), OpenError> {
-        finish_boot(session, &self.resolved, &self.holds, self.ticks_per_second)
+    pub fn release(&mut self, session: &mut Session) -> Result<(), OpenError> {
+        for hold in &self.holds {
+            let driver = session
+                .contact_driver
+                .as_ref()
+                .ok_or_else(|| OpenError::at(Stage::Rec, "boot holds lost the contact driver"))?;
+            let control = driver
+                .hold_control(&hold.id)
+                .map_err(|error| OpenError::at(Stage::Rec, error))?;
+            let position = driver
+                .boot_release_position(&hold.id)
+                .map_err(|error| OpenError::at(Stage::Rec, error))?;
+            session
+                .set_position(&control, &position)
+                .map_err(|error| OpenError::at(Stage::Rec, error))?;
+        }
+        let provisional = self
+            .provisional_panel
+            .then(|| (session.controls.take(), session.contact_driver.take()));
+        if let Err(error) = fujimod_emulator_controls::connect(
+            session,
+            &self.resolved.reference,
+            self.ticks_per_second,
+        ) {
+            if let Some((panel, driver)) = provisional {
+                session.controls = panel;
+                session.contact_driver = driver;
+            }
+            return Err(OpenError::at(Stage::Rec, error));
+        }
+        self.provisional_panel = false;
+        Ok(())
     }
 }
 
@@ -698,17 +776,7 @@ pub fn plan(library: &Library, request: &Request) -> Result<Plan, OpenError> {
             "an internal-flash image is modeled for EXR II only, not {processor}"
         )));
     }
-    let observed = match path {
-        StartupPath::Exr2 => resolved
-            .reference
-            .firmware
-            .generated_facts
-            .as_ref()
-            .is_some_and(|facts| facts.observation.is_some()),
-        StartupPath::Xp5 => resolved.reference.rec_readiness.is_some(),
-        StartupPath::Application => false,
-    };
-    let rec_unobserved = (!observed).then(|| {
+    let rec_unobserved = observation(&resolved, path).is_none().then(|| {
         format!(
             "firmware {firmware} declares no REC readiness facts, so the open cannot observe \
              REC; the camera is built and returned before its first instruction"
@@ -847,14 +915,106 @@ fn open_booted(library: &Library, request: Request, plan: Plan) -> Result<Opened
     Ok(opened)
 }
 
-/// The controls a start holds from power-on, from the catalog's boot entry.
-fn boot_holds(
+/// The controls a start holds from power-on and whether its USB cable is
+/// plugged in, from the catalog's boot entry.
+fn boot_combination(
     start: &Start,
     resolved: &ResolvedConfiguration,
-) -> Result<Vec<fujimod_catalog_controls::BootHold>, OpenError> {
+) -> Result<BootCombination, OpenError> {
     match start {
-        Start::Rom | Start::Loader(_) => Ok(Vec::new()),
-        Start::Held { combination } => combination_holds(combination, resolved),
+        Start::Rom | Start::Loader(_) => Ok(BootCombination {
+            usb: None,
+            hold: Vec::new(),
+        }),
+        Start::Held { combination } => held_combination(combination, resolved),
+    }
+}
+
+/// Select the same REC evidence for plans, cold boots, checkpoints and live runs.
+enum Observation<'a> {
+    Exr2,
+    Xp5(&'a RecReadiness),
+}
+
+fn observation(resolved: &ResolvedConfiguration, path: StartupPath) -> Option<Observation<'_>> {
+    match path {
+        StartupPath::Exr2 => resolved
+            .reference
+            .firmware
+            .generated_facts
+            .as_ref()?
+            .observation
+            .as_ref()
+            .map(|_| Observation::Exr2),
+        StartupPath::Xp5 => resolved
+            .reference
+            .rec_readiness
+            .as_ref()
+            .map(Observation::Xp5),
+        StartupPath::Application => None,
+    }
+}
+
+fn observer(resolved: &ResolvedConfiguration) -> Result<Observation<'_>, String> {
+    observation(resolved, boot::startup_path(resolved)?).ok_or_else(|| {
+        format!(
+            "firmware {} declares no REC readiness facts",
+            resolved.reference.firmware.id
+        )
+    })
+}
+
+/// Observe the active firmware's REC state without advancing the guest.
+pub fn status(
+    session: &Session,
+    resolved: &ResolvedConfiguration,
+) -> Result<boot::RecReport, String> {
+    match observer(resolved)? {
+        Observation::Exr2 => boot::status(session),
+        Observation::Xp5(readiness) => boot::xp5_rec::status(session, readiness),
+    }
+}
+
+/// Run an already open camera toward REC without automatically advancing setup.
+/// The report names the stopping condition, including an exhausted budget.
+pub fn run_to_rec(
+    session: &mut Session,
+    resolved: &ResolvedConfiguration,
+    quantum: usize,
+    ticks_per_second: u64,
+    instruction_limit: u64,
+) -> Result<boot::RecReport, String> {
+    observer(resolved)?.run(session, quantum, ticks_per_second, Some(instruction_limit))
+}
+
+impl Observation<'_> {
+    fn run(
+        self,
+        session: &mut Session,
+        quantum: usize,
+        ticks_per_second: u64,
+        live_limit: Option<u64>,
+    ) -> Result<boot::RecReport, String> {
+        match self {
+            Self::Xp5(readiness) => boot::xp5_rec::to_rec(
+                session,
+                readiness,
+                quantum,
+                ticks_per_second,
+                live_limit.unwrap_or(XP5_INSTRUCTION_LIMIT),
+            ),
+            Self::Exr2 => match live_limit {
+                None => boot::to_rec(session, INSTRUCTION_LIMIT),
+                Some(limit) => boot::to_rec_with_actions(
+                    session,
+                    limit,
+                    None,
+                    false,
+                    |_| Ok(None),
+                    |_, _| Ok(()),
+                ),
+            },
+        }
     }
 }
 
@@ -862,17 +1022,16 @@ fn boot_holds(
 fn boot_camera(opened: &mut Opened) -> Result<(), OpenError> {
     opened.apply_holds()?;
     let card_before = card_revision(&opened.camera.session, &opened.start);
-    let report = match &opened.resolved.reference.rec_readiness {
-        Some(readiness) => boot::xp5_rec::to_rec(
-            &mut opened.camera.session,
-            readiness,
-            opened.camera.quantum,
-            opened.camera.ticks_per_second,
-            XP5_INSTRUCTION_LIMIT,
-        ),
-        None => boot::to_rec(&mut opened.camera.session, INSTRUCTION_LIMIT),
-    }
-    .map_err(|error| OpenError::at(Stage::BootRom, error))?;
+    let report = observer(&opened.resolved)
+        .and_then(|observer| {
+            observer.run(
+                &mut opened.camera.session,
+                opened.camera.quantum,
+                opened.camera.ticks_per_second,
+                None,
+            )
+        })
+        .map_err(|error| OpenError::at(Stage::BootRom, error))?;
     if report.status == "rec" && !report.pending && report.scanout_instance.is_some() {
         opened.release_holds()?;
         opened.stage = Stage::Rec;
@@ -1075,23 +1234,19 @@ pub(crate) fn construct(
     if path == StartupPath::Exr2 {
         apply_card_contacts(&mut camera.session, &first)?;
     }
-    if let Start::Loader(image) = request.start.clone() {
-        place_loader_image(&mut camera.session, image)?;
-        // A loader start returns before REC, so install the same catalog panel
-        // a booted camera gets there.
-        connect_controls(
-            &mut camera.session,
-            &resolved,
-            camera.ticks_per_second,
-            Stage::BootRom,
-        )?;
-    }
     let resolved = Arc::new(resolved);
-    let holds = BootHolds {
+    let combination = boot_combination(&request.start, &resolved)?;
+    let mut holds = BootHolds {
         resolved: Arc::clone(&resolved),
-        holds: boot_holds(&request.start, &resolved)?,
+        holds: combination.hold,
+        provisional_panel: false,
+        usb: combination.usb == Some(true),
         ticks_per_second: camera.ticks_per_second,
     };
+    if let Start::Loader(image) = request.start.clone() {
+        place_loader_image(&mut camera.session, image)?;
+        holds.connect_provisional(&mut camera.session)?;
+    }
     Ok(Opened {
         camera,
         firmware,
@@ -1241,58 +1396,6 @@ fn apply_card_contacts(session: &mut Session, card: &Card) -> Result<(), OpenErr
         .map_err(|error| OpenError::at(Stage::BootRom, error))
 }
 
-/// Release the boot holds and connect the controls the running firmware loads.
-fn finish_boot(
-    session: &mut Session,
-    resolved: &ResolvedConfiguration,
-    holds: &[fujimod_catalog_controls::BootHold],
-    ticks_per_second: u64,
-) -> Result<(), OpenError> {
-    if !holds.is_empty() {
-        for hold in holds {
-            let driver = session
-                .contact_driver
-                .as_ref()
-                .ok_or_else(|| OpenError::at(Stage::Rec, "boot holds lost the contact driver"))?;
-            let control = driver
-                .hold_control(&hold.id)
-                .map_err(|error| OpenError::at(Stage::Rec, error))?;
-            let position = driver
-                .boot_release_position(&hold.id)
-                .map_err(|error| OpenError::at(Stage::Rec, error))?;
-            session
-                .set_position(&control, &position)
-                .map_err(|error| OpenError::at(Stage::Rec, error))?;
-        }
-    }
-    // A panel compiled before the firmware's calibration existed is replaced
-    // so presses answer the loaded firmware.
-    session.controls = None;
-    session.contact_driver = None;
-    connect_controls(session, resolved, ticks_per_second, Stage::Rec)
-}
-
-/// Build and install the catalog's physical-controls panel for this session.
-fn connect_controls(
-    session: &mut Session,
-    resolved: &ResolvedConfiguration,
-    ticks_per_second: u64,
-    stage: Stage,
-) -> Result<(), OpenError> {
-    let controls = if stage == Stage::BootRom {
-        fujimod_emulator_controls::connect_provisional(
-            session,
-            &resolved.reference,
-            ticks_per_second,
-        )
-    } else {
-        fujimod_emulator_controls::connect(session, &resolved.reference, ticks_per_second)
-    };
-    controls
-        .map(|_| ())
-        .map_err(|error| OpenError::at(stage, error))
-}
-
 /// The boot combination a name selects from the body's controls document.
 fn boot_mode(combination: &str) -> Result<BootMode, OpenError> {
     serde_json::from_value(serde_json::Value::String(combination.to_owned())).map_err(|_| {
@@ -1305,11 +1408,11 @@ fn boot_mode(combination: &str) -> Result<BootMode, OpenError> {
     })
 }
 
-/// The body controls document's hold list for a named combination.
-fn combination_holds(
+/// The body controls document's entry for a named combination.
+fn held_combination(
     combination: &str,
     resolved: &ResolvedConfiguration,
-) -> Result<Vec<fujimod_catalog_controls::BootHold>, OpenError> {
+) -> Result<BootCombination, OpenError> {
     let mode = boot_mode(combination)?;
     let value = resolved
         .reference
@@ -1333,7 +1436,7 @@ fn combination_holds(
             ),
         )
     })?;
-    let combination: &BootCombination = controls.boot.get(&mode).ok_or_else(|| {
+    controls.boot.get(&mode).cloned().ok_or_else(|| {
         OpenError::at(
             Stage::BootRom,
             format!(
@@ -1341,50 +1444,7 @@ fn combination_holds(
                 resolved.reference.body.id, combination
             ),
         )
-    })?;
-    Ok(combination.hold.clone())
-}
-
-/// Hold the catalog's boot controls through the session's contact driver.
-fn hold_boot_inputs(
-    session: &mut Session,
-    resolved: &ResolvedConfiguration,
-    holds: &[fujimod_catalog_controls::BootHold],
-    ticks_per_second: u64,
-) -> Result<(), OpenError> {
-    if holds.is_empty() {
-        return Ok(());
-    }
-    let located = fujimod_catalog_wiring::locate(&resolved.reference)
-        .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-    let controls = fujimod_emulator_controls::compile_provisional(
-        &located,
-        &session.definition,
-        ticks_per_second,
-    )
-    .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-    session
-        .configure_controls(controls.wiring)
-        .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-    session
-        .configure_contact_driver(controls.confirmation)
-        .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-    for hold in holds {
-        let driver = session
-            .contact_driver
-            .as_ref()
-            .ok_or_else(|| OpenError::at(Stage::BootRom, "boot holds need the contact driver"))?;
-        let control = driver
-            .hold_control(&hold.id)
-            .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-        let position = driver
-            .boot_position(&hold.id, hold.stage.as_deref())
-            .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-        session
-            .set_position(&control, &position)
-            .map_err(|error| OpenError::at(Stage::BootRom, error))?;
-    }
-    Ok(())
+    })
 }
 
 fn card_revision(session: &Session, start: &Start) -> Option<u64> {
@@ -1600,5 +1660,31 @@ mod tests {
         assert_eq!(named_rom(RomRead::Skip, Some(file), "fw").unwrap(), None);
         let refused = named_rom(RomRead::Required, None, "fw").unwrap_err();
         assert!(refused.detail.contains("name its file"), "{refused:?}");
+    }
+    #[test]
+    fn a_held_start_plugs_the_usb_cable_only_when_its_combination_says_so() {
+        let mut resolved = ResolvedConfiguration::bundled("x70-110-rec").unwrap();
+        let controls = resolved.reference.physical_controls.as_mut().unwrap();
+        controls["boot"] = serde_json::json!({
+            "service": {"usb": true, "hold": [{"id": "shutter_button", "stage": "full"}]},
+            "sd": {"usb": false, "hold": [{"id": "shutter_button", "stage": "half"}]},
+            "firmware_update": {"hold": [{"id": "shutter_button", "stage": "half"}]},
+        });
+        let held = |combination: &str| {
+            boot_combination(
+                &Start::Held {
+                    combination: combination.into(),
+                },
+                &resolved,
+            )
+            .unwrap()
+        };
+        let service = held("service");
+        assert_eq!(service.usb, Some(true));
+        assert_eq!(service.hold[0].id, "shutter_button");
+        assert_eq!(held("sd").usb, Some(false));
+        assert_eq!(held("firmware_update").usb, None);
+        let rom = boot_combination(&Start::Rom, &resolved).unwrap();
+        assert!(rom.hold.is_empty() && rom.usb.is_none());
     }
 }

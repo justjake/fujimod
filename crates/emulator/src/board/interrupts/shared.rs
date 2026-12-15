@@ -177,10 +177,12 @@ impl InterruptRegisterPort for RegisterPort {
             }
             let model = &mut *state.controller;
             let before = model.software_interrupt_work();
-            if model.tracks_processor_security() {
-                model.set_processor_security(self.core, ProcessorSecurity { el3, non_secure })?;
-            }
-            let result = model.system(self.core, register, value)?;
+            let result = model.system_from(
+                self.core,
+                register,
+                value,
+                ProcessorSecurity { el3, non_secure },
+            )?;
             Ok(Some((result, model.software_interrupt_work() != before)))
         })
     }
@@ -215,8 +217,14 @@ impl InterruptController for SharedGic {
     fn set_ppi(&mut self, core: usize, id: usize, high: bool) -> Result<(), String> {
         self.update(|model| model.set_ppi(core, id, high))
     }
-    fn system(&mut self, core: usize, register: u16, value: Option<u64>) -> Result<u64, String> {
-        self.update(|model| model.system(core, register, value))
+    fn system_from(
+        &mut self,
+        core: usize,
+        register: u16,
+        value: Option<u64>,
+        source: ProcessorSecurity,
+    ) -> Result<u64, String> {
+        self.update(|model| model.system_from(core, register, value, source))
     }
     fn tracks_processor_security(&self) -> bool {
         self.model
@@ -252,12 +260,13 @@ impl InterruptController for SharedGic {
     }
     fn redistributor(
         &mut self,
+        issuer: usize,
         core: usize,
         offset: u64,
         size: u8,
         value: Option<u64>,
     ) -> Result<u64, String> {
-        self.update(|model| model.redistributor(core, offset, size, value))
+        self.update(|model| model.redistributor(issuer, core, offset, size, value))
     }
     fn save(&self) -> Value {
         self.model.lock().unwrap().controller.save()
@@ -275,6 +284,131 @@ mod tests {
     use super::*;
     use fujimod_emulator_devices::gic::SecurityStates;
     use fujimod_emulator_ip_arm::gicv3::Gic;
+
+    #[test]
+    fn alias_sgi_wakes_the_target_and_is_acknowledged_once() {
+        // A Non-secure sender using ICC_ASGI1R_EL1 with DS=1 targets
+        // Group 0. The same write from EL3 targets Non-secure Group 1.
+        let mut g = Gic::new(vec![0, 1, 2], 64, SecurityStates::One).unwrap();
+        g.distributor(0, 4, Some(7)).unwrap();
+        g.redistributor(0, 0x14, 4, Some(0)).unwrap();
+        g.redistributor(0, 0x10100, 4, Some(1 << 15)).unwrap();
+        g.system(0, 0xc230, Some(255)).unwrap();
+        g.system(0, 0xc666, Some(1)).unwrap();
+        let pins = Arc::new(InterruptPins::default());
+        let controller = SharedGic::new(
+            Box::new(g),
+            vec![pins.clone(), Arc::default(), Arc::default()],
+            InterruptRegisters::GicV3 {
+                distributor: 0,
+                redistributor: 0x20000,
+                stride: 0x20000,
+            },
+        );
+        let sender = controller.register_port(2).unwrap();
+        let receiver = controller.register_port(0).unwrap();
+        let target = Some((15 << 24) | 1);
+        assert_eq!(
+            sender.access(0xc65e, target, true, true).unwrap(),
+            Some((0, false))
+        );
+        assert_eq!(pins.levels(), (false, false));
+        assert_eq!(
+            sender.access(0xc65e, target, false, true).unwrap(),
+            Some((0, true))
+        );
+        assert_eq!(pins.levels(), (false, true));
+        assert_eq!(
+            receiver.access(0xc640, None, false, false).unwrap(),
+            Some((15, false))
+        );
+        assert_eq!(
+            receiver.access(0xc641, Some(15), false, false).unwrap(),
+            Some((0, true))
+        );
+        assert_eq!(pins.levels(), (false, false));
+        assert_eq!(
+            receiver.access(0xc640, None, false, false).unwrap(),
+            Some((1023, false))
+        );
+    }
+
+    #[test]
+    fn two_security_states_exchange_group_one_interrupts_via_the_alias() {
+        const BASE: u64 = 0x20000;
+        const STRIDE: u64 = 0x20000;
+        let mut g = Gic::new(vec![0, 1, 2], 64, SecurityStates::Two).unwrap();
+        g.distributor(0, 4, Some(0x37)).unwrap();
+        for (core, non_secure) in [(0, false), (2, true)] {
+            g.redistributor(core, 0x14, 4, Some(0)).unwrap();
+            g.set_processor_security(
+                core,
+                ProcessorSecurity {
+                    el3: false,
+                    non_secure,
+                },
+            )
+            .unwrap();
+            g.system(core, 0xc230, Some(255)).unwrap();
+            g.system(core, 0xc667, Some(1)).unwrap();
+        }
+        let pins: Vec<Arc<InterruptPins>> = (0..3).map(|_| Arc::default()).collect();
+        let shared = SharedGic::new(
+            Box::new(g),
+            pins.clone(),
+            InterruptRegisters::GicV3 {
+                distributor: 0,
+                redistributor: BASE,
+                stride: STRIDE,
+            },
+        );
+        let write = |issuer, target: u64, offset: u64, value| {
+            shared
+                .mmio(issuer, BASE + target * STRIDE + offset, 4, Some(value))
+                .unwrap()
+                .unwrap();
+        };
+        write(0, 0, 0x10d00, 1 << 14);
+        write(0, 0, 0x10100, 1 << 14);
+        write(0, 2, 0x10080, 1 << 15);
+        write(2, 2, 0x10100, 1 << 15);
+        let secure = shared.register_port(0).unwrap();
+        let non_secure = shared.register_port(2).unwrap();
+        // A sender cannot grant itself permission to notify a Secure peer.
+        write(2, 0, 0x10e00, 2 << 28);
+        assert_eq!(
+            non_secure
+                .access(0xc65e, Some((14 << 24) | 1), false, true)
+                .unwrap(),
+            Some((0, false))
+        );
+        assert_eq!(pins[0].levels(), (false, false));
+        write(0, 0, 0x10e00, 2 << 28);
+        for (sender, receiver, target, id) in
+            [(&non_secure, &secure, 0, 14), (&secure, &non_secure, 2, 15)]
+        {
+            let ns = target == 2;
+            let value = (id << 24) | (1 << target);
+            assert_eq!(
+                sender.access(0xc65e, Some(value), false, !ns).unwrap(),
+                Some((0, true))
+            );
+            assert_eq!(pins[target].levels(), (true, false));
+            assert_eq!(
+                receiver.access(0xc660, None, false, ns).unwrap(),
+                Some((id, false))
+            );
+            assert_eq!(
+                receiver.access(0xc661, Some(id), false, ns).unwrap(),
+                Some((0, true))
+            );
+            assert_eq!(pins[target].levels(), (false, false));
+            assert_eq!(
+                receiver.access(0xc660, None, false, ns).unwrap(),
+                Some((1023, false))
+            );
+        }
+    }
 
     #[test]
     fn software_interrupt_raised_by_mmio_waits_for_admission_before_acknowledge() {

@@ -40,35 +40,72 @@ pub struct Reset {
     pub dividers: Vec<u32>,
     pub idle_status: u32,
 }
+// Fujifilm X-E5 Linux 4.9.92, linux-marble patch 0004, marble_clk_command:
+// the driver stages each group, issues its command, then checks CMDEN.
+// Treat completion as instantaneous. No analog lock time is inferred.
+#[derive(Default, Serialize, Deserialize)]
+struct Pending {
+    multiplier: Option<u32>,
+    bypass: Option<bool>,
+    dividers: Option<[u32; 4]>,
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct State {
+    #[serde(default)]
+    pending: Pending,
+    #[serde(default)]
+    bypass: bool,
     config: [u32; 2],
     dividers: [u32; 4],
     #[serde(default)]
     idle_status: u32,
 }
-struct FastMirrors {
-    config: [Arc<AtomicU32>; 2],
+impl State {
+    fn requested_multiplier(&self) -> u32 {
+        self.pending.multiplier.unwrap_or(self.config[0])
+    }
+    fn requested_bypass(&self) -> bool {
+        self.pending.bypass.unwrap_or(self.bypass)
+    }
+    fn requested_dividers(&self) -> &[u32; 4] {
+        self.pending.dividers.as_ref().unwrap_or(&self.dividers)
+    }
+}
+
+#[derive(Default)]
+struct Outputs {
+    multiplier: Arc<AtomicU32>,
+    bypass: Arc<AtomicU32>,
     dividers: [Arc<AtomicU32>; 4],
+}
+impl Outputs {
+    fn sync(&self, multiplier: u32, bypass: bool, dividers: &[u32; 4]) {
+        self.multiplier.store(multiplier, Ordering::Release);
+        self.bypass.store(u32::from(bypass), Ordering::Release);
+        for (mirror, &value) in self.dividers.iter().zip(dividers) {
+            mirror.store(value, Ordering::Release);
+        }
+    }
+}
+#[derive(Default)]
+struct FastMirrors {
+    request: Outputs,
+    active: Outputs,
+    pll_freq3: Arc<AtomicU32>,
     zero: Arc<AtomicU32>,
     idle_status: Arc<AtomicU32>,
 }
 impl FastMirrors {
-    fn from_state(state: &State) -> Self {
-        Self {
-            config: state.config.map(|v| Arc::new(AtomicU32::new(v))),
-            dividers: state.dividers.map(|v| Arc::new(AtomicU32::new(v))),
-            zero: Arc::new(AtomicU32::new(0)),
-            idle_status: Arc::new(AtomicU32::new(state.idle_status)),
-        }
-    }
     fn sync(&self, state: &State) {
-        for (mirror, &value) in self.config.iter().zip(&state.config) {
-            mirror.store(value, Ordering::Release);
-        }
-        for (mirror, &value) in self.dividers.iter().zip(&state.dividers) {
-            mirror.store(value, Ordering::Release);
-        }
+        self.request.sync(
+            state.requested_multiplier(),
+            state.requested_bypass(),
+            state.requested_dividers(),
+        );
+        self.active
+            .sync(state.config[0], state.bypass, &state.dividers);
+        self.pll_freq3.store(state.config[1], Ordering::Release);
         self.idle_status.store(state.idle_status, Ordering::Release);
     }
 }
@@ -117,7 +154,8 @@ impl Bank {
             state.dividers[..count].copy_from_slice(&reset.dividers);
             state.idle_status = reset.idle_status;
         }
-        let mirrors = FastMirrors::from_state(&state);
+        let mirrors = FastMirrors::default();
+        mirrors.sync(&state);
         Ok(Self {
             base,
             state,
@@ -125,6 +163,14 @@ impl Bank {
             index,
             mirrors,
         })
+    }
+    // The X-E5 1.12 device tree gives G2 and G13 four output slots.
+    // The fourth has clock-div = clock-en = 0 in both and no programmable
+    // divider in the stock table. Linux reads both its active and request
+    // words (G2 at 0xffa0314c and 0xffa0304c, PCs 0xffff0000082eb7e8
+    // and 0xffff0000082eba20 respectively).
+    fn inactive_fourth_output(&self) -> bool {
+        matches!(self.base, 0xffa03000 | 0xffa18000)
     }
     fn divider(&self, o: u64) -> Option<usize> {
         if o >= 0x40 && o & 3 == 0 && (o - 0x40) / 4 < self.count as u64 {
@@ -144,11 +190,22 @@ impl Device for Bank {
             cx.unmodeled();
             return 0;
         }
+        // X-E5 1.12 Linux marble_do_clk_setup assigns the multiplier
+        // at +0, bypass at +0x30 and outputs at +0x40 + 4*n. Its clock
+        // getters (0xffff0000082eb7a8..0xffff0000082eb814) add 0x100 to
+        // read the active values.
         if let Some(i) = self.divider(o) {
+            return self.state.requested_dividers()[i] as u64;
+        }
+        if let Some(i) = self.divider(o.wrapping_sub(0x100)) {
             return self.state.dividers[i] as u64;
         }
         match o {
-            0 => self.state.config[0] as u64,
+            0 => self.state.requested_multiplier() as u64,
+            0x100 => self.state.config[0] as u64,
+            0x30 => u64::from(self.state.requested_bypass()),
+            0x130 => u64::from(self.state.bypass),
+            0x4c | 0x14c if self.inactive_fourth_output() => 0,
             8 => self.state.config[1] as u64,
             // 1496660 waits for request bits0..2 clear; 1496a68 waits for busy bit0 clear.
             0x80 => 0,
@@ -163,7 +220,8 @@ impl Device for Bank {
         let Some(window_end) = window_base.checked_add(window_size) else {
             return Vec::new();
         };
-        let mut words = Vec::with_capacity(self.count + 4);
+        let mut words =
+            Vec::with_capacity(self.count * 2 + 7 + 2 * usize::from(self.inactive_fourth_output()));
         let mut push = |reg: u64, atom: &Arc<AtomicU32>| {
             if let Some(address) = self.base.checked_add(reg)
                 && let Some(end) = address.checked_add(4)
@@ -176,11 +234,17 @@ impl Device for Bank {
                 ));
             }
         };
-        push(0x00, &self.mirrors.config[0]);
-        push(0x08, &self.mirrors.config[1]);
-        for (i, divider) in self.mirrors.dividers.iter().take(self.count).enumerate() {
-            push(0x40 + 4 * i as u64, divider);
+        for (base, outputs) in [(0, &self.mirrors.request), (0x100, &self.mirrors.active)] {
+            push(base, &outputs.multiplier);
+            push(base + 0x30, &outputs.bypass);
+            for (i, divider) in outputs.dividers.iter().take(self.count).enumerate() {
+                push(base + 0x40 + 4 * i as u64, divider);
+            }
+            if self.inactive_fourth_output() {
+                push(base + 0x4c, &self.mirrors.zero);
+            }
         }
+        push(0x08, &self.mirrors.pll_freq3);
         push(0x80, &self.mirrors.zero);
         push(0xf0, &self.mirrors.idle_status);
         words
@@ -196,25 +260,32 @@ impl Device for Bank {
                 cx.fail("clock divider exceeds stock table range");
                 return;
             }
-            self.state.dividers[i] = v as u32;
-            self.mirrors.dividers[i].store(v as u32, Ordering::Release);
-            return;
-        }
-        match o {
-            0 => {
-                self.state.config[0] = v as u32;
-                self.mirrors.config[0].store(v as u32, Ordering::Release);
+            self.state
+                .pending
+                .dividers
+                .get_or_insert(self.state.dividers)[i] = v as u32;
+        } else {
+            let state = &mut self.state;
+            match (o, v) {
+                (0, _) => state.pending.multiplier = Some(v as u32),
+                (8, _) => state.config[1] = v as u32,
+                (0x30, 0 | 1) => state.pending.bypass = Some(v != 0),
+                (0x80, 1) => state.bypass = state.pending.bypass.take().unwrap_or(state.bypass),
+                (0x80, 2) => {
+                    state.dividers = state.pending.dividers.take().unwrap_or(state.dividers)
+                }
+                (0x80, 3) => {
+                    state.config[0] = state.pending.multiplier.take().unwrap_or(state.config[0])
+                }
+                (0x80, 5) if matches!(self.index, 7 | 8 | 9 | 12) => return,
+                (0x80, 6) if matches!(self.index, 7 | 9 | 12) => return,
+                _ => {
+                    cx.unmodeled();
+                    return;
+                }
             }
-            8 => {
-                self.state.config[1] = v as u32;
-                self.mirrors.config[1].store(v as u32, Ordering::Release);
-            }
-            // Immediate functional completion; no PLL lock time is claimed.
-            0x80 if matches!(v, 2 | 3)
-                || ((v == 5 && matches!(self.index, 7 | 8 | 9 | 12))
-                    || (v == 6 && matches!(self.index, 7 | 9 | 12))) => {}
-            _ => cx.unmodeled(),
         }
+        self.mirrors.sync(&self.state);
     }
     fn checkpoint(&self) -> Result<Checkpoint, String> {
         #[derive(Serialize)]
@@ -278,7 +349,7 @@ mod tests {
     fn read(bank: &mut Bank, o: u64) -> u64 {
         let mut host = RecordingHost::default();
         let mut cx = Cx::new(&mut host, 0, 0, 0);
-        let v = bank.read(&mut cx, BASE + o, 4);
+        let v = bank.read(&mut cx, bank.base + o, 4);
         assert!(!cx.is_unmodeled());
         v
     }
@@ -301,6 +372,80 @@ mod tests {
         let mut plain = Bank::new(BASE).unwrap();
         assert_eq!(read(&mut plain, 0xf0), 0);
         assert_eq!(read(&mut plain, 0), 0);
+    }
+
+    #[test]
+    fn commands_apply_only_the_requested_group_and_preserve_pending_checkpoint_state() {
+        let mut bank = Bank::with_reset(BASE, Some(&reset())).unwrap();
+        let mut host = RecordingHost::default();
+        assert_eq!(read(&mut bank, 0x130), 0);
+        for (offset, value, original) in [
+            (0, 0x53, 0x1234),
+            (0x30, 1, 0),
+            (0x40, 0x103, 1),
+            (0x4c, 1, 0x1ff),
+        ] {
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            bank.write(&mut cx, BASE + offset, 4, value);
+            assert!(!cx.is_unmodeled());
+            assert_eq!(read(&mut bank, offset + 0x100), original);
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            bank.write(&mut cx, BASE + offset + 0x100, 4, 7);
+            assert!(cx.is_unmodeled());
+            assert_eq!(read(&mut bank, offset), value);
+        }
+        let snapshot = bank.checkpoint().unwrap();
+        let mut bank = Bank::new(BASE).unwrap();
+        bank.restore_checkpoint(&snapshot).unwrap();
+        for (command, active) in [
+            (1, [0x1234, 1, 1, 0x1ff]),
+            (2, [0x1234, 1, 0x103, 1]),
+            (3, [0x53, 1, 0x103, 1]),
+        ] {
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            bank.write(&mut cx, BASE + 0x80, 4, command);
+            assert!(!cx.is_unmodeled());
+            assert_eq!(read(&mut bank, 0x80), 0);
+            assert_eq!(
+                [0x100, 0x130, 0x140, 0x14c].map(|o| read(&mut bank, o)),
+                active
+            );
+            assert_eq!(
+                [0, 0x30, 0x40, 0x4c].map(|o| read(&mut bank, o)),
+                [0x53, 1, 0x103, 1]
+            );
+        }
+        let saved = bank.save();
+        for (offset, width, value) in [(0x30, 4, 2), (0x30, 2, 0), (0x80, 4, 4)] {
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            bank.write(&mut cx, BASE + offset, width, value);
+            assert!(cx.is_unmodeled());
+            assert_eq!(bank.save(), saved);
+        }
+    }
+
+    #[test]
+    fn only_declared_unused_outputs_read_as_zero() {
+        let mut host = RecordingHost::default();
+        for base in [0xffa03000, 0xffa18000] {
+            let mut inactive = Bank::new(base).unwrap();
+            assert_eq!(read(&mut inactive, 0x4c), 0);
+            assert_eq!(read(&mut inactive, 0x14c), 0);
+            assert!(
+                inactive
+                    .fast_reads(base, 0x1000)
+                    .iter()
+                    .any(|w| w.offset == 0x14c)
+            );
+            let mut cx = Cx::new(&mut host, 0, 0, 0);
+            inactive.write(&mut cx, base + 0x4c, 4, 1);
+            assert!(cx.is_unmodeled());
+        }
+        // Bank 1 only has three outputs.
+        let mut shorter = Bank::new(0xffa02000).unwrap();
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        shorter.read(&mut cx, 0xffa0214c, 4);
+        assert!(cx.is_unmodeled());
     }
 
     #[test]
@@ -338,7 +483,7 @@ mod tests {
 
         let mut bank = Bank::with_reset(BASE, Some(&reset())).unwrap();
         let fast: BTreeMap<u64, Arc<AtomicU32>> = bank
-            .fast_reads(BASE, 0x100)
+            .fast_reads(BASE, 0x1000)
             .into_iter()
             .map(|word| {
                 let FastReadValue::AtomicU32(atom) = word.value else {
@@ -347,7 +492,10 @@ mod tests {
                 (word.offset, atom)
             })
             .collect();
-        let expected_offsets = [0x00, 0x08, 0x40, 0x44, 0x48, 0x4c, 0x80, 0xf0];
+        let expected_offsets = [
+            0x00, 0x08, 0x30, 0x40, 0x44, 0x48, 0x4c, 0x80, 0xf0, 0x100, 0x130, 0x140, 0x144,
+            0x148, 0x14c,
+        ];
         assert_eq!(fast.keys().copied().collect::<Vec<_>>(), expected_offsets);
 
         let assert_parity = |bank: &mut Bank| {
@@ -366,12 +514,20 @@ mod tests {
         let initial_json = bank.save();
 
         let mut host = RecordingHost::default();
-        for (offset, value) in [(0x00, 0x9999), (0x08, 0x77), (0x44, 0x123), (0x80, 2)] {
+        for (offset, value) in [
+            (0x00, 0x9999),
+            (0x08, 0x77),
+            (0x44, 0x123),
+            (0x30, 1),
+            (0x80, 2),
+            (0x80, 3),
+            (0x80, 1),
+        ] {
             let mut cx = Cx::new(&mut host, 0, 0, 0);
             bank.write(&mut cx, BASE + offset, 4, value);
             assert!(!cx.is_unmodeled());
+            assert_parity(&mut bank);
         }
-        assert_parity(&mut bank);
 
         bank.restore(&initial_json).unwrap();
         assert_parity(&mut bank);

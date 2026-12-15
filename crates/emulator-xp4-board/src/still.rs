@@ -99,7 +99,7 @@
 //! (bits 5..4) format 3, two picture lines per pitch row. 0x1dad1e0 accepts
 //! only formats 0 and 3, and doubles the line length for 3 (<< 2 instead
 //! of << 1). A format 3 side is read or written as
-//! Y0L2 rows ([`fujimod_emulator_xpp::development::Y0L2`]): RECC's 4K output
+//! Y0L2 rows ([`fujimod_emulator_imaging::frame::Y0L2`]): RECC's 4K output
 //! (see below) and the Mali-V61 encoder's 10-bit frame, format 0x121, one
 //! plane (driver 0x109a248). 2636 source lines then fill 1318 rows at
 //! pitch 0x9000 and 2160 output lines exactly the 1080 rows of the encoder
@@ -2775,7 +2775,7 @@ mod tests {
             for block in 0..4 {
                 let luma = |x: usize, y: usize| (10 * y + x + 1) as u16;
                 let (x, y) = (block * 2, row * 2);
-                let word = fujimod_emulator_xpp::development::y0l2_block(
+                let word = fujimod_emulator_imaging::frame::y0l2_block(
                     [
                         luma(x, y),
                         luma(x + 1, y),

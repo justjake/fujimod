@@ -15,6 +15,7 @@ doctest = false
 arc-swap.workspace = true
 fujimod-emulator-devices.workspace = true
 fujimod-emulator-ip.workspace = true
+fujimod-emulator-parts-cyw43455.workspace = true
 fujimod-emulator-parts-io.workspace = true
 fujimod-emulator-parts-lens.workspace = true
 serde_json = "1"

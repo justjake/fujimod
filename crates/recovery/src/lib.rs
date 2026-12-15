@@ -18,6 +18,7 @@ pub mod ram_patch;
 mod xp4;
 mod xp5;
 pub mod xpp;
+use fujimod_catalog_sd_boot_v2::FirmwareSdBootV2;
 use image::{File, Packaging, Plan, Result, require};
 use serde::{Deserialize, Serialize};
 pub use xp4::{ColdStart, FileApi, SdCardRead, Setup, sd_card_fast_read::PackedStage};
@@ -212,6 +213,18 @@ pub struct Recipe {
     pub firmware_update: Option<serde_json::Value>,
     pub missing: Vec<String>,
 }
+/// The bundled XP5 SD boot v2 facts of a firmware.
+fn sd_boot_v2_facts(firmware_id: &str) -> Result<FirmwareSdBootV2> {
+    let documents: Vec<FirmwareSdBootV2> = serde_json::from_str(include_str!(concat!(
+        env!("OUT_DIR"),
+        "/sd-boot-v2.generated.json"
+    )))
+    .map_err(|e| image::Error::Invalid(e.to_string()))?;
+    documents
+        .into_iter()
+        .find(|facts| facts.firmware_id == firmware_id)
+        .ok_or_else(|| image::Error::Invalid(format!("No SD boot v2 facts for {firmware_id}")))
+}
 impl Recipe {
     pub fn missing_facts(&self) -> Vec<String> {
         let mut missing = self.missing.clone();
@@ -360,6 +373,22 @@ impl Recipe {
             StartupStop::Continue,
             false,
         )
+    }
+    /// `marble_init.bin` of XP5 SD boot v2 from the bundled facts of this firmware. The
+    /// startup runs the installed firmware, so no update file is read.
+    pub fn build_sd_boot_v2(&self) -> Result<Vec<image::File>> {
+        let facts = sd_boot_v2_facts(&self.firmware_id)?;
+        require(
+            facts.update_sha256 == self.source_sha256,
+            "The SD boot v2 facts describe another update",
+        )?;
+        let setup = self.xp5.as_ref().ok_or_else(|| {
+            image::Error::Invalid(format!(
+                "Missing XP5 flash/setup bindings: {}",
+                self.missing.join(", ")
+            ))
+        })?;
+        xp5::sd_boot_v2::package(setup, &facts)
     }
     /// Boot files retain the stock updater and storage drivers. DAT is copied
     /// verbatim to its required root filename, including signed containers.

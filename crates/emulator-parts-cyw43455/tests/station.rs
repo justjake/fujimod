@@ -1,10 +1,7 @@
 //! Complete F2 transfers with a synthetic station host and the normal SDK virtual PC.
-use fujimod_emulator_parts_cyw43455::{
-    backplane::Backplane,
-    sdio::Sdio,
-    station::Station,
-    wire::{self, Channel, SdpcmHeader},
-};
+use fujimod_emulator_parts_cyw43455::{backplane::Backplane, sdio::Sdio};
+use fujimod_emulator_parts_cyw43455_fullmac::station::Station;
+use fujimod_emulator_parts_cyw43455_wire::{self as wire, Channel, SdpcmHeader};
 use fujimod_emulator_parts_wifi_network::virtual_network::{ipv4, ipv4_frame, udp_frame};
 use smoltcp::wire::{IpProtocol, Ipv4Packet, TcpPacket};
 
@@ -187,4 +184,29 @@ fn rejected_frames_do_not_advance_time_or_sequence() {
     assert!(s.poll(1).is_err());
     assert!(s.write(&version(1), 1).is_err());
     s.write(&version(1), 2).unwrap();
+}
+
+#[test]
+fn unassociated_ethernet_returns_only_a_credit_and_tracks_loss() {
+    let mut station = Station::unassociated(MAC).unwrap();
+    let mut bytes = tcp(1234, 0, &[]);
+    bytes[6..12].copy_from_slice(&PC);
+    let saved = station.checkpoint().unwrap();
+    assert!(station.write(&data(0, &bytes), 1).is_err());
+    assert_eq!(station.checkpoint().unwrap(), saved);
+    bytes[6..12].copy_from_slice(&MAC);
+    station.write(&data(0, &bytes), 1).unwrap();
+    let mut copy = Station::unassociated(MAC).unwrap();
+    copy.restore_checkpoint(&station.checkpoint().unwrap())
+        .unwrap();
+    assert_eq!(copy.dropped(), 1);
+    let mut packet = [0; 128];
+    copy.read(&mut packet).unwrap();
+    let (reply, used) = wire::decode_sdpcm(&packet).unwrap().unwrap();
+    assert_eq!(reply.header.channel, Channel::Data);
+    assert_eq!(reply.header.transmit_window, 9);
+    assert_eq!(used, 12);
+    assert!(reply.payload.is_empty());
+    assert!(!copy.pending());
+    copy.write(&version(1), 2).unwrap();
 }

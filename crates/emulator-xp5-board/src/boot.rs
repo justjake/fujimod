@@ -59,10 +59,18 @@ fn insert_start_register(
             }
             Register::X(index)
         }
-        _ => Register::Arm64System(arm64::system_register(name)?),
+        _ => arm64::register(name)?,
     };
     registers.push((register, value));
     Ok(())
+}
+
+fn gic_encoding(name: &str) -> Result<Option<u16>, String> {
+    let Register::Arm64System(system) = arm64::register(name)? else {
+        return Ok(None);
+    };
+    let encoding = system.encoding()?;
+    Ok(is_gic_system_register(encoding).then_some(encoding))
 }
 
 fn is_gic_system_register(register: u16) -> bool {
@@ -128,8 +136,7 @@ pub fn startup_from_profile(
                 .as_object()
                 .ok_or("firmware sysreg record is not an object")?
             {
-                let register = arm64::system_register(name)?.encoding()?;
-                if !is_gic_system_register(register) {
+                if gic_encoding(name)?.is_none() {
                     insert_start_register(
                         &mut registers,
                         name,
@@ -197,8 +204,7 @@ pub fn startup_from_profile(
                         .as_object()
                         .ok_or("firmware sysreg record is not an object")?
                     {
-                        let register = arm64::system_register(name)?.encoding()?;
-                        if is_gic_system_register(register) {
+                        if let Some(register) = gic_encoding(name)? {
                             gic.system(
                                 core,
                                 register,
@@ -2079,7 +2085,18 @@ fn block_window(
             "input-capture"
         }
         BlockDevice::Pl011 { .. } => {
-            options.insert("irq".into(), integer(u64::from(irq("irq").unwrap_or(0))));
+            if block.interrupts.len() == 1
+                && let Some(line) = irq("irq")
+            {
+                options.insert("irq".into(), integer(u64::from(line)));
+            } else if !block.interrupts.is_empty() {
+                let lines = block
+                    .interrupts
+                    .iter()
+                    .map(|row| (row.output.clone(), integer(u64::from(row.line))))
+                    .collect();
+                options.insert("split_irqs".into(), toml::Value::Table(lines));
+            }
             // Only port 0 is wired to the RL78 programming target.
             if block.id == "uart" {
                 let mut rl78 = toml::Table::new();
@@ -3579,8 +3596,11 @@ mod image_sensor_tests {
         for firmware in ["xt5-431", "xh2-530", "xe5-112", "x100vi-131"] {
             let options = sensor(&ResolvedConfiguration::bundled(firmware).unwrap()).unwrap();
             assert_eq!(options.get("read_gate"), Some(&gate(0x59, 4)), "{firmware}");
-            // The X-H2's part has no standby gate (x-trans-5-hr-image-sensor-xh2).
-            let standby = (!firmware.starts_with("xh2")).then(|| gate(0, 1));
+            // The X-H2 and X-E5 parts have no standby gate (x-trans-5-hr-image-sensor-xh2 and
+            // x-trans-5-hr-image-sensor-xe5): both write register 0 bit 0 in the EVF mode and
+            // keep expecting frames.
+            let gated = !firmware.starts_with("xh2") && !firmware.starts_with("xe5");
+            let standby = gated.then(|| gate(0, 1));
             assert_eq!(options.get("standby_gate"), standby.as_ref(), "{firmware}");
             assert_eq!(
                 (
@@ -3619,6 +3639,32 @@ mod image_sensor_tests {
             ),
             (Some(17), Some(24), Some(72_000_000))
         );
+    }
+
+    #[test]
+    fn only_declared_bodies_stop_movdc_at_the_frame_end() {
+        // `frame_end_stop_blocks` of the body: the X-H2 and X-E5 declare movdc0..2.
+        for (firmware, stops) in [
+            ("xh2-530", true),
+            ("xe5-112", true),
+            ("xt5-431", false),
+            ("x100vi-131", false),
+            ("xh2s-730", false),
+            ("xm5-130", false),
+            ("xs20-330", false),
+        ] {
+            let resolved = ResolvedConfiguration::bundled(firmware).unwrap();
+            let windows = device_windows(&resolved, &super::catalog_dram(&resolved)).unwrap();
+            let movdc: Vec<_> = windows.iter().filter(|w| w.kind == "movdc").collect();
+            assert_eq!(movdc.len(), 3, "{firmware}");
+            for window in movdc {
+                assert_eq!(
+                    window.options.get("stop_at_frame_end"),
+                    stops.then_some(&toml::Value::Boolean(true)),
+                    "{firmware}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -3818,6 +3864,15 @@ mod gpio_feedback_tests {
                 "flash_bytes": 0x1_0000,
             }])
         );
+        // X-M5 1.30 0x14eaf50 raises GPIO 8.1 before it programs the power
+        // controller's 64 KiB image (update header words 0x95/0x96).
+        assert_eq!(
+            power_programmer(&resolved("xm5-130")).unwrap(),
+            serde_json::json!([{
+                "mode": {"port": 8, "pin": 1, "active_high": true},
+                "flash_bytes": 0x1_0000,
+            }])
+        );
         assert_eq!(
             power_programmer(&resolved("xt5-431")).unwrap(),
             serde_json::json!([])
@@ -3864,6 +3919,22 @@ mod firmware_entry_tests {
     };
     use fujimod_emulator_cpu::{Register, timeline::Ratio};
     use std::collections::BTreeMap;
+
+    #[test]
+    fn architectural_counter_matches_the_linux_timer_independently_of_the_pmu() {
+        // Fujifilm linux-marble patch 0015 and the arm,armv8-timer node
+        // in the X-T5 4.31 device tree at inverted DAT offset 0x3c40274.
+        let resolved = ResolvedConfiguration::bundled("xt5-431").unwrap();
+        let layouts = resolved.reference.firmware.layouts.as_ref().unwrap();
+        let profile = &layouts.profiles["xt5-431"];
+        let startup = startup_from_profile(&resolved, profile, 1_000_000_000).unwrap();
+        assert_eq!(startup.aprofile.len(), 4);
+        for (_, config) in startup.aprofile {
+            assert_eq!(config.clock.count(999_999).unwrap(), 9_659);
+            assert_eq!(config.clock.count(1_000_000).unwrap(), 9_660);
+            assert_eq!(config.pmu_hz, 1_000_000_000);
+        }
+    }
 
     #[test]
     fn el3t_catalog_entry_initializes_native_cpu_and_refuses_wrong_mode() {

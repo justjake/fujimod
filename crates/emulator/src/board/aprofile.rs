@@ -28,6 +28,10 @@ pub struct Profile {
     physical: Timer,
     virtual_timer: Timer,
     kernel_control: u32,
+    // One pending edge at most. A latched event coalesces further edges
+    // until the processor consumes it with WFE.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    event_at: Option<u64>,
     pmu: Pmu,
     implementation: cortex_a53::Registers,
 }
@@ -169,6 +173,20 @@ impl Profile {
             return Err("A-profile snapshot configuration or clock differs".into());
         }
         saved.config.clock.validate()?;
+        if saved.kernel_control & !0x3ff != 0 {
+            return Err("invalid A-profile counter control".into());
+        }
+        if let Some(at) = saved.event_at {
+            // An edge at the current tick may still await dispatch.
+            let from = if at == now {
+                now.saturating_sub(1)
+            } else {
+                now
+            };
+            if saved.next_edge(from, saved.kernel_control)? != Some(at) {
+                return Err("invalid A-profile counter event deadline".into());
+            }
+        }
         Ok(())
     }
     pub fn new(config: Config) -> Result<Self, String> {
@@ -192,6 +210,7 @@ impl Profile {
             physical: Timer::default(),
             virtual_timer: Timer::default(),
             kernel_control: 0,
+            event_at: None,
             pmu: Pmu::default(),
             implementation: Default::default(),
         })
@@ -250,11 +269,12 @@ impl Profile {
             }
             0xc708 => {
                 if let Some(v) = value {
-                    // EL0 counter/timer permissions are stored; event-stream
-                    // generation needs its own architectural event deadlines.
-                    if v & !0x303 != 0 {
-                        return Err("CNTKCTL event stream is not modeled".into());
+                    // CNTKCTL_EL1 on Armv8.0: EVNTI[7:4], EVNTDIR[3],
+                    // EVNTEN[2]. The remaining low bits are EL0 permissions.
+                    if v & !0x3ff != 0 {
+                        return Err("unsupported CNTKCTL control".into());
                     }
+                    self.event_at = self.next_edge(now, v as u32)?;
                     self.kernel_control = v as u32;
                 }
                 Ok(Some(self.kernel_control as u64))
@@ -262,12 +282,49 @@ impl Profile {
             _ => self.pmu.access(r, now, self.config, value),
         }
     }
+    /// First selected transition strictly after the programming instant.
+    /// Count bits toggle on powers of two. Round only the absolute edge
+    /// to board ticks, so nonintegral clock ratios never accumulate drift.
+    fn next_edge(&self, now: u64, control: u32) -> Result<Option<u64>, String> {
+        if control & 4 == 0 {
+            return Ok(None);
+        }
+        let clock = self.config.clock;
+        let count = clock.count(now)?;
+        let half = 1_u64 << ((control >> 4) & 15);
+        let mask = 2 * half - 1;
+        let phase = if control & 8 == 0 { half } else { 0 };
+        let delta = (phase.wrapping_sub(count).wrapping_sub(1) & mask) + 1;
+        let edge = count
+            .checked_add(delta)
+            .ok_or("counter event exceeds clock range")?;
+        clock.at_count(edge).map(Some)
+    }
+
+    pub(super) fn take_event(&mut self, now: u64) -> bool {
+        if self.event_at.is_some_and(|at| at <= now) {
+            self.event_at = None;
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn needs_event(&self) -> bool {
+        self.kernel_control & 4 != 0 && self.event_at.is_none()
+    }
+
+    pub(super) fn rearm_event(&mut self, now: u64) -> Result<(), String> {
+        self.event_at = self.next_edge(now, self.kernel_control)?;
+        Ok(())
+    }
+
     pub fn next_deadline(&self, now: u64) -> Result<Option<u64>, String> {
         Ok(self
             .physical
             .next_deadline(self.config.clock, now)?
             .into_iter()
             .chain(self.virtual_timer.next_deadline(self.config.clock, now)?)
+            .chain(self.event_at)
             .min())
     }
     pub fn outputs(&self, now: u64) -> Result<[(u32, bool); 2], String> {
@@ -329,8 +386,38 @@ mod tests {
         assert_eq!(p.access(0xdf19, 7, None).unwrap(), Some(7));
         assert!(p.access(0xdf00, 7, Some(4)).is_err());
         assert!(p.access(0xdf01, 7, Some(0)).is_err());
-        assert!(p.access(0xc708, 7, Some(4)).is_err());
+        assert!(p.access(0xc708, 7, Some(1 << 10)).is_err());
     }
+    #[test]
+    fn event_edges_follow_counter_phase_across_reprogramming_and_restore() {
+        let mut p = Profile::new(config()).unwrap();
+        // Bit 1 rises at counts 2, 6, 10. Clock = 3/10 count per tick.
+        assert_eq!(p.access(0xc708, 1, Some(0x14)).unwrap(), Some(0x14));
+        assert_eq!(p.next_deadline(1).unwrap(), Some(7));
+        assert!(!p.take_event(6));
+        let saved: Profile = serde_json::from_value(serde_json::to_value(&p).unwrap()).unwrap();
+        p.validate_checkpoint(&saved, 6).unwrap();
+        p.validate_checkpoint(&saved, 7).unwrap();
+        assert!(p.validate_checkpoint(&saved, 8).is_err());
+        p.event_at = Some(9);
+        assert!(saved.validate_checkpoint(&p, 6).is_err());
+        p = saved;
+        assert!(p.take_event(7));
+        assert!(!p.take_event(7));
+        assert_eq!(p.next_deadline(7).unwrap(), None);
+        p.rearm_event(7).unwrap();
+        assert_eq!(p.next_deadline(7).unwrap(), Some(20));
+        // Falling edge at count 4, then 8.
+        p.access(0xc708, 7, Some(0x1c)).unwrap();
+        assert_eq!(p.next_deadline(7).unwrap(), Some(14));
+        assert!(p.take_event(14));
+        p.rearm_event(14).unwrap();
+        assert_eq!(p.next_deadline(14).unwrap(), Some(27));
+        p.access(0xc708, 15, Some(0x303)).unwrap();
+        assert_eq!(p.next_deadline(15).unwrap(), None);
+        assert!(!p.take_event(27));
+    }
+
     #[test]
     fn cycle_counter_gates_reset_divide_and_writes_use_guest_time() {
         let mut p = Profile::new(config()).unwrap();

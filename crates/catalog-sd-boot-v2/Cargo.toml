@@ -1,0 +1,29 @@
+[package]
+name = "fujimod-catalog-sd-boot-v2"
+description = "Generated XP5 SD boot v2 facts of one firmware"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+fujimod-catalog-identity.workspace = true
+serde = { workspace = true, features = ["derive"] }
+schemars.workspace = true
+tsify.workspace = true
+serde-wasm-bindgen.workspace = true
+wasm-bindgen.workspace = true
+fujimod-workspace-hack.workspace = true
+
+[features]
+# JSON Schema derives, used only to generate and check the committed schemas.
+schema = []
+
+[dev-dependencies]
+serde_json.workspace = true

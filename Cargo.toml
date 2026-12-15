@@ -30,6 +30,7 @@ members = [
   "crates/catalog-card",
   "crates/catalog-execution",
   "crates/catalog-memory-reservations",
+  "crates/catalog-sd-boot-v2",
   "crates/catalog-restart",
   "crates/catalog-workflows",
   "crates/catalog-firmware-identity",
@@ -95,6 +96,8 @@ members = [
   "crates/emulator-xp5-imaging",
   "crates/emulator-parts-bluetooth",
   "crates/emulator-parts-cyw43455",
+  "crates/emulator-parts-cyw43455-fullmac",
+  "crates/emulator-parts-cyw43455-wire",
   "crates/emulator-parts-io",
   "crates/emulator-parts-usb",
   "crates/emulator-parts-wifi",
@@ -181,6 +184,7 @@ fujimod-catalog = { path = "crates/catalog", version = "0.1.0" }
 fujimod-catalog-bulk = { path = "crates/catalog-bulk", version = "0.1.0" }
 fujimod-catalog-restart = { path = "crates/catalog-restart", version = "0.1.0" }
 fujimod-catalog-memory-reservations = { path = "crates/catalog-memory-reservations", version = "0.1.0" }
+fujimod-catalog-sd-boot-v2 = { path = "crates/catalog-sd-boot-v2", version = "0.1.0" }
 fujimod-catalog-card = { path = "crates/catalog-card", version = "0.1.0" }
 fujimod-catalog-execution = { path = "crates/catalog-execution", version = "0.1.0" }
 fujimod-catalog-workflows = { path = "crates/catalog-workflows", version = "0.1.0" }
@@ -234,6 +238,8 @@ fujimod-emulator-xp5-storage = { path = "crates/emulator-xp5-storage", version =
 fujimod-emulator-xp5-imaging = { path = "crates/emulator-xp5-imaging", version = "0.1.0" }
 fujimod-emulator-parts-bluetooth = { path = "crates/emulator-parts-bluetooth", version = "0.1.0" }
 fujimod-emulator-parts-cyw43455 = { path = "crates/emulator-parts-cyw43455", version = "0.1.0" }
+fujimod-emulator-parts-cyw43455-fullmac = { path = "crates/emulator-parts-cyw43455-fullmac", version = "0.1.0" }
+fujimod-emulator-parts-cyw43455-wire = { path = "crates/emulator-parts-cyw43455-wire", version = "0.1.0" }
 fujimod-emulator-parts-io = { path = "crates/emulator-parts-io", version = "0.1.0" }
 fujimod-emulator-parts-usb = { path = "crates/emulator-parts-usb", version = "0.1.0" }
 fujimod-emulator-parts-wifi = { path = "crates/emulator-parts-wifi", version = "0.1.0" }

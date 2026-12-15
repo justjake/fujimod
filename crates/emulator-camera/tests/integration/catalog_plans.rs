@@ -22,7 +22,7 @@ enum Expected {
 use Expected::{Gap, Rec, Started};
 use StartupPath::{Application, Exr2, Xp5};
 
-const NO_DEVICE_LIST: &str = "has no device list yet";
+const NOT_A_CAMERA: &str = "cannot be opened as a camera";
 const NO_XP5_INPUTS: &str = "declares no XP5 startup inputs yet";
 const NO_DRAM: &str = "declares no DRAM address space";
 const PLAN: &str = "starts from an application startup plan";
@@ -46,7 +46,7 @@ const EXPECTED: &[(&str, Expected)] = &[
     ("x70-110", Rec(Exr2)),
     ("xa1-150", Started(Exr2)),
     ("xa2-130", Started(Exr2)),
-    ("xa3-222", Gap(NO_DEVICE_LIST)),
+    ("xa3-222", Gap(NOT_A_CAMERA)),
     ("xe2-411", Rec(Exr2)),
     ("xe2s-111", Rec(Exr2)),
     ("xe3-132", Gap(NO_START)),
@@ -155,7 +155,7 @@ fn a_body_opens_its_newest_firmware_and_names_refusals() {
             .contains("body xh2s has no firmware 9.99; the catalog has 7.30")
     );
     assert!(refusal("x70", FirmwareChoice::Empty).contains("cannot start from an empty flash"));
-    assert!(refusal("xa3", FirmwareChoice::Newest).contains("body xa3 has no device list yet"));
+    assert!(refusal("xa3", FirmwareChoice::Newest).contains("cannot be opened as a camera"));
     assert!(refusal("no-such-body", FirmwareChoice::Newest).contains("not in the catalog"));
 }
 

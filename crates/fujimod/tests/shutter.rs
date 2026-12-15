@@ -13,6 +13,7 @@ struct Gatt {
     writes: Arc<Mutex<Vec<Vec<u8>>>>,
     hold: bool,
     fail: bool,
+    lose_press_ack: bool,
 }
 #[async_trait::async_trait]
 impl ble::GattClient for Gatt {
@@ -28,6 +29,11 @@ impl ble::GattClient for Gatt {
     async fn write(&self, id: ble::Uuid, b: &[u8]) -> Result<(), ble::Error> {
         if id == ble::SHUTTER {
             self.writes.lock().unwrap().push(b.to_vec());
+            // Record delivery before losing the acknowledgment: the camera may
+            // have acted even though the caller cannot establish completion.
+            if self.lose_press_ack && b == [2, 0] {
+                return Err(ble::Error::Timeout(id));
+            }
             if self.fail && b == [2, 0] {
                 return Err(ble::Error::Busy);
             }
@@ -135,6 +141,45 @@ fn bluetooth_releases_preserves_registration_and_never_retries() {
         }
     });
 }
+#[test]
+fn lost_bluetooth_press_ack_cleans_up_without_retry_on_reconnect() {
+    block_on(async {
+        let gatt = Gatt {
+            lose_press_ack: true,
+            ..Default::default()
+        };
+        let mut remote = buttons(gatt.clone()).await;
+        let mut action = shutter::bluetooth(&mut remote, pulse()).unwrap();
+        let failure = action.fire().await.unwrap_err();
+        assert!(failure.action_may_have_run);
+        assert_eq!(action.state(), shutter::State::Failed);
+        assert!(matches!(
+            action.fire().await.unwrap_err().cause,
+            shutter::Cause::AlreadyAttempted
+        ));
+        drop(action);
+        let expected = vec![vec![1, 0], vec![2, 0], vec![1, 0], vec![0, 0]];
+        assert_eq!(*gatt.writes.lock().unwrap(), expected);
+        assert_eq!(remote.state(), ble::remote::ButtonState::Idle);
+        drop(remote.into_registered().unwrap());
+
+        // A fresh registered connection shares the observed camera transcript.
+        // Reconnecting alone must not recreate or retry the uncertain action.
+        let reconnected = buttons(gatt.clone()).await;
+        assert_eq!(reconnected.state(), ble::remote::ButtonState::Idle);
+        assert_eq!(*gatt.writes.lock().unwrap(), expected);
+        assert_eq!(
+            gatt.writes
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|b| b.as_slice() == [2, 0])
+                .count(),
+            1
+        );
+    });
+}
+
 #[test]
 fn dropped_pulse_is_latched_and_held_owner_cannot_be_reused() {
     block_on(async {

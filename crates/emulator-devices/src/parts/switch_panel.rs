@@ -232,6 +232,30 @@ impl SwitchPanel {
         panel.signals()?;
         Ok(panel)
     }
+    /// Start with the current positions of any controls present on this panel.
+    /// Check the combination as a whole, keeping the declared defaults intact.
+    pub fn with_positions(
+        spec: Spec,
+        positions: &BTreeMap<String, String>,
+    ) -> Result<Self, String> {
+        let mut panel = Self::new(spec)?;
+        if positions.is_empty() {
+            return Ok(panel);
+        }
+        for control in &panel.spec.controls {
+            if let Some(position) = positions.get(&control.id) {
+                if !control.positions.contains(position) {
+                    return Err(format!(
+                        "initial position {position} is not declared for {}",
+                        control.id
+                    ));
+                }
+                panel.positions.insert(control.id.clone(), position.clone());
+            }
+        }
+        panel.signals()?;
+        Ok(panel)
+    }
     pub fn spec(&self) -> &Spec {
         &self.spec
     }

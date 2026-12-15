@@ -6365,6 +6365,20 @@
         },
         {
           "additionalProperties": false,
+          "description": "Reset through the boot ROM with the boot-source straps selecting internal flash: a\npower-on without the SD boot buttons, with whatever card is in the slot.",
+          "properties": {
+            "kind": {
+              "const": "rom_flash",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "Enter through the selected firmware's loader entry.",
           "properties": {
             "kind": {

@@ -1901,7 +1901,17 @@
               }
             ],
             "model": {
-              "kind": "sata-host"
+              "kind": "sata-host",
+              "hardware": {
+                "card_bridge": {
+                  "command_ticks": 100,
+                  "status_reply_device": 1
+                }
+              },
+              "irq": {
+                "core": 0,
+                "line": 114
+              }
             }
           },
           {
@@ -2514,7 +2524,8 @@
           ],
           "quadrature": false,
           "initial_phase": 0,
-          "capture_channel": null
+          "capture_channel": null,
+          "counts_per_tick": 2
         },
         "power_peripherals": {
           "kind": "power",

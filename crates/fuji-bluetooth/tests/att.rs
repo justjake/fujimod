@@ -15,6 +15,7 @@ fn frame(pdu: &[u8]) -> Vec<u8> {
 enum Step {
     Send(Vec<u8>),
     Receive(Option<Vec<u8>>),
+    After(Duration, Vec<u8>),
 }
 struct Script {
     steps: VecDeque<Step>,
@@ -35,6 +36,11 @@ impl Bearer for Script {
                     self.now += timeout;
                 }
                 Ok(value)
+            }
+            Step::After(elapsed, value) => {
+                assert!(elapsed <= timeout);
+                self.now += elapsed;
+                Ok(Some(value))
             }
             other => panic!("expected {other:?}, got receive"),
         }
@@ -253,4 +259,274 @@ fn legacy_scan_response_supplies_service_and_rejects_ambiguous_tokens() {
     assert!(Advertisement::parse_legacy(&[0, 2], &scan).is_err());
     assert!(Advertisement::parse_legacy(&[0; 32], &[]).is_err());
     assert!(Advertisement::parse_legacy(&[2, 7, 0], &[]).is_err());
+}
+
+struct SecurityBearer {
+    script: Script,
+    result: Option<Result<(), Error>>,
+    calls: usize,
+}
+impl Bearer for SecurityBearer {
+    fn send(&mut self, frame: Vec<u8>) -> Result<(), Error> {
+        self.script.send(frame)
+    }
+    fn receive(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, Error> {
+        self.script.receive(timeout)
+    }
+    fn now(&self) -> Duration {
+        self.script.now()
+    }
+    fn secure(&mut self, timeout: Duration) -> Result<(), Error> {
+        assert_eq!(timeout, TIMEOUT);
+        self.calls += 1;
+        self.result.take().expect("unexpected security retry")
+    }
+}
+
+#[test]
+fn security_requires_backend_acknowledgement_and_passes_timeout() {
+    block_on(async {
+        let c = Client::discover(
+            SecurityBearer {
+                script: script(discovery()),
+                result: Some(Ok(())),
+                calls: 0,
+            },
+            23,
+            TIMEOUT,
+        )
+        .unwrap();
+        c.secure().await.unwrap();
+        assert!(c.has(TIME).await.unwrap());
+        let io = c.into_inner();
+        assert_eq!(io.calls, 1);
+        assert!(io.script.steps.is_empty());
+    });
+}
+
+#[test]
+fn security_transport_error_requires_reconnection() {
+    block_on(async {
+        let c = Client::discover(
+            SecurityBearer {
+                script: script(discovery()),
+                result: Some(Err(Error::Transport("security failed".into()))),
+                calls: 0,
+            },
+            23,
+            TIMEOUT,
+        )
+        .unwrap();
+        assert!(
+            matches!(c.secure().await, Err(Error::Transport(message)) if message == "security failed")
+        );
+        assert!(matches!(c.secure().await, Err(Error::Transport(_))));
+        assert!(matches!(c.has(TIME).await, Err(Error::Transport(_))));
+        assert_eq!(c.into_inner().calls, 1);
+    });
+}
+
+#[test]
+fn failed_att_link_never_requests_security() {
+    block_on(async {
+        let mut steps = discovery();
+        steps.extend([send(&[18, 3, 0, 1]), receive(&[19, 0])]);
+        let c = Client::discover(
+            SecurityBearer {
+                script: script(steps),
+                result: Some(Ok(())),
+                calls: 0,
+            },
+            23,
+            TIMEOUT,
+        )
+        .unwrap();
+        assert!(c.write(SHUTTER, &[1]).await.is_err());
+        assert!(matches!(c.secure().await, Err(Error::Transport(_))));
+        assert_eq!(c.into_inner().calls, 0);
+    });
+}
+
+#[test]
+fn default_security_refusal_preserves_healthy_link() {
+    block_on(async {
+        let c = client(vec![]);
+        assert!(matches!(c.secure().await, Err(Error::Unsupported)));
+        assert!(matches!(c.secure().await, Err(Error::Unsupported)));
+        assert!(c.has(TIME).await.unwrap());
+        done(c);
+    });
+}
+
+#[test]
+fn unsubscribe_acknowledges_zero_and_preserves_interleaved_values() {
+    use fujimod_fuji_bluetooth::background_sync::SyncClient;
+    block_on(async {
+        let c = client(vec![
+            send(&[4, 4, 0, 7, 0]),
+            receive(&[0x1b, 3, 0, 1]),
+            receive(&[0x1b, 9, 0, 2]),
+            receive(&[5, 1, 5, 0, 2, 41]),
+            send(&[18, 5, 0, 0, 0]),
+            receive(&[0x1d, 3, 0, 3]),
+            send(&[0x1e]),
+            receive(&[0x1b, 9, 0, 4]),
+            receive(&[19]),
+            Step::Receive(None),
+        ]);
+        c.unsubscribe(SHUTTER).await.unwrap();
+        assert_eq!(
+            c.next_value(TIME, Duration::ZERO).await.unwrap(),
+            Some(vec![2])
+        );
+        assert_eq!(
+            c.next_value(TIME, Duration::ZERO).await.unwrap(),
+            Some(vec![4])
+        );
+        assert_eq!(c.next_value(SHUTTER, Duration::ZERO).await.unwrap(), None);
+        done(c);
+    });
+}
+
+#[test]
+fn unsuccessful_unsubscribe_keeps_pending_values() {
+    use fujimod_fuji_bluetooth::background_sync::SyncClient;
+    block_on(async {
+        let c = client(vec![
+            send(&[4, 4, 0, 7, 0]),
+            receive(&[0x1b, 3, 0, 7]),
+            receive(&[1, 4, 4, 0, 10]),
+        ]);
+        assert!(matches!(
+            c.unsubscribe(SHUTTER).await,
+            Err(Error::Unsupported)
+        ));
+        assert_eq!(
+            c.next_value(SHUTTER, Duration::ZERO).await.unwrap(),
+            Some(vec![7])
+        );
+        done(c);
+    });
+}
+
+#[test]
+fn zero_time_poll_drains_interleaved_events_without_advancing_time() {
+    block_on(async {
+        let c = client(vec![receive(&[0x1b, 9, 0, 8]), Step::Receive(None)]);
+        assert_eq!(c.next_value(SHUTTER, Duration::ZERO).await.unwrap(), None);
+        assert_eq!(
+            c.next_value(TIME, Duration::ZERO).await.unwrap(),
+            Some(vec![8])
+        );
+        done(c);
+    });
+}
+
+#[test]
+fn unsubscribe_write_refusal_is_not_reported_as_success() {
+    use fujimod_fuji_bluetooth::background_sync::SyncClient;
+    block_on(async {
+        let c = client(vec![
+            send(&[4, 4, 0, 7, 0]),
+            receive(&[5, 1, 5, 0, 2, 41]),
+            send(&[18, 5, 0, 0, 0]),
+            receive(&[0x1b, 3, 0, 7]),
+            receive(&[1, 18, 5, 0, 3]),
+        ]);
+        assert!(matches!(
+            c.unsubscribe(SHUTTER).await,
+            Err(Error::Transport(_))
+        ));
+        assert!(matches!(
+            c.unsubscribe(SHUTTER).await,
+            Err(Error::Transport(_))
+        ));
+        done(c);
+    });
+}
+
+fn prompt_client(extra: Vec<Step>) -> Client<Script> {
+    use fujimod_fuji_bluetooth::FujiBle;
+    let mut steps = discovery();
+    steps[3] = receive(&declaration(2, 3, FujiBle::DATE_SYNC_STATE));
+    steps[5] = receive(&declaration(8, 9, FujiBle::GEOTAG_UPDATE));
+    steps.extend(extra);
+    Client::discover(script(steps), 23, TIMEOUT).unwrap()
+}
+fn prompt_config() -> fujimod_fuji_bluetooth::background_sync::Config {
+    fujimod_fuji_bluetooth::background_sync::Config {
+        clock: true,
+        location: true,
+        maximum_fix_age: TIMEOUT,
+        wait_timeout: TIMEOUT,
+    }
+}
+#[test]
+fn prompt_wait_prioritizes_queued_handles_and_retains_remaining_values() {
+    use fujimod_fuji_bluetooth::{FujiBle, background_sync::SyncClient, device::SyncRequest};
+    block_on(async {
+        for first in [false, true] {
+            let c = prompt_client(vec![
+                send(&[10, 3, 0]),
+                receive(&[0x1b, 9, 0, 1]),
+                receive(&[0x1b, 3, 0, 2]),
+                receive(&[0x1b, 9, 0, 3]),
+                receive(&[11, 0]),
+            ]);
+            c.read(FujiBle::DATE_SYNC_STATE).await.unwrap();
+            assert_eq!(
+                c.wait_prompt(prompt_config(), first).await.unwrap(),
+                Some(if first {
+                    SyncRequest::Location
+                } else {
+                    SyncRequest::Clock
+                })
+            );
+            let remaining = if first {
+                FujiBle::DATE_SYNC_STATE
+            } else {
+                FujiBle::GEOTAG_UPDATE
+            };
+            assert_eq!(
+                c.next_value(remaining, Duration::ZERO).await.unwrap(),
+                Some(vec![if first { 2 } else { 1 }])
+            );
+            assert_eq!(
+                c.next_value(FujiBle::GEOTAG_UPDATE, Duration::ZERO)
+                    .await
+                    .unwrap(),
+                Some(vec![3])
+            );
+            done(c);
+        }
+    });
+}
+#[test]
+fn prompt_wait_has_one_deadline_and_no_delay_for_second_handle() {
+    use fujimod_fuji_bluetooth::{background_sync::SyncClient, device::SyncRequest};
+    block_on(async {
+        for first in [false, true] {
+            let handle = if first { 3 } else { 9 };
+            let c = prompt_client(vec![Step::After(
+                Duration::from_millis(250),
+                frame(&[0x1b, handle, 0, 1]),
+            )]);
+            assert_eq!(
+                c.wait_prompt(prompt_config(), first).await.unwrap(),
+                Some(if first {
+                    SyncRequest::Clock
+                } else {
+                    SyncRequest::Location
+                })
+            );
+            let io = c.into_inner();
+            assert_eq!(io.now, Duration::from_millis(250));
+            assert!(io.steps.is_empty());
+        }
+        let c = prompt_client(vec![Step::Receive(None)]);
+        assert_eq!(c.wait_prompt(prompt_config(), false).await.unwrap(), None);
+        let io = c.into_inner();
+        assert_eq!(io.now, TIMEOUT);
+        assert!(io.steps.is_empty());
+    });
 }

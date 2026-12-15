@@ -12,7 +12,6 @@ pub fn register_interface_models(constructors: &mut Constructors) {
     constructors.add("exr2-pulse", pulse_unit);
     constructors.add("block86000", block86000);
     constructors.add("register-stub", register_stub);
-    constructors.add("sata-host", sata_host);
     constructors.add("exr-adc", exr_adc);
     constructors.add("exr-command-gpu", exr_command_gpu);
     constructors.add("exr-display-pipe", exr_display_pipe);
@@ -180,15 +179,6 @@ fn register_stub(_builder: Builder<'_>, model: Model) -> Result<Built, String> {
     };
     Ok(Built::Device(Box::new(
         fujimod_emulator_devices::exr::register_stub::RegisterStub::new(options)?,
-    )))
-}
-
-fn sata_host(_builder: Builder<'_>, model: Model) -> Result<Built, String> {
-    let Model::SataHost { options } = model else {
-        return Err("constructor called for another model kind".into());
-    };
-    Ok(Built::Device(Box::new(
-        fujimod_emulator_devices::exr2::sata_host::SataHost::new(options)?,
     )))
 }
 

@@ -3795,7 +3795,8 @@
       "event": 46,
       "debug_key": "AE",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "fn1_button"
       },
       "scanner": {
         "index": 12,
@@ -4129,7 +4130,8 @@
       "event": 27,
       "debug_key": "POP",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "flash_pop_up_button"
       },
       "scanner": {
         "index": 23,
@@ -5430,5 +5432,16 @@
     }
   ],
   "undelivered_rows": [],
-  "interfaces": {}
+  "interfaces": {
+    "power": {
+      "kind": "power_switch",
+      "connection_id": "power",
+      "saved_inputs": 1074397184,
+      "endpoint": 9,
+      "register": 96,
+      "mask": 1,
+      "on_value": 0,
+      "off_value": 1
+    }
+  }
 }

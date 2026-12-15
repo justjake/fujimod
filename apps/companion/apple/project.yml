@@ -1,0 +1,121 @@
+name: Companion
+packages:
+  CompanionTypes:
+    path: build/CompanionTypes
+options:
+  deploymentTarget:
+    iOS: '18.0'
+    macOS: '15.0'
+settings:
+  base:
+    SWIFT_VERSION: '5.0'
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    ARCHS: arm64
+    DEVELOPMENT_TEAM: ''
+targetTemplates:
+  CompanionApp:
+    type: application
+    sources:
+      - Sources
+      - path: AppIcon.icon
+        buildPhase: resources
+    dependencies:
+      - package: CompanionTypes
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.fujimod.companion
+        PRODUCT_NAME: FujiMod
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_FILE: Info.plist
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/Bridge.h
+        LIBRARY_SEARCH_PATHS: '$(inherited) $(SRCROOT)/build/$(PLATFORM_NAME)'
+        OTHER_LDFLAGS: '$(inherited) -lfujimod_companion'
+        CODE_SIGN_ENTITLEMENTS: $(ENTITLEMENT_FILE)
+    preBuildScripts:
+      - name: Render camera illustrations
+        inputFiles:
+          - '$(SRCROOT)/../../web/src/ui/camera-illustrations/X70.generated.svg'
+          - '$(SRCROOT)/../../web/src/ui/camera-illustrations/X100T.generated.svg'
+        outputFiles:
+          - '$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/X70.png'
+          - '$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/X100T.png'
+        script: |
+          set -eu
+          export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
+          mkdir -p "$(dirname "$SCRIPT_OUTPUT_FILE_0")"
+          render_camera() {
+            mise exec -- resvg --export-area-drawing --zoom 1.25 "$1" "$2"
+          }
+          render_camera "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
+          render_camera "$SCRIPT_INPUT_FILE_1" "$SCRIPT_OUTPUT_FILE_1"
+      - name: Include playback photos in Design Studio
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          if [ "$CONFIGURATION" = Debug ]; then
+            export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
+            for model in X-T5 X100VI; do
+              mise exec -- resvg --export-area-drawing --zoom 1.25 "$SRCROOT/../../web/src/ui/camera-illustrations/$model.generated.svg" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/$model.png"
+            done
+            folder="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Studio"
+            mkdir -p "$folder"
+            for id in 15 16 29 49 74 84 85 110 121 164 166 177; do
+              cp "$SRCROOT/../../web/public/features/playback/img/$id.webp" "$folder/"
+            done
+          fi
+      - name: Build Crux core
+        script: /bin/sh "$SRCROOT/build-core.sh"
+        basedOnDependencyAnalysis: false
+targets:
+  Companion:
+    templates: [CompanionApp]
+    platform: iOS
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: '1,2'
+  CompanionMac:
+    templates: [CompanionApp]
+    platform: macOS
+    settings:
+      base:
+        COMBINE_HIDPI_IMAGES: YES
+  CompanionUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Companion
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.fujimod.companion.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Companion
+  CompanionTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Tests
+    dependencies:
+      - target: Companion
+      - package: CompanionTypes
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.fujimod.companion.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: '$(BUILT_PRODUCTS_DIR)/FujiMod.app/FujiMod'
+        BUNDLE_LOADER: '$(TEST_HOST)'
+schemes:
+  Companion:
+    build:
+      targets:
+        Companion: all
+    test:
+      targets: [CompanionTests, CompanionUITests]
+    run:
+      config: Debug
+  CompanionMac:
+    build:
+      targets:
+        CompanionMac: all
+    run:
+      config: Debug

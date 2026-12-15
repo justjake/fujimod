@@ -535,11 +535,14 @@ fn bounded_control20_writes_echo_and_latch_only_at_an_acknowledged_sync() {
     for (family, value) in [
         (family::CONTROL20, 1),
         (family::SYNC, 0),
+        (family::CONTROL20, 2),
+        (family::SYNC, 0),
         (family::CONTROL20, 0),
         (family::STATUS, 0),
         (family::SYNC, 0),
     ] {
         let before = port.save()["state"]["control20"].clone();
+        let staged = port.save()["state"]["staged_control20"].clone();
         assert_eq!(
             request(&mut port, family, value, &mut time).unwrap(),
             if family == family::STATUS {
@@ -552,25 +555,18 @@ fn bounded_control20_writes_echo_and_latch_only_at_an_acknowledged_sync() {
             assert_eq!(port.save()["state"]["control20"], before);
             assert_eq!(port.save()["state"]["staged_control20"], value);
         } else if family == family::SYNC {
-            assert_eq!(
-                port.save()["state"]["control20"],
-                if before.is_null() {
-                    serde_json::json!(1)
-                } else {
-                    serde_json::json!(0)
-                }
-            );
+            assert_eq!(port.save()["state"]["control20"], staged);
             assert_eq!(
                 port.save()["state"]["staged_control20"],
                 serde_json::Value::Null
             );
         }
     }
-    assert!(request(&mut port, family::CONTROL20, 2, &mut time).is_err());
+    assert!(request(&mut port, family::CONTROL20, 3, &mut time).is_err());
     let saved = port.save();
     for field in ["control20", "staged_control20"] {
         let mut bad = saved.clone();
-        bad["state"][field] = serde_json::json!(2);
+        bad["state"][field] = serde_json::json!(3);
         assert!(port.restore(&bad).is_err());
         assert_eq!(port.save(), saved);
     }

@@ -241,8 +241,10 @@ impl Installer {
     pub async fn status(&mut self, body: &mut impl Body, token: u32) -> Result<ControlResult> {
         self.control(body, Operation::Status, token).await
     }
-    /// Stop what INIT started. Repeat until `live` is zero: a task between
-    /// safe points stays held until a later TEARDOWN.
+    /// Stop what INIT started. Repeat until `result` and `live` are zero: a
+    /// body may answer with what it still waits for before it has run its
+    /// finis (`finis_done` 0), and a task between safe points stays held
+    /// until a later TEARDOWN.
     pub async fn teardown(&mut self, body: &mut impl Body, token: u32) -> Result<ControlResult> {
         self.control(body, Operation::Teardown, token).await
     }
@@ -432,7 +434,14 @@ impl Installer {
                 return Err(Error::Invalid("hook readback differs"));
             }
         }
-        if op == Operation::Teardown && result.finis_done != Some(1) {
+        // A TEARDOWN still waiting on the body's own tasks answers with what
+        // it holds before it has run its finis; the caller repeats it. One
+        // that holds nothing must have run them.
+        if op == Operation::Teardown
+            && result.finis_done != Some(1)
+            && result.result == 0
+            && result.live.unwrap_or(0) == 0
+        {
             return Err(Error::Invalid("TEARDOWN did not complete"));
         }
         if op == Operation::Init

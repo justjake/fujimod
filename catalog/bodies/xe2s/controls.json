@@ -833,20 +833,64 @@
       "location": "rear",
       "manual_page": 36,
       "icon": "flash",
+      "connection_ids": [
+        "controls-gpio-3-2"
+      ],
       "assignable": false,
       "pushable": false,
+      "positions": [
+        {
+          "id": "raised",
+          "label": "Raised"
+        },
+        {
+          "id": "lowered",
+          "label": "Lowered"
+        }
+      ],
       "default_function": "Pops up the built-in flash.",
-      "mechanical": false
+      "mechanical": false,
+      "behavior": {
+        "kind": "lever",
+        "positions": [
+          {
+            "id": "raised",
+            "key": {
+              "kind": "debug_key",
+              "name": "POP"
+            },
+            "asserted": true
+          },
+          {
+            "id": "lowered",
+            "key": {
+              "kind": "debug_key",
+              "name": "POP"
+            },
+            "asserted": false
+          }
+        ]
+      }
     },
     "fn1_button": {
       "name": "Function button (Fn1)",
       "location": "rear",
       "manual_page": 44,
       "face": "Fn1",
+      "connection_ids": [
+        "controls-adc-6"
+      ],
       "assignable": true,
-      "pushable": false,
+      "pushable": true,
       "default_function": "Displays photometry options by default; function-button roles are assignable. In playback, zooms out.",
-      "mechanical": false
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "AE"
+        }
+      }
     },
     "fn2_button": {
       "name": "Function button (Fn2)",
@@ -999,6 +1043,9 @@
       "location": "top",
       "manual_page": 21,
       "face": "ON/OFF",
+      "connection_ids": [
+        "power"
+      ],
       "assignable": false,
       "pushable": false,
       "positions": [

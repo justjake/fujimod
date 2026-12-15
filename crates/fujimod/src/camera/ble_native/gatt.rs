@@ -5,7 +5,11 @@ use super::{
     inbox::Inbox,
     transport,
 };
-use crate::camera::bluetooth::{Error, GattClient, Uuid};
+use crate::camera::bluetooth::{
+    Error, FujiBle, GattClient, Uuid,
+    background_sync::{Config, SyncClient},
+    device::SyncRequest,
+};
 use async_trait::async_trait;
 use btleplug::api::{Peripheral, WriteType};
 use std::{
@@ -15,11 +19,15 @@ use std::{
 };
 use tokio::{
     sync::{Mutex, MutexGuard, Semaphore},
+    task::JoinHandle,
     time::{sleep, timeout},
 };
 
 struct State {
     lease: Option<Lease>,
+    // A handoff may time out before the OS completes disconnect. A retry
+    // joins this exact task even if another peripheral has since connected.
+    closing: Option<JoinHandle<Result<(), Error>>>,
     usable: bool,
 }
 
@@ -55,6 +63,7 @@ impl<P: Peripheral, B: Bonds<P>> Gatt<P, B> {
             limit: owner.limits.io_timeout,
             state: Mutex::new(State {
                 lease: Some(lease),
+                closing: None,
                 usable: true,
             }),
         }
@@ -88,11 +97,19 @@ impl<P: Peripheral, B: Bonds<P>> Gatt<P, B> {
         self.owner(slot)?;
         let mut state = self.state.try_lock().map_err(|_| Error::Busy)?;
         state.usable = false;
-        let lease = state
-            .lease
-            .take()
-            .ok_or(Error::Invalid("Bluetooth session already closed"))?;
-        lease.close().await
+        if let Some(lease) = state.lease.take() {
+            state.closing = Some(lease.spawn_close());
+        }
+        // Awaiting a borrowed JoinHandle is cancellation safe. If this
+        // future is dropped the task continues, and a retry can observe its
+        // result exactly once. Dropping the GATT owner detaches the task.
+        let result = state
+            .closing
+            .as_mut()
+            .ok_or(Error::Invalid("Bluetooth session already closed"))?
+            .await;
+        state.closing = None;
+        result.unwrap_or(Err(Error::AdapterRetired))
     }
 
     // Cancellation or transport failure leaves the connection unusable. Only
@@ -177,15 +194,30 @@ impl<P: Peripheral, B: Bonds<P>> GattClient for Gatt<P, B> {
     async fn subscribe(&self, uuid: Uuid, indication: bool) -> Result<(), Error> {
         let c = self.catalog.subscription(uuid, indication)?;
         self.operation(async {
+            let mut inbox = self.inbox.lock().await;
+            if inbox.subscribed(uuid, c.service_uuid, indication)? {
+                return Ok(());
+            }
+            inbox.drain().await?;
             self.bounded(uuid, self.peer.subscribe(c)).await?;
-            self.inbox.lock().await.subscribe(uuid, c.service_uuid)
+            inbox.subscribe(uuid, c.service_uuid, indication)
         })
         .await
     }
 
     async fn next_value(&self, uuid: Uuid, wait: Duration) -> Result<Option<Vec<u8>>, Error> {
-        self.operation(async { self.inbox.lock().await.next(uuid, wait).await })
-            .await
+        let mut state = self.ready()?;
+        if self.saved.is_some() && self.verified.get().is_none() {
+            return Err(Error::Unsupported);
+        }
+        if !wait.is_zero() {
+            super::check_duration(wait)?;
+        }
+        let result = self.inbox.lock().await.next(uuid, wait).await;
+        if result.is_err() {
+            state.usable = false;
+        }
+        result
     }
 
     async fn delay(&self, duration: Duration) -> Result<(), Error> {
@@ -201,5 +233,72 @@ impl<P: Peripheral, B: Bonds<P>> GattClient for Gatt<P, B> {
 
     fn maximum_write_len(&self) -> usize {
         catalog::write_limit(self.peer.mtu())
+    }
+}
+
+#[async_trait]
+impl<P: Peripheral, B: Bonds<P>> SyncClient for Gatt<P, B> {
+    async fn wait_prompt(
+        &self,
+        config: Config,
+        location_first: bool,
+    ) -> Result<Option<SyncRequest>, Error> {
+        // Hold serialization ownership, but do not poison a read-only queue
+        // wait when Service cancels it. Inbox only removes a returned value.
+        let mut state = self.ready()?;
+        if self.saved.is_some() && self.verified.get().is_none() {
+            return Err(Error::Unsupported);
+        }
+        super::check_duration(config.wait_timeout)?;
+        let mut wanted = Vec::with_capacity(2);
+        if config.clock {
+            wanted.push(FujiBle::DATE_SYNC_STATE);
+        }
+        if config.location {
+            wanted.push(FujiBle::GEOTAG_UPDATE);
+        }
+        if location_first {
+            wanted.reverse();
+        }
+        let result = self
+            .inbox
+            .lock()
+            .await
+            .next_any(&wanted, config.wait_timeout)
+            .await;
+        if result.is_err() {
+            state.usable = false;
+        }
+        result.map(|value| {
+            value.map(|(id, _)| {
+                if id == FujiBle::DATE_SYNC_STATE {
+                    SyncRequest::Clock
+                } else {
+                    SyncRequest::Location
+                }
+            })
+        })
+    }
+
+    async fn unsubscribe(&self, uuid: Uuid) -> Result<(), Error> {
+        // Cleanup remains possible after an uncertain/canceled subscribe. Never
+        // turn an unusable connection back into a healthy one during cleanup.
+        let mut state = self.state.try_lock().map_err(|_| Error::Busy)?;
+        if state.lease.is_none() {
+            return Err(Error::Transport("Bluetooth session already closed".into()));
+        }
+        if self.saved.is_some() && self.verified.get().is_none() {
+            return Err(Error::Unsupported);
+        }
+        let c = self
+            .catalog
+            .subscription(uuid, false)
+            .or_else(|_| self.catalog.subscription(uuid, true))?;
+        let healthy = state.usable;
+        state.usable = false;
+        self.bounded(uuid, self.peer.unsubscribe(c)).await?;
+        self.inbox.lock().await.unsubscribe(uuid);
+        state.usable = healthy;
+        Ok(())
     }
 }

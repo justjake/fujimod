@@ -152,6 +152,29 @@ pub struct Hardware {
     pub parts: Parts,
 }
 
+/// The device on a SATA host's link.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ConstructionSataHostHardware"))]
+pub struct SataHostHardware {
+    /// A bridge serving the body's SD card slot.
+    pub card_bridge: SataCardBridge,
+}
+
+/// A bridge on a SATA link that serves an SD card through an uploaded program.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ConstructionSataCardBridge"))]
+pub struct SataCardBridge {
+    /// Ticks the bridge stays busy for each command and each sector.
+    pub command_ticks: u64,
+    /// Device register of the status query's reply (vendor command 0xD1).
+    /// Declared, not measured.
+    pub status_reply_device: u8,
+}
+
 /// One status frame a register write selects.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -917,9 +940,16 @@ pub enum ConstructionModel {
         /// Completion interrupt.
         irq: Core,
     },
-    /// SATA host register window.
+    /// SATA host register window, and the device on its link.
     #[serde(rename = "sata-host")]
-    SataHost,
+    SataHost {
+        /// Device on the link; without one the link has no device.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hardware: Option<SataHostHardware>,
+        /// Interrupt of the device on the link.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        irq: Option<Core>,
+    },
     /// Addressed image transfer registers.
     #[serde(rename = "image-transfer")]
     ImageTransfer {

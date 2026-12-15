@@ -32,6 +32,7 @@ pub mod family {
     pub const APERTURE_TARGET: u16 = 0x60;
     pub const APERTURE_STEP: u16 = 0x61;
     pub const APERTURE_DRIVE: u16 = 0x62;
+    /// Image stabilization mode of the body: 0 off, 1 continuous, 2 shooting only.
     pub const CONTROL20: u16 = 0x80;
     /// Second (extended) identification record, also a 128-byte bulk read.
     pub const EXTENDED_IDENTIFICATION: u16 = 0x96;
@@ -606,7 +607,7 @@ impl Unit {
                     )
                 })?,
             CONTROL20 => {
-                if payload > 1 {
+                if payload > 2 {
                     return Err(format!(
                         "X-mount lens {} does not model control20 value {payload}",
                         self.spec.name
@@ -1073,8 +1074,8 @@ fn validate_state(unit: &Unit, state: &State) -> Result<(), String> {
     };
     if link.transmit_counter > 7
         || link.receive_counter > 7
-        || state.control20.is_some_and(|value| value > 1)
-        || state.staged_control20.is_some_and(|value| value > 1)
+        || state.control20.is_some_and(|value| value > 2)
+        || state.staged_control20.is_some_and(|value| value > 2)
         || link.replies.len() > REPLY_LIMIT
         || link
             .replies

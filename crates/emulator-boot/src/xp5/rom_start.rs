@@ -24,8 +24,8 @@ pub(crate) const CARD_FILE_NAME: &str = "marble_init.bin";
 pub(crate) const STARTUP_FILE_NAME: &str = "ffboot.bin";
 /// The card-name allowlist: exactly these two names, any case, in the root.
 const CARD_FILE_NAMES: [&str; 2] = [CARD_FILE_NAME, STARTUP_FILE_NAME];
-/// The merged initial-image bound of the session (512 MiB); a card file is read whole into memory.
-const MAX_CARD_FILE_BYTES: u64 = 512 << 20;
+/// The merged initial-image bound of the session (1 GiB); a card file is read whole into memory.
+const MAX_CARD_FILE_BYTES: u64 = 1024 << 20;
 
 /// AArch64 reset state of a core in the ROM: EL3h, D/A/I/F masked.
 pub(crate) const ROM_PSTATE: u64 = 0x3cd;
@@ -90,9 +90,14 @@ pub(crate) struct SetupHandoff {
     pub length: u64,
     pub sha256: String,
     pub source_straps: u32,
+    /// Optional GIC security configuration at this boot entry.
+    pub gic_security_states: Option<fujimod_catalog::firmware::GicSecurityStates>,
     /// Device windows the stock setup needs beyond the shared ROM-start fragment.
     #[serde(default)]
     pub device: Vec<DeviceWindow>,
+    /// Inherited state on existing devices at the internal-flash setup entry.
+    #[serde(default)]
+    pub window_options: Vec<WindowOptions>,
 }
 
 impl SetupHandoff {
@@ -168,6 +173,12 @@ pub(crate) fn secondary_park(entry: u64) -> Vec<u8> {
 impl Handoff {
     pub fn for_firmware(firmware: &str) -> Option<Result<Self, String>> {
         match firmware {
+            "xe5-112" => Some(
+                toml::from_str(include_str!(
+                    "../../../../catalog/firmware/xe5/1.12/xp5-boot/card-handoff.toml"
+                ))
+                .map_err(|error| format!("card-handoff.toml: {error}")),
+            ),
             "xt5-431" => Some(
                 toml::from_str(include_str!(
                     "../../../../catalog/firmware/xt5/4.31/xp5-boot/card-handoff.toml"
@@ -219,8 +230,8 @@ pub(crate) struct RomStart {
     /// a hand-off (`card-handoff.toml`); they replace the shared fragment's, whose register 0x10
     /// value follows another body's stage-one wake-cause mapping.
     pub reset_registers: Option<BTreeMap<String, u16>>,
-    /// The firmware's own window options for these starts (`card-handoff.toml`
-    /// `[[window_options]]`), applied after the shared fragment's.
+    /// The firmware's own `[[window_options]]` for this entry, applied
+    /// after any applicable options from the shared fragment.
     pub setup_window_options: Vec<WindowOptions>,
     /// True when slot 1 is populated through `loader_card` (internal-flash ROM setup start),
     /// so `rom_boot_state` must not overwrite slot 1's files or presence.
@@ -258,12 +269,14 @@ impl RomStart {
         )
     }
 
-    pub fn from_setup_handoff(handoff: SetupHandoff) -> Result<Self, String> {
+    pub fn from_setup_handoff(mut handoff: SetupHandoff) -> Result<Self, String> {
         let straps = handoff.source_straps;
-        let setup_windows = handoff.device.clone();
+        let setup_windows = std::mem::take(&mut handoff.device);
+        let window_options = std::mem::take(&mut handoff.window_options);
         let mut start = Self::with_media(Entry::SetupHandoff(handoff), false, Vec::new(), false)?;
         start.source_straps = straps;
         start.setup_windows = setup_windows;
+        start.setup_window_options = window_options;
         Ok(start)
     }
 
@@ -428,7 +441,7 @@ mod tests {
             .collect();
         extents.sort_unstable();
         assert!(extents.windows(2).all(|pair| pair[0].1 <= pair[1].0));
-        assert!(Handoff::for_firmware("xe5-112").is_none());
+        assert!(Handoff::for_firmware("nonexistent-firmware").is_none());
     }
 
     #[test]
@@ -676,5 +689,25 @@ mod tests {
             .unwrap();
         assert!(error.contains("not the captured ROM"), "{error}");
         std::fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn the_xe5_card_handoff_declares_the_stock_setup_it_runs() {
+        let handoff = Handoff::for_firmware("xe5-112").unwrap().unwrap();
+        assert_eq!(
+            (handoff.pc, handoff.sp, handoff.slot),
+            (0xff80_0000, 0xff83_0d00, 0xff9b_0000)
+        );
+        assert_eq!(handoff.secondary_wake_entry, Some(0));
+        assert_eq!(handoff.power_controller_registers["0"], 0x8202);
+        assert_eq!(handoff.power_controller_registers["10"], 2);
+        assert!(handoff.device.is_empty());
+        let card = RomStart::from_card_handoff(handoff, vec![]).unwrap();
+        let gpio = card
+            .setup_window_options
+            .iter()
+            .find(|options| options.base == 0xff90_7000)
+            .unwrap();
+        assert_eq!(gpio.set["pad_model"].as_str(), Some("data-latch"));
     }
 }

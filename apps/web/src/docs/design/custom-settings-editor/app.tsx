@@ -12,6 +12,7 @@ import {
   press,
   type UnifiedState,
 } from '../../../features/playback/editor/model';
+import { LayerCamera } from './layer-camera';
 import { UnifiedEditor } from '../../../features/playback/editor/unified-editor';
 
 /** The unified Custom Settings + Film Simulation Editor, live, with the
@@ -19,10 +20,12 @@ import { UnifiedEditor } from '../../../features/playback/editor/unified-editor'
  * keys; `film` starts with the Film Simulation tools expanded; `keys: false`
  * leaves the on-screen keys to that page. */
 export function CustomSettingsApp(props: {
+  layered?: boolean;
   connect?: (send: (key: CameraKey) => void) => void;
   film?: boolean;
   keys?: boolean;
 }) {
+  if (props.layered) return <LayerCamera />;
   const [state, setState] = createSignal<UnifiedState>(
     props.film
       ? createInitialState({
@@ -42,11 +45,8 @@ export function CustomSettingsApp(props: {
       : createInitialState(),
   );
 
-  const send = (key: CameraKey) => {
-    setState((prev) => press(prev, key));
-  };
+  const send = (key: CameraKey) => setState(press(state(), key));
   props.connect?.(send);
-
   return (
     <>
       <Fit>

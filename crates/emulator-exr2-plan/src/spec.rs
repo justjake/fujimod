@@ -439,8 +439,20 @@ pub enum Model {
         protected: bool,
         irq: InterruptLine,
     },
+    /// The SATA host, and the card slot behind a declared card bridge.
     SataHost {
-        options: fujimod_emulator_devices::exr2::sata_host::Options,
+        #[serde(default)]
+        options: serde_json::Value,
+        #[serde(default)]
+        card: Option<Card>,
+        #[serde(default)]
+        pins: Option<CardPins>,
+        #[serde(default)]
+        present: bool,
+        #[serde(default)]
+        protected: bool,
+        #[serde(default)]
+        irq: Option<fujimod_emulator_devices::exr2::irq_routes::Irq>,
     },
     SdioHost {
         options: serde_json::Value,
@@ -670,6 +682,9 @@ impl Model {
                 clock_gate: Some(clock),
                 ..
             } => refs.push(clock.as_str()),
+            Self::SataHost {
+                pins: Some(pins), ..
+            } => refs.push(pins.gpio.as_str()),
             Self::SdHost {
                 pins, clock_gate, ..
             } => {

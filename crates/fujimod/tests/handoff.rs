@@ -1,5 +1,11 @@
 #[path = "handoff/ble.rs"]
 mod ble;
+#[path = "common/ble_contract.rs"]
+mod ble_contract;
+#[path = "handoff/lifecycle.rs"]
+mod lifecycle;
+#[path = "handoff/sdk_tether.rs"]
+mod sdk_tether;
 use fujimod::camera::{
     bluetooth::{WifiAuthentication, WifiCredentials, WifiFunction},
     handoff::{CleanupError, Link, Network},
@@ -35,11 +41,13 @@ struct Log {
     sent: Vec<u8>,
     joins: usize,
     departures: usize,
+    camera_network_selected: bool,
 }
 type History = Arc<Mutex<Log>>;
 
 struct Stream {
     bytes: Cursor<Vec<u8>>,
+    stall_at_eof: bool,
     history: History,
 }
 impl AsyncRead for Stream {
@@ -48,6 +56,9 @@ impl AsyncRead for Stream {
         cx: &mut Context<'_>,
         dst: &mut [u8],
     ) -> Poll<io::Result<usize>> {
+        if self.stall_at_eof && self.bytes.position() == self.bytes.get_ref().len() as u64 {
+            return Poll::Pending;
+        }
         Pin::new(&mut self.bytes).poll_read(cx, dst)
     }
 }
@@ -74,12 +85,20 @@ struct Adapter {
     hang: bool,
     fail_departure: bool,
     fail_video: bool,
+    fail_socket: bool,
+    stall_at_eof: bool,
+    stall_first_leave: bool,
 }
 impl Network for Adapter {
     async fn join(&mut self, c: &WifiCredentials) -> Result<Ipv4Addr> {
         assert_eq!(c.ssid, "TEST-AP");
         assert_eq!(c.authentication, WifiAuthentication::Open);
-        self.history.lock().unwrap().joins += 1;
+        {
+            let mut log = self.history.lock().unwrap();
+            assert!(!log.camera_network_selected);
+            log.camera_network_selected = true;
+            log.joins += 1;
+        }
         if self.hang {
             pending::<()>().await;
         }
@@ -87,9 +106,15 @@ impl Network for Adapter {
     }
     async fn leave(&mut self) -> Result<()> {
         self.history.lock().unwrap().departures += 1;
+        if std::mem::take(&mut self.stall_first_leave) {
+            pending::<()>().await;
+        }
         if std::mem::take(&mut self.fail_departure) {
             return Err(Error::Protocol("leave".into()));
         }
+        let mut log = self.history.lock().unwrap();
+        assert!(log.camera_network_selected);
+        log.camera_network_selected = false;
         Ok(())
     }
 }
@@ -97,11 +122,17 @@ impl Connector for Adapter {
     type Stream = Stream;
     async fn connect(&mut self, port: u16) -> Result<Stream> {
         self.history.lock().unwrap().ports.push(port);
+        if self.fail_socket {
+            return Err(Error::Ptp(fujimod::camera::ptp::Error::Transport(
+                "socket denied".into(),
+            )));
+        }
         if self.fail_video && port == VIDEO_PORT {
             return Err(Error::Protocol("video".into()));
         }
         Ok(Stream {
             bytes: Cursor::new(std::mem::take(&mut self.replies)),
+            stall_at_eof: self.stall_at_eof,
             history: self.history.clone(),
         })
     }

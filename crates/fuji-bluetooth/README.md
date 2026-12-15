@@ -127,6 +127,8 @@ backend. Save the returned `Registered.saved` using the application's storage.
 - `RegisterBasic` selects an exact complete local name and an advertised pairing
   token; `RegisterSecure` selects an exact raw secure pairing tag. These variants
   explicitly permit initial registration. They never silently replace a saved profile.
+  On first secure registration, the workflow subscribes to both [pairing prompts](SYNC.md)
+  when both exist. A subscription failure disconnects the link.
 - `Reconnect(Basic)` matches the complete saved local name and rejects a different
   token when one is advertised. Registration always writes the saved token.
 - `Reconnect(Secure)` matches all saved tag bytes. The adapter receives the saved
@@ -352,8 +354,8 @@ empty/failed reads, protected credentials and retained handoff intent.
 
 Use the opt-in [`background_sync::Service`](SYNC.md) for independently enabled
 XApp clock/location prompts, fair bounded waiting, fresh caller snapshots and
-permission/freshness checks. Registration itself does not enable these prompt
-subscriptions.
+permission/freshness checks. Subscribing to prompts during initial
+secure pairing does not authorize the SDK to share time or location.
 
 ### Registered remote ownership and graceful cancellation
 
@@ -434,7 +436,11 @@ basic registration and a GPS update through a simulated Bluetooth controller.
 The [test](tests/virtual_controller.rs) reads the token from a legacy advertisement.
 A scripted camera host reads the SDK requests from the UART, verifies their bytes
 and writes the replies. The [controller guide](../emulator-parts-bluetooth/README.md)
-describes the board configuration and the remaining camera startup work.
+describes the board configuration. The [firmware example](../emulator-parts-bluetooth/README.md#repeating-a-pairing-run)
+also runs Secure Connections, SDK registration, prompt delivery, synthetic
+clock and location updates and bonded reconnect against emulated X-E5 1.12
+firmware. It checks the synchronization flag separately from the write
+acknowledgment.
 
 `att::Client::discover` takes an exclusive connected `att::Bearer`, the requested
 MTU (23–517) and a per-request timeout (up to 30 seconds). It implements
@@ -448,5 +454,9 @@ across the handle space and rejects ambiguous UUID lookups. The client reads
 long values, writes up to the smaller of MTU minus three and 512 bytes per
 acknowledged request, finds client configuration descriptors, confirms indications
 and queues up to 128 pending events by handle. A failed exchange requires a
-new connection. There is no SMP pairing, long write procedure or service cache.
+new connection. The [bearer](src/att.rs) owns security. Its default implementation
+refuses pairing. A secure session requires explicit confirmation on the current
+link. The [virtual phone](../emulator-camera/examples/bluetooth/phone.rs)
+uses the controller and SMP for that confirmation. Long writes and service
+caching remain unsupported.
 The emulator dependencies are confined to tests.

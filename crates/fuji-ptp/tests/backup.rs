@@ -158,6 +158,8 @@ use fujimod_ptp::{self as ptp, Container, ContainerKind, Session, Transport};
 use futures_lite::future::block_on;
 use std::collections::VecDeque;
 struct Wire {
+    lose_upload_reply: bool,
+    commands: Vec<u16>,
     replies: VecDeque<Container<Vec<u8>>>,
     transaction: u32,
     info: Vec<u8>,
@@ -166,9 +168,15 @@ struct Wire {
 }
 impl Transport for Wire {
     async fn send(&mut self, c: Container<&[u8]>) -> ptp::Result<()> {
+        if c.kind == ContainerKind::Command {
+            self.commands.push(c.code);
+        }
         self.transaction = c.transaction;
         if c.kind == ContainerKind::Data {
             self.uploads.push((c.code, c.payload.to_vec()));
+            if self.lose_upload_reply && c.code == ptp::SEND_OBJECT {
+                return Ok(());
+            }
         } else if matches!(c.code, 0x100c | 0x100d) {
             return Ok(());
         }
@@ -206,6 +214,9 @@ impl Transport for Wire {
         Ok(())
     }
     async fn receive(&mut self) -> ptp::Result<Container<Vec<u8>>> {
+        if self.lose_upload_reply && self.replies.is_empty() {
+            return Err(ptp::Error::Transport("lost upload response".into()));
+        }
         Ok(self.replies.pop_front().unwrap())
     }
 }
@@ -223,6 +234,8 @@ fn wire_for(model: &str, version: &str, serial: &str, file: Vec<u8>) -> Wire {
         ptp::write_string(&mut info, v);
     }
     Wire {
+        lose_upload_reply: false,
+        commands: Vec::new(),
         replies: VecDeque::new(),
         transaction: 0,
         info,
@@ -545,3 +558,76 @@ fn native_look_reports_unresolved_bytes_instead_of_implicit_defaults() {
 
 #[path = "backup/original.rs"]
 mod original;
+
+#[test]
+fn lost_final_restore_response_never_replays_and_reconnect_only_reads() {
+    block_on(async {
+        let caps = BackupCapability {
+            identity: Identity {
+                model: "X100VI".into(),
+                firmware: "1.31".into(),
+                serial: "synthetic".into(),
+            },
+            maximum_bytes: 100000,
+            qualification: "synthetic test".into(),
+        };
+        let mut source = Session::open(wire()).await.unwrap();
+        let original = download(&mut source, &caps).await.unwrap();
+        let edits = [FileEdit {
+            slot: 1,
+            field: FileField::Sharpness,
+            raw: 1,
+        }];
+        let changed = original.edit(&edits).unwrap();
+        let permit = RestorePermit::approve(&changed);
+        let mut session = Session::open(Wire {
+            lose_upload_reply: true,
+            ..wire()
+        })
+        .await
+        .unwrap();
+        let error = restore(&mut session, &caps, &changed, &permit)
+            .await
+            .unwrap_err();
+        assert!(error.contains("lost upload response"));
+        let next = session.next_transaction();
+        assert!(
+            restore(&mut session, &caps, &changed, &permit)
+                .await
+                .is_err()
+        );
+        assert!(session.call(ptp::GET_DEVICE_INFO, &[], None).await.is_err());
+        assert_eq!(session.next_transaction(), next);
+        let mut failed = session.into_inner();
+        assert_eq!(
+            failed
+                .commands
+                .iter()
+                .filter(|&&op| op == ptp::SEND_OBJECT)
+                .count(),
+            1
+        );
+        assert_eq!(failed.uploads.len(), 2);
+        let (code, bytes) = failed.uploads.pop().unwrap();
+        assert_eq!(code, ptp::SEND_OBJECT);
+        assert_eq!(bytes, changed.file().bytes());
+
+        // Simulate a camera that applied the upload despite the missing reply.
+        let mut fresh = Session::open(wire_for("X100VI", "1.31", "synthetic", bytes))
+            .await
+            .unwrap();
+        let readback = download(&mut fresh, &caps).await.unwrap();
+        changed.verify_fields(&readback, &edits).unwrap();
+        let fresh = fresh.close().await.unwrap();
+        assert!(fresh.uploads.is_empty());
+        assert!(fresh.commands.into_iter().all(|code| matches!(
+            code,
+            ptp::OPEN_SESSION
+                | ptp::CLOSE_SESSION
+                | ptp::GET_DEVICE_INFO
+                | ptp::GET_DEVICE_PROP_VALUE
+                | ptp::GET_OBJECT_INFO
+                | ptp::GET_OBJECT
+        )));
+    });
+}

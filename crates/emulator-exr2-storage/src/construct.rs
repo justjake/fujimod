@@ -1,10 +1,12 @@
 //! EXR II board constructors for this crate's models.
-use crate::{nand, sdio};
+use crate::{nand, sata_host as sata, sdio};
+use fujimod_emulator_devices::bus::InterruptLine;
 use fujimod_emulator_devices::parts::sd_card;
 use fujimod_emulator_exr2_plan::{
-    Card, Model,
+    BuiltBoard, Card, CardPins, Model,
     construction::{Builder, Built, Constructors, decode, line},
 };
+use fujimod_emulator_exr2_resources::Resources;
 use fujimod_emulator_ip::sdhci::host as sdhc;
 use fujimod_emulator_parts_wifi::WifiModule;
 use fujimod_emulator_storage::fat;
@@ -13,6 +15,7 @@ use fujimod_emulator_storage::fat;
 pub fn register(constructors: &mut Constructors) {
     constructors.add("nand", nand);
     constructors.add("sd-host", sd_host);
+    constructors.add("sata-host", sata_host);
     constructors.add("sdio-host", sdio_host);
     constructors.add("sdhci-clocks", sdhci_clocks);
 }
@@ -65,55 +68,8 @@ fn sd_host(builder: Builder<'_>, model: Model) -> Result<Built, String> {
     };
     Ok(Built::Device({
         let options: sdhc::Options = decode(options)?;
-        let card = match card {
-            Card::Blank { options } => {
-                let options: fujimod_emulator_devices::parts::sd_card::Options = decode(options)?;
-                sd_card::Card::new(options)?
-            }
-            Card::Formatted { options, files } => {
-                let options: fujimod_emulator_storage::fat::Options = decode(options)?;
-                fat::format(
-                    &options,
-                    resources
-                        .inputs
-                        .files
-                        .get(&files)
-                        .ok_or_else(|| format!("missing card files input {files}"))?,
-                )?
-            }
-            Card::Retained { input } => resources
-                .inputs
-                .cards
-                .remove(&input)
-                .ok_or_else(|| format!("missing retained medium {input}"))?,
-        };
-        if let Some(pins) = pins {
-            pins.detect.validate()?;
-            pins.protect.validate()?;
-            if pins.detect == pins.protect {
-                return Err("SD detect and protect must use distinct pads".into());
-            }
-            let pads = resources.pads(&pins.gpio)?;
-            if pads.input_level(pins.detect)? != (present == pins.present_high)
-                || pads.input_level(pins.protect)? != (protected == pins.protected_high)
-            {
-                return Err("SD contact reset levels differ from the connected GPIO pads".into());
-            }
-            resources.card_pins.insert(
-                name.to_owned(),
-                fujimod_emulator_exr2_resources::CardPins {
-                    gpio: *built
-                        .node_ids
-                        .get(&pins.gpio)
-                        .ok_or("SD GPIO has not been constructed")?,
-                    pads,
-                    detect: pins.detect,
-                    present_high: pins.present_high,
-                    protect: pins.protect,
-                    protected_high: pins.protected_high,
-                },
-            );
-        }
+        let card = medium(&mut *resources, card)?;
+        connect_slot(name, &mut *resources, built, pins, present, protected)?;
         let contacts =
             fujimod_emulator_devices::parts::card_contacts::Contacts::new(present, protected);
         let host = sdhc::SdHost::new(
@@ -132,6 +88,135 @@ fn sd_host(builder: Builder<'_>, model: Model) -> Result<Built, String> {
         built.contacts.insert(name.to_owned(), contacts);
         Box::new(host)
     }))
+}
+
+/// Sectors of the medium an empty SATA card slot holds (2 GiB).
+const EMPTY_SLOT_SECTORS: u32 = 0x40_0000;
+
+fn sata_host(builder: Builder<'_>, model: Model) -> Result<Built, String> {
+    let Builder {
+        name,
+        resources,
+        built,
+        ..
+    } = builder;
+    let Model::SataHost {
+        options,
+        card,
+        pins,
+        present,
+        protected,
+        irq,
+    } = model
+    else {
+        return Err("constructor called for another model kind".into());
+    };
+    let options: sata::Options = if options.is_null() {
+        sata::Options::default()
+    } else {
+        decode(options)?
+    };
+    let wiring = match (options.card_bridge.is_some(), card, irq) {
+        (false, None, None) if pins.is_none() && !present => None,
+        (true, card, Some(irq)) => {
+            let card = match card {
+                Some(card) => medium(&mut *resources, card)?,
+                // An empty slot: the smallest SDHC medium, never presented.
+                None if !present => sd_card::Card::new(sd_card::Options {
+                    sectors: EMPTY_SLOT_SECTORS,
+                    max_dirty_sectors: 1,
+                })?,
+                None => return Err("a SATA card slot holding a card needs its medium".into()),
+            };
+            connect_slot(name, &mut *resources, built, pins, present, protected)?;
+            let contacts =
+                fujimod_emulator_devices::parts::card_contacts::Contacts::new(present, protected);
+            built.contacts.insert(name.to_owned(), contacts.clone());
+            Some(sata::Wiring {
+                card,
+                contacts,
+                irq: line(InterruptLine::Core {
+                    core: irq.core,
+                    line: irq.line,
+                })?,
+            })
+        }
+        (true, _, None) => {
+            return Err("a SATA card bridge needs an interrupt line".into());
+        }
+        (false, _, _) => {
+            return Err("a SATA host without a card bridge has no card slot".into());
+        }
+    };
+    Ok(Built::Device(Box::new(sata::SataHost::new(
+        options, wiring,
+    )?)))
+}
+
+/// The card a slot holds at power-on.
+fn medium(resources: &mut Resources, card: Card) -> Result<sd_card::Card, String> {
+    match card {
+        Card::Blank { options } => {
+            let options: sd_card::Options = decode(options)?;
+            sd_card::Card::new(options)
+        }
+        Card::Formatted { options, files } => {
+            let options: fujimod_emulator_storage::fat::Options = decode(options)?;
+            fat::format(
+                &options,
+                resources
+                    .inputs
+                    .files
+                    .get(&files)
+                    .ok_or_else(|| format!("missing card files input {files}"))?,
+            )
+        }
+        Card::Retained { input } => resources
+            .inputs
+            .cards
+            .remove(&input)
+            .ok_or_else(|| format!("missing retained medium {input}")),
+    }
+}
+
+/// Connect a card slot's detect and write-protect contacts to their GPIO pads.
+fn connect_slot(
+    name: &str,
+    resources: &mut Resources,
+    built: &BuiltBoard,
+    pins: Option<CardPins>,
+    present: bool,
+    protected: bool,
+) -> Result<(), String> {
+    let Some(pins) = pins else {
+        return Ok(());
+    };
+    pins.detect.validate()?;
+    pins.protect.validate()?;
+    if pins.detect == pins.protect {
+        return Err("SD detect and protect must use distinct pads".into());
+    }
+    let pads = resources.pads(&pins.gpio)?;
+    if pads.input_level(pins.detect)? != (present == pins.present_high)
+        || pads.input_level(pins.protect)? != (protected == pins.protected_high)
+    {
+        return Err("SD contact reset levels differ from the connected GPIO pads".into());
+    }
+    resources.card_pins.insert(
+        name.to_owned(),
+        fujimod_emulator_exr2_resources::CardPins {
+            gpio: *built
+                .node_ids
+                .get(&pins.gpio)
+                .ok_or("SD GPIO has not been constructed")?,
+            pads,
+            detect: pins.detect,
+            present_high: pins.present_high,
+            protect: pins.protect,
+            protected_high: pins.protected_high,
+        },
+    );
+    Ok(())
 }
 
 fn sdio_host(_builder: Builder<'_>, model: Model) -> Result<Built, String> {

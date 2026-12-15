@@ -59,6 +59,9 @@ impl RunDramAddressSpace {
 pub enum RunStart {
     /// Reset through the selected firmware's real boot ROM.
     Rom,
+    /// Reset through the boot ROM with the boot-source straps selecting internal flash: a
+    /// power-on without the SD boot buttons, with whatever card is in the slot.
+    RomFlash,
     /// Enter through the selected firmware's loader entry.
     Loader,
     /// Enter through a removable-card boot entry.

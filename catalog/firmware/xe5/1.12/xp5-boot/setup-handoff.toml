@@ -14,3 +14,75 @@ dat_offset = 0xabc
 length = 0x2c000
 sha256 = "d65899f242562666e9986e5fc5b7b23136c1b06fc224e7db6511b5ebe8d36426"
 source_straps = 0
+# X-E5 1.12 calls 0x032b26c8 with group selectors 1 and 2 at
+# 0x032b27ac and 0x032b27d0. It writes separate IGROUPR and IGRPMODR
+# bits for the two directions of the interprocessor link.
+gic_security_states = "two"
+
+# INFERRED handoff state, not measured reset values. X-E5 1.12 FWUP0036.DAT
+# inverted DTB at 0x44802bc: serial@ff923000 selects <7 6> for uartclk.
+# Phandle 7 is gcrg_g3@ffa04000, parent n48m, multiplier 18, bypass off,
+# divider words 6, 3, 12, 6, only the first enabled. In Fujifilm's
+# ff230002.tar.gz, linux-marble patch 0004-Add-topaz (lines 1317-1330,
+# 1612) treats clock-div as the encoded value. Linux adds one before
+# division (0xffff000008698014), so 6 means divide by 7. Bit 8 enables
+# the gate (0xffff0000082eb800). Keep default fraction and idle status.
+[[window_options]]
+base = 0xffa00000
+[[window_options.set.banks]]
+base = 0xffa04000
+n = 18
+fraction = 0
+dividers = [0x106, 3, 12, 6]
+idle_status = 0
+
+# X-E5 1.12 DTB mmc@ff9b8000, SD ID 2, SPI 244 (INTID 276).
+# CYW43455 RAM geometry and FIFO follow the public DHD and Linux
+# brcmfmac references in emulator-parts-cyw43455. Simulation inputs
+# for RCA, voltage, capabilities, delays and vendor-register reset
+# values are unmeasured on this body.
+[[device]]
+kind = "sdh30-sdio"
+base = 0xff9b8000
+size = 0x1000
+[device.options]
+rca = 1
+ram_base = 0x198000
+ram_bytes = 0xc8000
+fifo_address = 0x8000
+# Simulation only. Reserve a page above the download for the virtual
+# SDPCM shared block and console. This MAC is locally administered.
+fullmac = { mac = [2, 0, 0, 0, 0, 1], shared_base = 0x248000 }
+# Virtual BCM4345 revision 6 topology from the driver trace linked in
+# emulator-parts-cyw43455. The revision and enumeration page have not
+# been measured on the X-E5. Keep the page clear of all core wrappers.
+bcm4345_rev6_erom_base = 0x18108000
+# Simulated settling delays for the crystal and then the PLL, in guest ms.
+alp_start_ms = 1
+ht_start_ms = 1
+# Virtual erased CIS ROM. The chip's physical padding is unmeasured.
+cis_fill = 0xff
+
+# Linux include/linux/mmc/sdio_ids.h names 02d0:a9bf as BCM43455.
+# Virtual SDIO 2.00 profile. CIS locations, power budgets and function
+# enable timeouts below are simulation inputs, unmeasured on X-E5.
+[device.options.cis]
+manufacturer = 0x02d0
+product = 0xa9bf
+voltage = 0x200000
+cis_addresses = [0x1000, 0x1100, 0x1200]
+[[device.options.cis.functions]]
+operating_current_ma = [1, 50, 100]
+enable_timeout_10ms = 100
+[[device.options.cis.functions]]
+operating_current_ma = [1, 50, 100]
+enable_timeout_10ms = 100
+
+[device.options.host]
+irq = 276
+ticks_per_ms = 1000000
+clock_ticks = 10000
+transfer_ticks = 100000
+base_mhz = 100
+ahb_reset = 0
+esd_reset = 0

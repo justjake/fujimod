@@ -46,8 +46,10 @@ in Rust. It does not load or redistribute Fujifilm's SDK.
 - **Wireless tethering adds discovery.** The [observed SDK exchange](https://github.com/Junsudo/fuji-ptp-notes/blob/4cb8503f48e9739dda8f1589d1b79a33b1cc9f2c/TETHER.md#10-wi-fi)
   finds the camera on the LAN, then connects to TCP port 15740. The
   [SDK discovery profile](crates/fuji-wireless/GALLERY.md#sdk-tether-discovery-variant)
-  covers that exchange. The exact initialization on that endpoint remains
-  unverified. The camera's own Wi-Fi access point uses a different setup.
+  covers that exchange. A [scripted peer](crates/fujimod/tests/handoff/sdk_tether.rs)
+  tests the transition to a standard PTP/IP session and the return of camera
+  priority. The actual initialization on port 15740 remains unverified.
+  The camera's own Wi-Fi access point uses a different setup.
 - **Bluetooth LE uses GATT.** Registration, shutter buttons, Wi-Fi launch
   and settings transfer have their own characteristic and message formats.
   Starting Wi-Fi over Bluetooth still requires a separate network session.
@@ -274,8 +276,11 @@ network and uses the listener above.
    and provides `Connector` sockets bound to that network and camera. Use
    native deadlines and keep Nagle enabled. The PTP acknowledgment alone
    cannot verify network identity.
-4. Call `link.connect(timeout, canceled)` once. The link keeps the BLE
-   connection alive and uses the name registered with the camera.
+4. Call `link.connect_or_close(&mut platform, timeout, per_step_timeout, canceled)`
+   once. The link keeps BLE connected and uses the registered name.
+   On a failed first attempt, `LaunchError::Failed` reports the stage
+   (preflight, network join, command socket or camera session), the original
+   error and any cleanup failures. A repeat call leaves the link untouched.
 
 | Bluetooth function | Wi-Fi operation                                                                                                                                                                 |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -283,13 +288,15 @@ network and uses the listener above.
 | `RemoteShooting`   | Call `start_remote` with the supported direct entry. Access negotiation checks the profile before mode writes. Borrow `remote()` for shooting controls and event/video streams. |
 | `ImportImage`      | Use `import()` to obtain the command session before its first event read. Use `receive_selected` only for a camera offering the legacy selection protocol.                      |
 
-Always call `link.close(&mut platform, per_step_timeout)` after use, failed
-startup or a dropped operation. Retain the operation error alongside any
-cleanup errors. Close attempts capture termination, PTP close, network release
-and BLE disconnect in that order. Each gets a separate deadline. A subsequent
-close can retry outstanding network or BLE cleanup. A poisoned command socket
-must be discarded. The platform must also release abandoned connections and
-handle partially completed joins. See the [scripted adapter tests](crates/fujimod/tests/handoff.rs).
+Call `link.close(&mut platform, per_step_timeout)` after use or a dropped
+future. If you manage cleanup yourself with `link.connect(timeout, canceled)`,
+call `close` on startup failure too. Keep both the operation and cleanup errors.
+Close attempts capture termination, PTP close, network release and BLE
+disconnect in that order. Each gets a separate deadline. A subsequent
+close can retry outstanding network or BLE cleanup. If shutdown was dropped
+during PTP teardown, it reports `InterruptedSession` without replaying commands.
+Discard a poisoned command socket. The platform must also release abandoned
+connections and handle partially completed joins. See the [scripted adapter tests](crates/fujimod/tests/handoff.rs).
 
 ## Other connection modes
 
@@ -336,7 +343,9 @@ handle partially completed joins. See the [scripted adapter tests](crates/fujimo
   or focus stacking. On a streaming transport, `save_streamed` and
   `sequence_streamed` deliver chunks to a `CaptureSink`. A successful `finish`
   means the file is durable. The SDK checks the object again before deleting
-  it from the camera. Call `release` on all exits. Wireless PCSS discovery alone does not identify
+  it from the camera. Use [`capture_paced`](crates/fuji-ptp/TETHER.md#destination-paced-capture)
+  to reserve space for a whole exposure before autofocus, including both files
+  for RAW+JPEG. Call `release` on all exits. Wireless PCSS discovery alone does not identify
   the framing on the command port. Use [standard PTP/IP](crates/ptp/IP.md)
   only with a peer known to speak it.
 - **USB RAW CONV./BACKUP RESTORE.** Use `settings::Target::Live` for current
@@ -464,8 +473,8 @@ cargo run -p fujimod-raw-conversion --example recipe_file -- xe5-dial xe5.dat 3
 
 ## Coverage and verification
 
-The X70 1.10 emulator tests exercise registration, one new photo and an
-already-saved photo. The X100T 1.11 is also a PC AUTO SAVE target. Scripted
+The X70 1.10 and X100T 1.11 emulator tests register a PC and import one
+photo. The X70 also completes an import with zero new photos. Scripted
 peers test wire behavior without establishing physical-camera compatibility.
 
 Settings maps include X100VI 1.31/1.32, X-T5 4.00/4.20, X-H2 5.20 and

@@ -4042,6 +4042,13 @@ impl State {
                     .map_or(!latched, |events| events.wait(core, latched));
                 self.waiting_event[core] = self.waiting[core];
                 self.events[core] = false;
+                if self.aprofile[core]
+                    .as_ref()
+                    .is_some_and(|p| p.needs_event())
+                    && let Err(error) = self.rearm_counter_event(core)
+                {
+                    self.fail(error);
+                }
             }
             Hint::SendEvent | Hint::SendEventLocal => {
                 for c in 0..self.events.len() {
@@ -4128,6 +4135,18 @@ impl State {
         }
         Ok(())
     }
+    fn rearm_counter_event(&mut self, core: usize) -> Result<(), String> {
+        let window = self.window_tick(core)?;
+        let now = window.unwrap_or(self.timeline.now());
+        if let Some(profile) = self.aprofile[core].as_mut() {
+            profile.rearm_event(now)?;
+        }
+        if window.is_none() {
+            self.refresh_processors()?;
+        }
+        Ok(())
+    }
+
     fn refresh_processors(&mut self) -> Result<(), String> {
         for core in 0..self.mprofile.len() {
             let at = if self.released[core] {
@@ -4242,7 +4261,17 @@ impl State {
                     self.pins_dirty = true;
                     if let Some(p) = self.mprofile[core].as_mut() {
                         p.lock().tick(self.timeline.now())?;
-                    } else if self.aprofile[core].is_none() {
+                    } else if let Some(p) = self.aprofile[core].as_mut() {
+                        let now = self.timeline.now();
+                        if p.take_event(now) {
+                            // A waiting WFE consumes this event immediately.
+                            // Otherwise leave one event latched until WFE.
+                            if self.waiting_event[core] {
+                                p.rearm_event(now)?;
+                            }
+                            self.hint(core, fujimod_emulator_cpu::Hint::SendEventLocal);
+                        }
+                    } else {
                         return Err("processor deadline has no architectural controller".into());
                     }
                     self.refresh_processors()?;
@@ -5333,13 +5362,13 @@ impl State {
         let window_tick = self.window_tick(core)?;
         let tick = window_tick.unwrap_or(self.timeline.now());
         let value = if fujimod_emulator_cpu::arm64::interrupt_controller_register(r) {
-            self.deliver_processor_security(cpu, core)?;
+            let source = Self::processor_security(cpu)?;
             Some(
                 self.interrupts
                     .as_mut()
                     .ok_or("ICC access without interrupt controller")?
                     .gic
-                    .system(core, r, write)?,
+                    .system_from(core, r, write, source)?,
             )
         } else if let Some(p) = self.aprofile[core].as_mut() {
             let result = p.access(r, tick, write)?.or(p.implementation_access(
@@ -5376,7 +5405,7 @@ impl State {
                 } else {
                     entry.1 += 1;
                 }
-                if self.bus.mode() == bus::Mode::Strict {
+                if !self.bus.cpu_discovery {
                     return Err(format!("unmodeled architectural register {r:#x}"));
                 }
                 0
@@ -6406,8 +6435,7 @@ unsafe fn written(
                     blocks.poll = None;
                 }
                 state.polls.last[b.core] = None;
-                let address =
-                    cpus[b.core].translate(address, fujimod_emulator_cpu::Access::Write)?;
+                let address = cpus[b.core].store_hook_address(address)?;
                 // A store to RAM a held peer spins on walks that peer again.
                 let ram = match &state.mprofile[b.core] {
                     Some(profile) => profile.lock().physical(address, size).ok(),

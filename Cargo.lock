@@ -1028,6 +1028,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmac"
+version = "0.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8543454e3c3f5126effff9cd44d562af4e31fb8ce1cc0d3dcd8f084515dbc1aa"
+dependencies = [
+ "cipher 0.4.4",
+ "dbl",
+ "digest 0.10.7",
+]
+
+[[package]]
 name = "cmake"
 version = "0.1.58"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1382,6 +1393,15 @@ name = "data-encoding"
 version = "2.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
+
+[[package]]
+name = "dbl"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bd2735a791158376708f9347fe8faba9667589d82427ef3aed6794a8981de3d9"
+dependencies = [
+ "generic-array",
+]
 
 [[package]]
 name = "dbus"
@@ -2125,6 +2145,7 @@ dependencies = [
  "fujimod-catalog-remote",
  "fujimod-catalog-restart",
  "fujimod-catalog-run-inputs",
+ "fujimod-catalog-sd-boot-v2",
  "fujimod-catalog-settings",
  "fujimod-catalog-workflows",
  "fujimod-workspace-hack",
@@ -2363,12 +2384,27 @@ dependencies = [
  "fujimod-catalog-resolution",
  "fujimod-catalog-restart",
  "fujimod-catalog-run-inputs",
+ "fujimod-catalog-sd-boot-v2",
  "fujimod-catalog-settings",
  "fujimod-catalog-workflows",
  "fujimod-workspace-hack",
  "jsonschema",
  "schemars 1.2.3",
  "serde_json",
+]
+
+[[package]]
+name = "fujimod-catalog-sd-boot-v2"
+version = "0.1.0"
+dependencies = [
+ "fujimod-catalog-identity",
+ "fujimod-workspace-hack",
+ "schemars 1.2.3",
+ "serde",
+ "serde-wasm-bindgen",
+ "serde_json",
+ "tsify",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -2539,14 +2575,15 @@ dependencies = [
 name = "fujimod-emulator-camera"
 version = "0.1.0"
 dependencies = [
+ "aes 0.8.4",
  "base64 0.23.1",
+ "cmac",
  "fujimod-catalog",
  "fujimod-catalog-configuration",
  "fujimod-catalog-controls",
  "fujimod-catalog-remote",
  "fujimod-catalog-resolution",
  "fujimod-catalog-run-inputs",
- "fujimod-catalog-wiring",
  "fujimod-emulator-boot",
  "fujimod-emulator-controls",
  "fujimod-emulator-cpu",
@@ -2554,14 +2591,19 @@ dependencies = [
  "fujimod-emulator-exr2-board",
  "fujimod-emulator-ip-arm",
  "fujimod-emulator-models",
+ "fujimod-emulator-parts-cyw43455",
  "fujimod-emulator-parts-lens",
  "fujimod-emulator-session",
+ "fujimod-emulator-xp5-board",
  "fujimod-firmware",
  "fujimod-fuji-bluetooth",
+ "fujimod-fuji-wireless",
+ "fujimod-photo-metadata",
  "fujimod-remote",
  "fujimod-workspace-hack",
  "futures-lite",
  "png",
+ "ring",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2995,6 +3037,7 @@ dependencies = [
  "fujimod-workspace-hack",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -3294,9 +3337,38 @@ dependencies = [
 name = "fujimod-emulator-parts-cyw43455"
 version = "0.1.0"
 dependencies = [
+ "fujimod-emulator-devices",
+ "fujimod-emulator-ip",
+ "fujimod-emulator-parts-cyw43455-fullmac",
+ "fujimod-emulator-parts-cyw43455-wire",
  "fujimod-emulator-parts-wifi-network",
  "fujimod-workspace-hack",
+ "serde",
+ "serde_json",
  "smoltcp",
+]
+
+[[package]]
+name = "fujimod-emulator-parts-cyw43455-fullmac"
+version = "0.1.0"
+dependencies = [
+ "fujimod-emulator-devices",
+ "fujimod-emulator-parts-cyw43455-wire",
+ "fujimod-emulator-parts-wifi-network",
+ "fujimod-workspace-hack",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "fujimod-emulator-parts-cyw43455-wire"
+version = "0.1.0"
+dependencies = [
+ "aes 0.8.4",
+ "ccm",
+ "fujimod-workspace-hack",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -3354,17 +3426,13 @@ dependencies = [
 name = "fujimod-emulator-parts-wifi"
 version = "0.1.0"
 dependencies = [
- "aes-kw",
  "ciborium",
  "fujimod-emulator-devices",
  "fujimod-emulator-ip",
  "fujimod-emulator-parts-wifi-network",
  "fujimod-workspace-hack",
- "hmac 0.13.0",
- "pbkdf2",
  "serde",
  "serde_json",
- "sha1 0.11.0",
  "smoltcp",
 ]
 
@@ -3372,11 +3440,15 @@ dependencies = [
 name = "fujimod-emulator-parts-wifi-network"
 version = "0.1.0"
 dependencies = [
+ "aes-kw",
  "fujimod-emulator-devices",
  "fujimod-fuji-wireless",
  "fujimod-workspace-hack",
+ "hmac 0.13.0",
+ "pbkdf2",
  "serde",
  "serde_json",
+ "sha1 0.11.0",
  "smoltcp",
 ]
 
@@ -3629,6 +3701,7 @@ dependencies = [
  "fujimod-emulator-devices",
  "fujimod-emulator-ip",
  "fujimod-emulator-ip-arm",
+ "fujimod-emulator-parts-cyw43455",
  "fujimod-emulator-parts-io",
  "fujimod-emulator-parts-lens",
  "fujimod-workspace-hack",
@@ -3861,7 +3934,6 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "fujimod-camera",
- "fujimod-catalog-remote",
  "fujimod-catalog-resolution",
  "fujimod-catalog-run-inputs",
  "fujimod-emulator-boot",
@@ -3870,11 +3942,11 @@ dependencies = [
  "fujimod-emulator-cpu",
  "fujimod-emulator-devices",
  "fujimod-emulator-gui",
+ "fujimod-emulator-parts-wifi",
  "fujimod-emulator-session",
  "fujimod-fuji-wireless",
  "fujimod-mcp-core",
  "fujimod-recording",
- "fujimod-remote",
  "fujimod-workspace-hack",
  "futures-lite",
  "rmcp",
@@ -4207,6 +4279,7 @@ name = "fujimod-recovery"
 version = "0.1.0"
 dependencies = [
  "fujimod-catalog",
+ "fujimod-catalog-sd-boot-v2",
  "fujimod-firmware",
  "fujimod-workspace-hack",
  "serde",
@@ -4429,12 +4502,14 @@ dependencies = [
 name = "fujimod-workspace-hack"
 version = "0.1.0"
 dependencies = [
+ "aead 0.5.2",
  "arrayvec",
  "bitflags 2.13.2",
  "bytemuck",
  "byteorder",
  "bytes",
  "cc",
+ "ccm",
  "cipher 0.5.2",
  "concurrent-queue",
  "crossbeam-utils",

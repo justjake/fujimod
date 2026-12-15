@@ -59,7 +59,7 @@ export default function DevTools(props: { model?: CameraModel; supported?: boole
   const model = untrack(() => props.model) ?? pageCameraModel();
   // Server renders have no navigator, so decide once mounted; hydration keeps the
   // server's initial value otherwise.
-  const [usbSupported, setUsbSupported] = createSignal(untrack(() => props.supported) ?? false);
+  const [usbSupported, setUsbSupported] = createSignal(untrack(() => props.supported));
   const [remoteStatus, setRemoteStatus] = createSignal<string>();
   const reports = new LocalReports(
     'dev-tools',

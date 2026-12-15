@@ -277,3 +277,147 @@ fn approval_denies_offer_before_notify_and_callback_before_answer() {
     assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
     peer.join().unwrap();
 }
+
+#[test]
+fn notify_half_closes_then_drains_second_acceptance_before_callback() {
+    let responder = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut listener = bind(Purpose::Register, responder.local_addr().unwrap().port());
+    let dest = listener.local_addr().unwrap();
+    let peer = std::thread::spawn(move || {
+        let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        sender
+            .send_to(offer("*", "127.0.0.1").as_bytes(), dest)
+            .unwrap();
+        let mut stream = accept(&responder);
+        stream.set_read_timeout(Some(LIMIT)).unwrap();
+        stream.set_write_timeout(Some(LIMIT)).unwrap();
+        let expected = b"NOTIFY * HTTP/1.1\r\nHOST: 127.0.0.1:51540\r\nIMPORTER: FUJIMOD\r\n";
+        let mut bytes = vec![0; expected.len()];
+        stream.read_exact(&mut bytes).unwrap();
+        assert_eq!(bytes, expected);
+        stream.write_all(b"HTTP/1.1 200 OK\r\n").unwrap();
+        // No timing assumption: the second response follows the client's FIN.
+        assert_eq!(stream.read(&mut [0; 1]).unwrap(), 0);
+        stream.write_all(b"HTTP/1.1 200 OK\r\n").unwrap();
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut callback = TcpStream::connect(dest).unwrap();
+        callback.set_read_timeout(Some(LIMIT)).unwrap();
+        callback
+            .write_all(request(Purpose::Register).as_bytes())
+            .unwrap();
+        let mut response = Vec::new();
+        callback.read_to_end(&mut response).unwrap();
+        assert_eq!(
+            response,
+            Request::parse(request(Purpose::Register).as_bytes())
+                .unwrap()
+                .answer()
+        );
+    });
+    assert_eq!(
+        listener.wait(LIMIT, || false).unwrap().request.purpose,
+        Purpose::Register
+    );
+    peer.join().unwrap();
+}
+
+#[test]
+fn notify_drain_obeys_timeout_cancellation_and_byte_limit() {
+    for mode in 0..3 {
+        let responder = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut listener = bind(Purpose::Register, responder.local_addr().unwrap().port());
+        let dest = listener.local_addr().unwrap();
+        let canceled = Arc::new(AtomicBool::new(false));
+        let flag = canceled.clone();
+        let (release, released) = std::sync::mpsc::channel();
+        let peer = std::thread::spawn(move || {
+            let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            sender
+                .send_to(offer("*", "127.0.0.1").as_bytes(), dest)
+                .unwrap();
+            let mut stream = accept(&responder);
+            stream.set_read_timeout(Some(LIMIT)).unwrap();
+            stream.set_write_timeout(Some(LIMIT)).unwrap();
+            let expected = b"NOTIFY * HTTP/1.1\r\nHOST: 127.0.0.1:51540\r\nIMPORTER: FUJIMOD\r\n";
+            let mut bytes = vec![0; expected.len()];
+            stream.read_exact(&mut bytes).unwrap();
+            stream.write_all(b"HTTP/1.1 200 OK\r\n").unwrap();
+            assert_eq!(stream.read(&mut [0; 1]).unwrap(), 0);
+            match mode {
+                1 => flag.store(true, Ordering::Relaxed),
+                2 => {
+                    let _ = stream.write_all(&[b'x'; 4096]);
+                }
+                _ => (),
+            }
+            // Hold the read side open until the bounded listener returns.
+            released.recv_timeout(LIMIT).unwrap();
+        });
+        let result =
+            listener.wait_with_handshake_timeout(LIMIT, Duration::from_millis(500), || {
+                canceled.load(Ordering::Relaxed)
+            });
+        release.send(()).unwrap();
+        peer.join().unwrap();
+        assert_eq!(
+            result.unwrap_err().kind(),
+            match mode {
+                0 => io::ErrorKind::TimedOut,
+                1 => io::ErrorKind::Interrupted,
+                _ => io::ErrorKind::InvalidData,
+            }
+        );
+    }
+}
+
+#[test]
+fn callback_completes_while_camera_keeps_notify_open() {
+    let responder = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut listener = bind(Purpose::Register, responder.local_addr().unwrap().port());
+    let dest = listener.local_addr().unwrap();
+    let peer = std::thread::spawn(move || {
+        let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        sender
+            .send_to(offer("*", "127.0.0.1").as_bytes(), dest)
+            .unwrap();
+        let mut stream = accept(&responder);
+        stream.set_read_timeout(Some(LIMIT)).unwrap();
+        stream.set_write_timeout(Some(LIMIT)).unwrap();
+        let expected = b"NOTIFY * HTTP/1.1\r\nHOST: 127.0.0.1:51540\r\nIMPORTER: FUJIMOD\r\n";
+        let mut bytes = vec![0; expected.len()];
+        stream.read_exact(&mut bytes).unwrap();
+        assert_eq!(bytes, expected);
+        stream.write_all(b"HTTP/1.1 200 OK\r\n").unwrap();
+        // No timing assumption: the second response follows the client's FIN.
+        assert_eq!(stream.read(&mut [0; 1]).unwrap(), 0);
+        stream.write_all(b"HTTP/1.1 200 OK\r\n").unwrap();
+        // Keep NOTIFY open until the callback has been answered.
+        let mut callback = TcpStream::connect(dest).unwrap();
+        callback.set_read_timeout(Some(LIMIT)).unwrap();
+        callback
+            .write_all(request(Purpose::Register).as_bytes())
+            .unwrap();
+        let mut response = Vec::new();
+        callback.read_to_end(&mut response).unwrap();
+        assert_eq!(
+            response,
+            Request::parse(request(Purpose::Register).as_bytes())
+                .unwrap()
+                .answer()
+        );
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+    });
+    assert_eq!(
+        listener.wait(LIMIT, || false).unwrap().request.purpose,
+        Purpose::Register
+    );
+    peer.join().unwrap();
+}
+
+#[test]
+fn explicit_udp_conflict_does_not_choose_a_different_port() {
+    let occupied = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, occupied.local_addr().unwrap().port());
+    let result = Listener::bind_at(Purpose::Register, "FUJIMOD", address, 51540);
+    assert_eq!(result.err().unwrap().kind(), io::ErrorKind::AddrInUse);
+}

@@ -97,7 +97,7 @@
   "clocks": [
     {
       "id": "counter",
-      "frequency_hz": 1000000000
+      "frequency_hz": 9660000
     },
     {
       "id": "pmu",

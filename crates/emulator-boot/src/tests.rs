@@ -848,6 +848,41 @@ fn browser_camera_overlay_declares_a_virtual_card_host_on_the_native_plan() {
 }
 
 #[test]
+fn a_card_bridge_body_serves_its_card_on_the_bridge_and_keeps_an_empty_sd_host() {
+    let prepared = prepare("xt1-552", &[]).unwrap();
+    let bridge = model(&prepared, "satahost");
+    assert_eq!(bridge["card"]["kind"], "formatted");
+    assert_eq!(bridge["card"]["files"], "virtual_card_files");
+    assert_eq!(bridge["present"], true);
+    // The boot ROM drives the SD host at every power-on; no card answers it.
+    let sd = model(&prepared, "sd");
+    assert_eq!(sd["kind"], "sd-host");
+    assert_eq!(sd["card"]["kind"], "blank");
+    assert_eq!(sd["present"], false);
+    assert!(sd["pins"].is_null());
+    let nodes = prepared.devices_value["nodes"].as_array().unwrap();
+    assert!(nodes.iter().all(|node| node["name"] != "sd_clocks"));
+
+    // Both cores reach the bridge's registers, and the identity view covers
+    // all of the body's DRAM, which is larger than its siblings'.
+    let dram = prepared.resolved.reference.body.dram_bytes.unwrap();
+    assert_eq!(dram, 0x3fff_0000);
+    for core in 0..2 {
+        assert!(prepared.execution.peripherals.iter().any(|aperture| {
+            aperture.core == core
+                && aperture.address <= 0x9fec_0000
+                && 0x9fed_0000 <= aperture.address + aperture.size as u64
+        }));
+        assert!(prepared.execution.mappings.iter().any(|view| {
+            view.core == core
+                && view.address == 0x4000
+                && view.physical == 0x4000
+                && view.size as u64 == dram - 0x4000
+        }));
+    }
+}
+
+#[test]
 fn browser_card_can_store_boot_files_and_a_raw_jpeg_pair() {
     use fujimod_emulator_devices::parts::sd_card::{Card, Options, SECTOR};
 
@@ -1277,6 +1312,25 @@ fn x70_display_profile_changes_only_the_display_clock() {
 }
 
 #[test]
+fn x70_camera_ui_rate_changes_only_the_instruction_rate() {
+    // An X70 camera's PMU counted 0.40 instructions per cycle at 307 MHz
+    // across user-interface work: about 10 instructions per 12 MHz tick.
+    let base = prepare("x70-110", &[]).unwrap();
+    let camera = prepare("x70-110", &["x70-110-camera-ui-rate".into()]).unwrap();
+    assert_eq!(
+        base.execution_value["instructions_per_tick"],
+        json!([24, 1])
+    );
+    assert_eq!(
+        camera.execution_value["instructions_per_tick"],
+        json!([10, 1])
+    );
+    for name in ["display_timing", "live_frames", "image_input", "statistics"] {
+        assert_eq!(model(&camera, name), model(&base, name), "{name}");
+    }
+}
+
+#[test]
 fn exr2_image_transfer_maps_cpu_pages_and_keeps_device_register_bounds() {
     // The image-transfer block occupies 32 bytes, smaller than a CPU page.
     let prepared = crate::prepare("x70-110-rec", &[]).unwrap();
@@ -1418,6 +1472,30 @@ fn xe2_declares_the_xe2s_x_mount_lens() {
     let xe2 = prepare("xe2-411", &[]).unwrap();
     let xe2s = prepare("xe2s-111", &[]).unwrap();
     assert_eq!(model(&xe2, "lens"), model(&xe2s, "lens"));
+}
+
+#[test]
+fn xe2_bodies_leave_the_lens_frame_sync_line_out_of_lens_power() {
+    // Port 2 pin 12 is the lens frame-sync strobe: a timer callback drives it low and high again
+    // on consecutive writes, and the body talks to the lens about 150 us later without waiting
+    // for ready. A pulse that short cannot be a lens reset, so the supplies alone start the lens.
+    for firmware in ["xe2-411", "xe2s-111"] {
+        let run = prepare(firmware, &[]).unwrap();
+        let pins = &model(&run, "lens")["pins"];
+        assert!(
+            pins.get("reset").is_none_or(|reset| reset.is_null()),
+            "{firmware}"
+        );
+        let sync = serde_json::json!({"port": 2, "pin": 12});
+        assert!(
+            pins.as_object()
+                .unwrap()
+                .values()
+                .flat_map(|v| v.as_array().cloned().unwrap_or_else(|| vec![v.clone()]))
+                .all(|pad| pad["pin"] != sync),
+            "{firmware}"
+        );
+    }
 }
 
 #[test]
@@ -1646,4 +1724,78 @@ fn exr2_construction_takes_declared_movie_readout_timings() {
             400_000
         );
     }
+}
+
+/// A camera on a one-core synthetic board whose resources wire `usb_cable`
+/// when `wired`.
+fn cable_camera(wired: bool) -> Camera {
+    let graph: factory::Graph = serde_json::from_value(json!({
+        "processors":[{"model":"cortex-r5f","registers":[],"released":true,"mprofile":null,"rprofile":{"cp14_identity":21930,"tcm":{"btcm":{"bytes":4096,"reset":1879048193},"atcm":{"bytes":8192,"reset":4294934529u32}}}}],
+        "ram":[{"base":0,"size":4096}],"dma_mappings":[],
+        "mappings":[{"core":0,"address":0,"physical":0,"size":4096,"permissions":7}],
+        "peripherals":[],"decoders":[],"instructions_per_tick":[24,1]
+    }))
+    .unwrap();
+    let board = graph
+        .build(
+            factory::Options::new(fujimod_catalog_configuration::RunEngine::Unicorn),
+            Bus::new(Mode::Strict),
+            None,
+        )
+        .unwrap();
+    let mut resources = fujimod_emulator_exr2_resources::Resources::default();
+    if wired {
+        resources.wires.insert(
+            "usb_cable".into(),
+            fujimod_emulator_exr2_resources::Wire::logic_level(false),
+        );
+        resources
+            .users
+            .insert("usb_cable".into(), Default::default());
+    }
+    Camera {
+        session: Session {
+            definition: json!({"fixture":"usb-cable"}),
+            board,
+            controls: None,
+            contact_driver: None,
+            initial_positions: Default::default(),
+            resources,
+            nodes: BTreeMap::new(),
+            contacts: BTreeMap::new(),
+            power_cycle: None,
+            window_action: None,
+            recording_frames: Default::default(),
+        },
+        read_limit: 4096,
+        ticks_per_second: 1_000_000,
+        quantum: 1000,
+        #[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+        xp5: None,
+    }
+}
+
+#[test]
+fn a_camera_plugs_its_usb_cable_through_the_wired_level_and_refuses_without_one() {
+    let mut camera = cable_camera(true);
+    camera.usb_cable(true).unwrap();
+    assert!(
+        camera
+            .session
+            .resources
+            .logic_level("usb_cable")
+            .unwrap()
+            .high()
+    );
+    camera.usb_cable(false).unwrap();
+    assert!(
+        !camera
+            .session
+            .resources
+            .logic_level("usb_cable")
+            .unwrap()
+            .high()
+    );
+    let refused = cable_camera(false).usb_cable(true).unwrap_err();
+    assert!(refused.contains("no USB cable input"), "{refused}");
 }

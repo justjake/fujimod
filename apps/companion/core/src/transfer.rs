@@ -1,0 +1,211 @@
+//! Receiver progress and publication journal, independent of app navigation.
+use crate::{browse, stage::Publication};
+use fujimod_fuji_wireless::{Photo, import::Progress};
+use serde::{Deserialize, Serialize};
+use std::{
+    ffi::c_void,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Delivery {
+    pub id: String,
+    pub camera: String,
+    pub photo: Photo,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Receipt {
+    pub item: Delivery,
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shooting: Option<Box<crate::shooting::Shooting>>,
+    pub saved: f64,
+    pub tagged: bool,
+    #[serde(rename = "assetID")]
+    pub asset_id: Option<String>,
+}
+
+#[derive(Default, Clone)]
+pub(crate) struct View {
+    pub(crate) phase: Phase,
+    pub(crate) camera: String,
+    pub(crate) saved: u32,
+    pub(crate) total: u32,
+    pub(crate) fraction: f64,
+    pub(crate) error: String,
+    pub(crate) choose: bool,
+    pub(crate) gallery: Option<browse::Gallery>,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Debug, Serialize, facet::Facet)]
+#[repr(C)]
+pub enum Phase {
+    #[default]
+    Idle,
+    Listening,
+    Registering,
+    Registered,
+    Connecting,
+    Browsing,
+    Importing,
+    Complete,
+    Failed,
+}
+
+pub(crate) enum Event {
+    Listen(bool),
+    Registered(String),
+    Connecting(String),
+    Browse(browse::Event),
+    Transfer(Progress),
+    Finished(Progress),
+    Failed(String),
+}
+
+impl View {
+    fn receive(&mut self, event: Event) {
+        let model = self;
+        match event {
+            Event::Listen(register) => {
+                *model = View {
+                    phase: if register {
+                        Phase::Registering
+                    } else {
+                        Phase::Listening
+                    },
+                    ..View::default()
+                };
+            }
+            Event::Registered(camera) => {
+                model.camera = camera;
+                model.phase = Phase::Registered;
+            }
+            Event::Connecting(camera) => {
+                *model = View {
+                    choose: model.choose,
+                    ..Default::default()
+                };
+                model.camera = camera;
+                model.phase = Phase::Connecting;
+            }
+            Event::Browse(event) => browse::update(model, event),
+            Event::Transfer(p) => {
+                model.gallery = None;
+                model.phase = Phase::Importing;
+                model.total = p.total;
+                model.saved = p.saved;
+                let part = if p.size == 0 || p.bytes == p.size {
+                    0.0
+                } else {
+                    f64::from(p.bytes) / f64::from(p.size)
+                };
+                model.fraction = model
+                    .fraction
+                    .max((f64::from(p.saved) + part) / f64::from(p.total.max(1)))
+                    .min(1.0);
+            }
+            Event::Finished(p) => {
+                model.gallery = None;
+                model.choose = false;
+                model.phase = Phase::Complete;
+                model.saved = p.saved;
+                model.total = p.total;
+                model.fraction = 1.0;
+            }
+            Event::Failed(error) => {
+                model.gallery = None;
+                model.choose = false;
+                model.phase = Phase::Failed;
+                model.error = error;
+            }
+        }
+    }
+}
+
+pub struct Interrupted {
+    pub token: String,
+    pub item: Delivery,
+}
+#[derive(Default)]
+pub struct Archive {
+    pub items: Vec<Receipt>,
+    pub interrupted: Vec<Interrupted>,
+}
+#[derive(Default)]
+pub struct Transfers {
+    pub track: Mutex<std::collections::VecDeque<crate::connection::Fix>>,
+    pub journal: Mutex<()>,
+    pub archive: Mutex<Archive>,
+    status: Mutex<View>,
+}
+impl Transfers {
+    pub(crate) fn receiver(&self) -> View {
+        self.status.lock().unwrap().clone()
+    }
+    pub(crate) fn observe(&self, event: Event) {
+        self.status.lock().unwrap().receive(event)
+    }
+}
+#[derive(Serialize, facet::Facet)]
+pub struct CaptureFile {
+    id: String,
+    filename: String,
+    capture_date: String,
+}
+pub type Callback = extern "C" fn(*mut c_void, *const u8, usize, *mut Publication) -> bool;
+pub struct Shell<'a> {
+    pub context: *mut c_void,
+    pub callback: Callback,
+    pub core: &'a Transfers,
+    pub canceled: &'a AtomicBool,
+}
+impl Shell<'_> {
+    pub fn emit(&self, item: Delivery, out: *mut Publication) -> bool {
+        let file = CaptureFile {
+            id: item.id,
+            filename: item.photo.filename,
+            capture_date: item.photo.capture_date,
+        };
+        let Ok(bytes) = bincode::serialize(&file) else {
+            return false;
+        };
+        (self.callback)(self.context, bytes.as_ptr(), bytes.len(), out)
+    }
+    pub fn event(&self, event: Event) {
+        self.core.observe(event);
+        (self.callback)(self.context, std::ptr::null(), 0, std::ptr::null_mut());
+    }
+    pub fn stopped(&self) -> bool {
+        self.canceled.load(Ordering::Acquire)
+    }
+}
+impl Transfers {
+    pub fn record(&self, f: crate::connection::Fix) {
+        let mut track = self.track.lock().unwrap();
+        if (0.0..=5000.0).contains(&f.accuracy)
+            && (-90.0..=90.0).contains(&f.latitude)
+            && (-180.0..=180.0).contains(&f.longitude)
+            && f.time.is_finite()
+            && track.back().is_none_or(|last| f.time - last.time >= 5.)
+        {
+            if track.len() == 18000 {
+                track.pop_front();
+            }
+            track.push_back(f);
+        }
+    }
+    pub fn closest(&self, time: f64) -> Option<crate::connection::Fix> {
+        let delta = |f: &crate::connection::Fix| (f.time - time).abs();
+        self.track
+            .lock()
+            .unwrap()
+            .iter()
+            .min_by(|a, b| delta(a).total_cmp(&delta(b)))
+            .filter(|f| delta(f) <= 300.)
+            .cloned()
+    }
+}

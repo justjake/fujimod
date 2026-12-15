@@ -235,7 +235,17 @@ export function develop(
   const colorMul = filmOnly ? 1 : 1 + numericLevel(recipe, 'color') * 0.14;
   const chrome = filmOnly ? 0 : (recipe.chrome ?? 0) * 0.07;
   const fxBlue = filmOnly ? 0 : (recipe.fxblue ?? 0) * 0.09;
-  const clarity = filmOnly ? 0 : clarityLevel(recipe) * 0.022;
+  // Approximate the camera controls on the decoded sample. Range compresses
+  // highlights, while priority also lifts shadows. Neither can recover clipped data.
+  const range = [0.5, 0, 1, 2][recipe.dr] ?? 0;
+  const priority = [0, 1, 2, 1.5][recipe.priority] ?? 0;
+  const clarity = filmOnly ? 0 : clarityLevel(recipe) * 0.11;
+  const sharpness = filmOnly ? 0 : numericLevel(recipe, 'sharp') * 0.42;
+  // OFF, speckle, chroma, luma and five progressively stronger levels.
+  const nr = filmOnly ? 0 : recipe.nr;
+  const smoothing = [0, 0.8, 0, 0.55, 0.08, 0.17, 0.26, 0.42, 0.64][nr] ?? 0;
+  const chromaSmoothing = nr === 2 ? 0.75 : nr === 3 ? 0 : smoothing;
+
   const grainAmp = filmOnly ? 0 : (recipe.grain ?? 0) * 0.032;
   const grainLarge = (recipe.grainSize ?? 0) === 1;
   const halation = filmOnly ? 0 : (recipe.halation ?? 0) * 0.08;
@@ -248,6 +258,15 @@ export function develop(
   /* Grain and leaks keep their size on the photo at any resolution. */
   const k = W / PHOTO_W;
 
+  const radius = Math.max(2, Math.round(6 * k));
+  // A four-neighbor high pass, with mirrored center samples at the frame edge.
+  function detail(p: number, x: number, y: number, d: number) {
+    const left = x >= d ? p - 4 * d : p,
+      right = x + d < W ? p + 4 * d : p;
+    const up = y >= d ? p - 4 * d * W : p,
+      down = y + d < src.h ? p + 4 * d * W : p;
+    return (px[p] - (px[left] + px[right] + px[up] + px[down]) / 4) / 255;
+  }
   for (let y = 0; y < src.h; y++) {
     for (let x = 0; x < W; x++) {
       const p = (y * W + x) * 4;
@@ -267,14 +286,34 @@ export function develop(
       const cr = (R - Y) * 0.713;
 
       const gain = band[Math.min(255, Math.max(0, Math.round(Y * 255)))] * colorMul;
-      const cb2 = (a00 * cb + a01 * cr) * gain;
-      const cr2 = (a10 * cb + a11 * cr) * gain;
+      let cb2 = (a00 * cb + a01 * cr) * gain;
+      let cr2 = (a10 * cb + a11 * cr) * gain;
 
       if (!filmOnly) {
-        /* Highlight & shadow tone shaping + clarity midtone punch. */
+        if (sharpness || smoothing || chromaSmoothing) {
+          const dr = detail(p, x, y, 1),
+            dg = detail(p + 1, x, y, 1),
+            db = detail(p + 2, x, y, 1);
+          const luma = 0.299 * dr + 0.587 * dg + 0.114 * db;
+          // Preserve strong edges except in the isolated speckle mode.
+          const weight = nr === 1 ? Number(Math.abs(luma) > 0.16) : 1 / (1 + 80 * luma * luma);
+          Y += luma * (sharpness - smoothing * weight);
+          cb2 -= (db - luma) * 0.564 * chromaSmoothing * weight;
+          cr2 -= (dr - luma) * 0.713 * chromaSmoothing * weight;
+        }
+        if (clarity)
+          Y +=
+            clarity *
+            (0.299 * detail(p, x, y, radius) +
+              0.587 * detail(p + 1, x, y, radius) +
+              0.114 * detail(p + 2, x, y, radius));
+        Y +=
+          priority * 0.18 * Y * (1 - Y) -
+          Math.max(range, priority) * 0.12 * Math.max(0, Y - 0.45) ** 2;
+
         if (Y > 0.5) Y += hiTone * (Y - 0.5) * 2;
         else Y -= shTone * (0.5 - Y) * 2;
-        if (clarity !== 0) Y += clarity * Math.sin((Y - 0.5) * Math.PI);
+
         if (chrome > 0) {
           const chromaMag = Math.hypot(cb2, cr2);
           Y -= chrome * chromaMag * 0.7;

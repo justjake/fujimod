@@ -1980,6 +1980,8 @@ class ConstructionModelVariant40(TypedDict, total=False):
 
 
 class ConstructionModelVariant41(TypedDict, total=False):
+    hardware: NotRequired[ConstructionSataHostHardware | None]
+    irq: NotRequired[ConstructionCore | None]
     kind: Required[Literal["sata-host"]]
 
 
@@ -2278,6 +2280,15 @@ class ConstructionRoutesOptions(TypedDict, total=False):
     selection: Required[list[ConstructionSelection]]
     transfer_ticks: Required[int]
     transports: Required[list[ConstructionTransports]]
+
+
+class ConstructionSataCardBridge(TypedDict, total=False):
+    command_ticks: Required[int]
+    status_reply_device: Required[int]
+
+
+class ConstructionSataHostHardware(TypedDict, total=False):
+    card_bridge: Required[ConstructionSataCardBridge]
 
 
 class ConstructionSelection(TypedDict, total=False):
@@ -5650,7 +5661,7 @@ RecReadiness = TypedDict(
 )
 
 
-type RegionSize = RegionSizeVariant0 | RegionSizeVariant1
+type RegionSize = RegionSizeVariant0 | RegionSizeVariant1 | RegionSizeVariant2
 
 
 class RegionSizeVariant0(TypedDict, total=False):
@@ -5660,6 +5671,11 @@ class RegionSizeVariant0(TypedDict, total=False):
 
 class RegionSizeVariant1(TypedDict, total=False):
     kind: Required[Literal["body_dram"]]
+
+
+class RegionSizeVariant2(TypedDict, total=False):
+    bytes: Required[int]
+    kind: Required[Literal["body_dram_after"]]
 
 
 type RegisterAccess = Literal["read-only", "write-only", "read-write"]
@@ -7532,7 +7548,11 @@ type RunSpi0InputProfile = Literal["absent-hot-shoe-flash-fixed-low-miso"]
 
 
 type RunStart = (
-    RunStartVariant0 | RunStartVariant1 | RunStartVariant2 | RunStartVariant3
+    RunStartVariant0
+    | RunStartVariant1
+    | RunStartVariant2
+    | RunStartVariant3
+    | RunStartVariant4
 )
 
 
@@ -7541,14 +7561,18 @@ class RunStartVariant0(TypedDict, total=False):
 
 
 class RunStartVariant1(TypedDict, total=False):
-    kind: Required[Literal["loader"]]
+    kind: Required[Literal["rom_flash"]]
 
 
 class RunStartVariant2(TypedDict, total=False):
-    kind: Required[Literal["sd_card"]]
+    kind: Required[Literal["loader"]]
 
 
 class RunStartVariant3(TypedDict, total=False):
+    kind: Required[Literal["sd_card"]]
+
+
+class RunStartVariant4(TypedDict, total=False):
     kind: Required[Literal["setup"]]
 
 

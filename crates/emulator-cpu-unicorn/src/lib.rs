@@ -259,14 +259,15 @@ impl Library {
                 .ok_or("CPU backend has no block guard refusal diagnostics")?;
             check(&core.api, unsafe { enable(raw, true) })?;
         }
-        // UC_HOOK_MEM_{READ,WRITE,FETCH}_UNMAPPED: handle declared RAM first.
+        // UC_HOOK_MEM_INVALID: record protected accesses too. Only an unmapped
+        // page can be resolved by the RAM pager.
         let mut key = 0;
         check(&core.api, unsafe {
             (core.api.uc_hook_add)(
                 raw,
                 &mut key,
-                0x70,
-                (pager::unmapped as *const ()).cast_mut().cast(),
+                0x3f0,
+                (pager::fault as *const ()).cast_mut().cast(),
                 (&*core.unmapped as *const pager::Faults).cast_mut().cast(),
                 1,
                 0,
@@ -1193,6 +1194,8 @@ impl Cpu for Core {
             thumb_block_recovery: thumb_block_accounting
                 && e.features & ffi::FEATURE_THUMB_BLOCK_RECOVERY != 0
                 && e.features & ffi::FEATURE_THUMB_PAGE_BITMAP != 0,
+            // The pinned cputlb.c invokes UC_MEM_WRITE with paddr.
+            physical_store_hooks: true,
             watched_stores: e.hook_watched.is_some() && e.watch.is_some(),
             completed_store_hooks: false,
             backing_observation: e.observe_backings.is_some(),
@@ -1340,6 +1343,16 @@ impl Cpu for Core {
         let mut physical = 0;
         self.inspect(|| unsafe {
             (self.api.uc_vmem_translate)(self.raw, address, protection(access), &mut physical)
+        })
+        .map_err(|error| {
+            // A failed observation can originate in a memory callback before
+            // the engine reports a guest fault. Keep the virtual address.
+            let mut pc = [0; 8];
+            let context = match self.read_register(Register::Pc, &mut pc) {
+                Ok(4 | 8) => format!(" at PC {:#x}", u64::from_le_bytes(pc)),
+                _ => String::new(),
+            };
+            format!("{access:?} translation of {address:#x}{context}: {error}")
         })?;
         Ok(physical)
     }
@@ -1640,13 +1653,13 @@ impl Cpu for Core {
         }
         if let Err(message) = self.check(status) {
             // A faulting access leaves the PC at the instruction that made it.
-            let mut pc = [0u8; 4];
+            let mut pc = [0u8; 8];
             let message = match self.read_register(Register::Pc, &mut pc) {
-                Ok(_) => format!("{message} at PC {:#x}", u32::from_le_bytes(pc)),
-                Err(_) => message,
+                Ok(4 | 8) => format!("{message} at PC {:#x}", u64::from_le_bytes(pc)),
+                _ => message,
             };
             let message = match (status, self.unmapped.last.get()) {
-                (6..=8, Some(address)) => format!("{message}, address {address:#x}"),
+                (6..=8 | 12..=14, Some(address)) => format!("{message}, address {address:#x}"),
                 _ => message,
             };
             return Err(match status {
@@ -3129,7 +3142,11 @@ mod tests {
         cpu.read_virtual(0x2ffffe, Access::Read, &mut boundary)
             .unwrap();
         assert_eq!(boundary, [1, 2, 3, 4]);
-        assert!(cpu.translate(0x400000, Access::Read).is_err());
+        let error = cpu.translate(0x400000, Access::Read).unwrap_err();
+        assert!(
+            error.contains("Read translation of 0x400000 at PC"),
+            "{error}"
+        );
         assert!(
             cpu.read_virtual(0x400000, Access::Read, &mut boundary)
                 .is_err()

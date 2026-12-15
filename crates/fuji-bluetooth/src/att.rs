@@ -1,6 +1,14 @@
-//! A virtual phone on a connected, unencrypted LE link. This adapter runs
+//! A virtual phone on a connected LE link with bearer-provided security. This adapter runs
 //! synchronously on a simulator worker and uses the bearer's virtual clock.
 //! It expects a static GATT database for the lifetime of the link.
+//!
+//! Async trait methods execute synchronously on the simulator worker. A pending
+//! bearer receive cannot be interrupted by dropping its future or polling a
+//! cancellation future. Background synchronization should use short wait budgets
+//! and run off the application's executor thread. Value waits use the caller's
+//! budget, while ATT requests use the configured link timeout. Zero-time waits
+//! drain immediately available events without advancing virtual time, bounded
+//! by the event queue limit. Interleaved values remain queued for their consumer.
 use super::{Error, GattClient, Uuid};
 use async_trait::async_trait;
 use std::{collections::VecDeque, sync::Mutex, time::Duration};
@@ -13,6 +21,12 @@ pub trait Bearer: Send {
     fn send(&mut self, frame: Vec<u8>) -> Result<(), Error>;
     fn receive(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, Error>;
     fn now(&self) -> Duration;
+    /// Establish link security within the supplied budget. Return success only
+    /// after the backend acknowledges security on this connection. Backends
+    /// without security support refuse by default.
+    fn secure(&mut self, _timeout: Duration) -> Result<(), Error> {
+        Err(Error::Unsupported)
+    }
 }
 
 pub struct Client<B> {
@@ -318,7 +332,7 @@ impl<B: Bearer> GattClient for Client<B> {
         self.access(|l| Ok(l.find(id)?.is_some()))
     }
     async fn secure(&self) -> Result<(), Error> {
-        Err(Error::Unsupported)
+        self.access(|l| l.io.secure(l.timeout))
     }
     async fn read(&self, id: Uuid) -> Result<Vec<u8>, Error> {
         self.access(|l| {
@@ -386,5 +400,69 @@ impl<B: Bearer> GattClient for Client<B> {
     }
     fn maximum_write_len(&self) -> usize {
         (self.mtu - 3).min(MAX_VALUE)
+    }
+}
+
+#[async_trait]
+impl<B: Bearer> crate::background_sync::SyncClient for Client<B> {
+    async fn wait_prompt(
+        &self,
+        config: crate::background_sync::Config,
+        location_first: bool,
+    ) -> Result<Option<crate::device::SyncRequest>, Error> {
+        use crate::{FujiBle, device::SyncRequest};
+        self.access(|l| {
+            let mut wanted = [
+                (config.clock, FujiBle::DATE_SYNC_STATE, SyncRequest::Clock),
+                (
+                    config.location,
+                    FujiBle::GEOTAG_UPDATE,
+                    SyncRequest::Location,
+                ),
+            ];
+            if location_first {
+                wanted.reverse();
+            }
+            let mut handles = Vec::with_capacity(2);
+            for (enabled, id, kind) in wanted {
+                if enabled && let Some(c) = l.find(id)? {
+                    handles.push((c.handle, kind));
+                }
+            }
+            if handles.is_empty() {
+                return Ok(None);
+            }
+            let deadline =
+                l.io.now()
+                    .checked_add(config.wait_timeout)
+                    .ok_or(Error::Invalid("notification timeout"))?;
+            // One synchronous receive budget covers both prompt handles. Queued
+            // values use caller priority and retain FIFO within each handle.
+            loop {
+                for (handle, kind) in &handles {
+                    if let Some(index) = l.events.iter().position(|event| event.0 == *handle) {
+                        l.events.remove(index);
+                        return Ok(Some(*kind));
+                    }
+                }
+                let Some(pdu) = l.receive(deadline.saturating_sub(l.io.now()))? else {
+                    return Ok(None);
+                };
+                l.event(&pdu)?;
+            }
+        })
+    }
+
+    async fn unsubscribe(&self, id: Uuid) -> Result<(), Error> {
+        self.access(|l| {
+            let characteristic = l.require(id, 16 | 32)?;
+            let descriptor = l.cccd(characteristic)?;
+            l.write(descriptor, &[0, 0])?;
+            // Include values received while discovering/writing the CCCD, but
+            // discard nothing until the peer has acknowledged the zero write.
+            l.events
+                .retain(|(handle, _)| *handle != characteristic.handle);
+            Ok(())
+        })
     }
 }

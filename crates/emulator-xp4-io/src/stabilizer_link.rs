@@ -28,8 +28,11 @@
 //!   screen, ids 0x29, 0x2a and 0x11a, accepts data 0). During a poll it
 //!   returns the acknowledgement (0x08 | dseq) << 24 | 0x8000 | id << 6 |
 //!   checksum for the latest command's id, never busy (W[20] = 0) with
-//!   W[19:16] = 0; dseq counts, mod 8 from 0 at link start, the nonzero
-//!   command replies delivered. During a resync it returns C3 3C A5 5A.
+//!   W[19:16] = 0; dseq is the index, mod 8 from 0 at link start, of the
+//!   latest nonzero command reply delivered (0 until the first one). The
+//!   camera (X-T4 2.12, 0x011fa98c) passes a reply on only when this index
+//!   is the one it expects next, counting from 0. During a resync it returns
+//!   C3 3C A5 5A.
 //! - The first byte of a camera frame already tells the three kinds apart
 //!   (A5 resync, W[31:27] = 1 poll, otherwise command), so the reply kind is
 //!   chosen with it; a frame whose later bytes contradict its first byte, or
@@ -165,8 +168,12 @@ struct State {
     reply: [u8; 4],
     /// Id of the latest command since link start.
     last_id: u16,
-    /// Nonzero command replies delivered since link start, mod 8.
+    /// Index of the latest nonzero command reply delivered since link
+    /// start, mod 8 (0 until the first one).
     dseq: u8,
+    /// A nonzero command reply has been delivered since link start.
+    #[serde(default)]
+    delivered: bool,
 }
 impl State {
     fn start_link(&mut self) {
@@ -174,6 +181,7 @@ impl State {
         self.phase = 0;
         self.last_id = 0;
         self.dseq = 0;
+        self.delivered = false;
     }
     /// Unpowered or held in reset: the pad returns to idle and the link is
     /// forgotten.
@@ -226,7 +234,10 @@ impl State {
         }
         if self.current == Frame::Command {
             if u32::from_be_bytes(self.reply) != 0 {
-                self.dseq = (self.dseq + 1) & 7;
+                if self.delivered {
+                    self.dseq = (self.dseq + 1) & 7;
+                }
+                self.delivered = true;
             }
             self.last_id = (word >> 6 & 0x1ff) as u16;
         }
@@ -284,6 +295,7 @@ impl StabilizerLink {
             reply: [0; 4],
             last_id: 0,
             dseq: 0,
+            delivered: false,
         }));
         let watcher: SharedWatcher = state.clone();
         bank.watch(0, watcher);
@@ -565,6 +577,7 @@ mod tests {
     }
     #[test]
     fn the_worked_example_after_link_open() {
+        let poll_0 = seal(0x0800_8000).to_be_bytes();
         let mut r = rig();
         r.open();
         let frames: [([u8; 4], [u8; 4]); 6] = [
@@ -574,11 +587,11 @@ mod tests {
             ([0x08, 0x10, 0x80, 0x22], [0x08, 0x00, 0x85, 0x26]),
             // The dummy command collects the reply to 0x14.
             ([0, 0, 0, 0], [0x12, 0x34, 0x05, 0x1c]),
-            // A poll for id 0: one reply delivered.
-            ([0x09, 0x10, 0x80, 0x2a], [0x09, 0x00, 0x80, 0x1a]),
+            // A poll for id 0: the reply delivered first has index 0.
+            ([0x09, 0x10, 0x80, 0x2a], poll_0),
             // Resync, then the link carries on unchanged.
             ([0xa5, 0x5a, 0x3c, 0xc3], [0xc3, 0x3c, 0xa5, 0x5a]),
-            ([0x09, 0x10, 0x80, 0x2a], [0x09, 0x00, 0x80, 0x1a]),
+            ([0x09, 0x10, 0x80, 0x2a], poll_0),
         ];
         for (index, (camera, peer)) in frames.into_iter().enumerate() {
             assert_eq!(

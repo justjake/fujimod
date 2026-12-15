@@ -26,6 +26,13 @@ future leaves the closing obligation in the `Tether`; explicitly call `let_go`
 or `release` on a usable session. A transport poisoned by interruption cannot
 be repaired by this helper. An opening error triggers a close attempt. If closing fails, the caller still needs to release. No pending image is deleted.
 
+`Tether::release` attempts button release, preview shutdown and camera
+priority restoration in order. A `ReleaseError` keeps the PTP error from
+each failed step in `shutter`, `preview` and `priority`. Inspect all three
+before deciding how to recover. A successful priority change alone does
+not confirm that the shutter closed. On an interrupted transaction, reconnect
+and inspect camera state before requesting another action.
+
 Movie start retains the existing `0800`/`0080` pair, now checked against the
 actual descriptor. Completion only acknowledges the command. Check recording status separately. There is no automatic mode switch or alternative gesture.
 
@@ -51,3 +58,78 @@ actual descriptor. Completion only acknowledges the command. Check recording sta
 Scripted tests cover missing/read-only gesture pairs, unknown alternatives,
 confirmed/failed/unconfirmed AF, cancellation, failed opening/closing and
 recovery after a dropped hold. No hardware verification is claimed.
+
+A camera refusal of OpenCapture leaves live view off. The caller can retry
+or release without terminating a preview it never acquired. An interrupted
+start or stop leaves the preview state unresolved, as does a refused stop.
+Until a stop succeeds, the tether rejects starts and preview reads. Release
+attempts cleanup and reports an unresolved shutdown in `ReleaseError.preview`.
+An unfinished PTP transaction requires reconnection.
+
+## Tethered file delivery
+
+Both sequence methods require an empty volatile store. They check again
+before subsequent exposures and after an initial delay or control change.
+A late file stops the sequence before another shot. Inspect the pending
+queue and save its files separately. PTP handles alone cannot prove which
+exposure produced a file arriving after the last check.
+
+If cancellation arrives during autofocus, the sequence releases its half
+press before firing and returns the number of completed exposures. A
+refused release returns an error. Call `release` to retry cleanup.
+
+A cancellation request during delivery takes effect after the current
+exposure's expected files have been saved. For RAW+JPEG, pass two files
+per frame. Each file is published and released independently. If a second
+file fails to publish, the first can already be durable and deleted from
+the camera. The streamed receiver drains the failed file's data and
+response after a local write error. It leaves that file on the camera and
+does not trigger another exposure. Call `release` even after an error.
+
+If a streamed file's declared payload length differs from `ObjectInfo`,
+the destination receives no bytes. The SDK drains the data and response
+for shorter lengths and up to 64 KiB of excess. A successful drain allows
+`release` on the same session. Larger excesses, unknown USB lengths and
+interrupted drains require reconnection. No mismatch triggers publication,
+deletion or an automatic retry.
+
+## Returning camera priority
+
+Starting `release` ends shooting and settings changes on that tether.
+If the camera refuses the priority change while files are pending, use
+`pending` and `save` or `save_streamed` before retrying `release`. Once
+camera priority is confirmed, retries only close outstanding buttons or
+previews. They cannot take priority back from a later host.
+
+Both USB and wireless tether sessions return control to the camera even
+when they began in host priority. A failed acquisition readback only
+triggers a restoration write if a fresh read confirms host priority.
+If a priority transaction is interrupted, reconnect and inspect the
+current state before taking further action.
+
+## Destination-paced capture
+
+Use `capture_paced` for repeated, individually triggered exposures when a
+destination queue has limited capacity. Specify a positive frame limit and
+the expected number of files per exposure. The method keeps one frame and
+at most one reservation in memory. It uses the existing tether controls
+and leaves the camera's drive and file settings alone.
+
+The `reserve(index)` callback must **never block**. Reserve enough space
+for the entire exposure, including both files for RAW+JPEG. Return
+`Ok(None)` when full. The SDK waits `Timing.poll` between checks, up to
+`Timing.attempts` per frame. Exhaustion returns `Backpressure` without
+pressing the shutter. A reservation is passed by mutable reference to
+`open` for each file. Release unused capacity in its destructor. A sink
+must finish durable publication before returning success.
+
+Cancellation during delivery drains the current exposure. On failure,
+`PacedFailure` reports completed exposures, published files and confirmed
+camera deletions separately. If the counts differ, reconcile the durable
+receipts with pending objects before any retry. A lost reply may mean the
+camera already completed a deletion. Reconnect after an interrupted PTP
+transaction. No file or shutter command is replayed automatically.
+
+The tether remains with the caller. Inspect any pending files and call
+`release` when finished, including after cancellation or error. A dropped
+future releases the local reservation but cannot send camera commands.

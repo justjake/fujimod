@@ -1,0 +1,20 @@
+{
+  "$schema": "https://fujimod.com/schemas/part.schema.json",
+  "schema": 1,
+  "id": "x-trans-5-hr-image-sensor-xe5",
+  "model": {
+    "kind": "peripheral",
+    "interface": {
+      "kind": "image-sensor",
+      "read_gate": {
+        "register": 89,
+        "mask": 4
+      },
+      "fast_readout": {
+        "readout": 7,
+        "line_ns": 6000
+      },
+      "basis": "The X-Trans CMOS 5 HR as the X-E5 drives it: the read gate and fast readout of x-trans-5-hr-image-sensor, without its standby gate, as x-trans-5-hr-image-sensor-xh2. X-E5 1.12 VIEW MODE to EVF ONLY writes register 0 = 0x15 together with register 0x1f4 = 5 (0x14 and 1 in the LCD live view) and expects frames to keep coming. With register 0 bit 0 read as standby the sensor stops and the EVF never draws a shooting screen; without the gate, and with the body's frame_end_stop_blocks, live view runs in the 1024x768 EVF mode. Either change alone leaves the EVF without a shooting screen. Observed in the emulator, not measured on a camera; what register 0 bit 0 means in this mode is not decoded."
+    }
+  }
+}

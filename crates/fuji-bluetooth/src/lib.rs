@@ -17,6 +17,21 @@ pub const STANDBY_ADVERT: Uuid = Uuid::from_u128(0x731893f9_744e_4899_b7e3_17410
 pub enum Error {
     #[error("operation canceled")]
     Canceled,
+    #[error("Bluetooth permission denied")]
+    PermissionDenied,
+    #[error("Bluetooth powered off")]
+    PoweredOff,
+    #[error("Bluetooth disconnected")]
+    Disconnected,
+    #[error("Bluetooth adapter retired after incomplete cleanup")]
+    AdapterRetired,
+    /// A failed scan or connection can also fail to release the adapter.
+    /// Keep both causes available without printing their transport messages.
+    #[error("Bluetooth operation and cleanup both failed")]
+    OperationAndCleanup {
+        operation: Box<Error>,
+        cleanup: Box<Error>,
+    },
     #[error("GATT transport: {0}")]
     Transport(String),
     #[error("pairing confirmation pending")]
@@ -209,6 +224,20 @@ impl<G: GattClient> Camera<G> {
     }
     pub fn into_transport(self) -> G {
         self.gatt
+    }
+    /// Subscribe to the paired date-sync and geotag prompts as notifications.
+    /// Returns false without subscribing when either characteristic is absent.
+    /// Sends no clock, location, or camera setting values. If subscription fails
+    /// after the first succeeds, reconnect before retrying to clear partial state.
+    pub async fn subscribe_pairing_prompts(&self) -> Result<bool, Error> {
+        let date = self.gatt.has(FujiBle::DATE_SYNC_STATE).await?;
+        let geotag = self.gatt.has(FujiBle::GEOTAG_UPDATE).await?;
+        if !date || !geotag {
+            return Ok(false);
+        }
+        self.gatt.subscribe(FujiBle::DATE_SYNC_STATE, false).await?;
+        self.gatt.subscribe(FujiBle::GEOTAG_UPDATE, false).await?;
+        Ok(true)
     }
     async fn require(&self, ids: &[Uuid]) -> Result<(), Error> {
         for &id in ids {

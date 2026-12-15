@@ -148,6 +148,28 @@ unsafe fn high_address_read(offset: u64, size: u32, data: *mut c_void) -> u64 {
 unsafe fn high_address_write(_: u64, _: u32, _: u64, _: *mut c_void) {}
 
 #[test]
+fn exclusive_translation_abort_reaches_el1_without_completing_the_load() {
+    let cpu = cpu();
+    let sys = |n| Register::Arm64System(arm::SystemRegister::from_encoding(n));
+    let set = |reg, n: u64| cpu.write_register(reg, &n.to_le_bytes()).unwrap();
+    code(&cpu, &[0x885f7c26, 0xd503207f]); // LDXR W6, [X1]; WFI
+    cpu.write_memory(0x3000, &0x609u64.to_le_bytes()).unwrap();
+    set(Register::Pstate, 0x3c5);
+    set(sys(0xc600), 0x2000);
+    set(sys(0xc100), 0x3000);
+    set(sys(0xc102), 0x1a59c251c); // 36-bit VA, only first GiB mapped.
+    set(sys(0xc510), 0xff4404);
+    set(sys(0xc080), 0x30d00801);
+    set(Register::X(1), 0x4000_0000);
+    set(Register::X(6), 91);
+    run(&cpu, 0x1000, 2);
+    assert_eq!(value(&cpu, Register::Pc), 0x2200);
+    assert_eq!(value(&cpu, sys(0xc201)), 0x1000);
+    assert_eq!(value(&cpu, sys(0xc300)), 0x4000_0000);
+    assert_eq!(value(&cpu, sys(0xc290)), 0x96000005);
+    assert_eq!(value(&cpu, Register::X(6)), 91);
+}
+#[test]
 fn x100vi_el1_mmio_read_uses_scr_rw_and_reaches_callback() {
     let raw = crate::test_support::library()
         .open(Model::ArmV8A, 1 << 20)
@@ -685,4 +707,193 @@ fn a32_thumb_pair_with_an_arm_exclusive_encoding_runs_as_thumb() {
     assert_eq!(value(&cpu, Register::Pc) & !1, 0x14);
     assert_eq!(value(&cpu, arm::CORE[1]), 2);
     assert_eq!(value(&cpu, arm::CORE[2]), 7);
+}
+
+#[test]
+fn smc_enters_the_guest_monitor_and_returns_after_the_call() {
+    for immediate in [0u32, 1, 0xabcd] {
+        let cpu = cpu();
+        let sys = |r| Register::Arm64System(arm::SystemRegister::from_encoding(r));
+        let set = |r, v: u64| cpu.write_register(r, &v.to_le_bytes()).unwrap();
+        set(sys(0xf088), 0x401); // Nonsecure lower EL, AArch64.
+        set(sys(0xe088), 1 << 31);
+        set(sys(0xf600), 0x2000);
+        set(Register::Sp, 0x4800);
+        set(Register::Pstate, 0xa000_03c5);
+        set(Register::Sp, 0x3800);
+        // ADD x0,x0,#1; SMC #imm; ADD x0,x0,#1
+        code(
+            &cpu,
+            &[0x91000400, 0xd4000003 | (immediate << 5), 0x91000400],
+        );
+        // ADD x0,x0,#4; ERET
+        cpu.write_memory(0x2400, &[0x00, 0x10, 0x00, 0x91, 0xe0, 0x03, 0x9f, 0xd6])
+            .unwrap();
+        assert!(matches!(run(&cpu, 0x1000, 6), Exit::Stopped));
+        assert_eq!(cpu.instruction_progress(), Some(2));
+        assert_eq!(value(&cpu, Register::Pc), 0x2400);
+        assert_eq!(value(&cpu, Register::Pstate), 0xa000_03cd);
+        assert_eq!(value(&cpu, Register::Sp), 0x4800);
+        assert_eq!(value(&cpu, sys(0xf201)), 0x1008);
+        assert_eq!(value(&cpu, sys(0xf200)), 0xa000_03c5);
+        assert_eq!(value(&cpu, sys(0xf290)), u64::from(0x5e00_0000 | immediate));
+        assert_eq!(value(&cpu, Register::X(0)), 1);
+        run(&cpu, 0x2400, 2);
+        assert_eq!(value(&cpu, Register::Pc), 0x1008);
+        assert_eq!(value(&cpu, Register::Pstate), 0xa000_03c5);
+        assert_eq!(value(&cpu, Register::Sp), 0x3800);
+        run(&cpu, 0x1008, 1);
+        assert_eq!(value(&cpu, Register::X(0)), 6);
+    }
+}
+
+#[test]
+fn smc_refuses_disabled_or_redirected_calls_before_writing_el3() {
+    let cpu = cpu();
+    let sys = |r| Register::Arm64System(arm::SystemRegister::from_encoding(r));
+    let set = |r, v: u64| cpu.write_register(r, &v.to_le_bytes()).unwrap();
+    set(sys(0xf201), 0x3300);
+    set(Register::Pstate, 0x3c5);
+    for (scr, hcr) in [(0x481, 0), (0x401, 1 << 19)] {
+        set(sys(0xf088), scr);
+        set(sys(0xe088), hcr | (1 << 31));
+        assert!(arm64::enter_smc(&cpu, 0x1004, 1).is_err());
+        assert_eq!(value(&cpu, sys(0xf201)), 0x3300);
+        assert_eq!(value(&cpu, Register::Pstate), 0x3c5);
+    }
+}
+
+#[test]
+fn svc_enters_guest_el1_and_returns_after_the_call() {
+    for (mode, vector, immediate) in [
+        (0, 0x2400, 0u32),
+        (0, 0x2400, 0xabcd),
+        (4, 0x2000, 1),
+        (5, 0x2200, 0xffff),
+    ] {
+        let cpu = cpu();
+        let sys = |r| Register::Arm64System(arm::SystemRegister::from_encoding(r));
+        let set = |r, v: u64| cpu.write_register(r, &v.to_le_bytes()).unwrap();
+        set(sys(0xf088), 0x401);
+        set(sys(0xe088), 1 << 31);
+        set(sys(0xc600), 0x2000);
+        set(sys(0xc300), 0x1234);
+        set(Register::Pstate, 0x3c5);
+        set(Register::Sp, 0x4800);
+        let saved = 0xa000_0000 | mode;
+        set(Register::Pstate, saved);
+        let stack = if mode == 5 { 0x4800 } else { 0x3800 };
+        set(Register::Sp, stack);
+        // ADD x0,x0,#1; SVC #imm; ADD x0,x0,#1
+        code(
+            &cpu,
+            &[0x91000400, 0xd4000001 | (immediate << 5), 0x91000400],
+        );
+        // The guest handler adds four and returns.
+        cpu.write_memory(vector, &[0x00, 0x10, 0x00, 0x91, 0xe0, 0x03, 0x9f, 0xd6])
+            .unwrap();
+        assert!(matches!(run(&cpu, 0x1000, 6), Exit::Stopped));
+        assert_eq!(cpu.instruction_progress(), Some(2));
+        assert_eq!(value(&cpu, Register::Pc), vector);
+        assert_eq!(value(&cpu, Register::Pstate) & 0xf00003ff, 0xa00003c5);
+        assert_eq!(value(&cpu, Register::Sp), 0x4800);
+        assert_eq!(value(&cpu, sys(0xc201)), 0x1008);
+        assert_eq!(value(&cpu, sys(0xc200)), saved);
+        assert_eq!(value(&cpu, sys(0xc290)), u64::from(0x5600_0000 | immediate));
+        assert_eq!(value(&cpu, sys(0xc300)), 0x1234);
+        assert_eq!(value(&cpu, Register::X(0)), 1);
+        run(&cpu, vector, 2);
+        assert_eq!(value(&cpu, Register::Pc), 0x1008);
+        assert_eq!(value(&cpu, Register::Pstate), saved);
+        assert_eq!(value(&cpu, Register::Sp), stack);
+        run(&cpu, 0x1008, 1);
+        assert_eq!(value(&cpu, Register::X(0)), 6);
+    }
+}
+
+#[test]
+fn svc_refuses_redirected_and_unsupported_entries_before_writing_el1() {
+    let cpu = cpu();
+    let sys = |r| Register::Arm64System(arm::SystemRegister::from_encoding(r));
+    let set = |r, v: u64| cpu.write_register(r, &v.to_le_bytes()).unwrap();
+    set(sys(0xc201), 0x3300);
+    set(sys(0xf088), 0x401);
+    set(sys(0xe088), (1 << 31) | (1 << 27));
+    for (mode, pc) in [(0, 0x1004), (9, 0x1004), (5, 0x1002)] {
+        set(Register::Pstate, mode);
+        assert!(arm64::enter_svc(&cpu, pc, 1).is_err());
+        assert_eq!(value(&cpu, sys(0xc201)), 0x3300);
+        assert_eq!(value(&cpu, Register::Pstate), mode);
+    }
+}
+
+#[test]
+fn vector_list_translation_fault_keeps_the_post_index_base() {
+    // X-E5 1.12 Linux userspace reached LD1 {v1.16b,v2.16b},[x2],#32.
+    // Exercise its load and store forms against an absent translation.
+    for (word, start, syndrome) in [
+        (0x4cdfa041, 0x4000_0000, 0x96000005),
+        (0x4c9fa041, 0x4000_0000, 0x96000045),
+        // The load starts on a valid page and crosses into an absent one.
+        (0x4cdfa041, 0x3fff_fff8, 0x96000005),
+    ] {
+        let cpu = cpu();
+        let sys = |n| Register::Arm64System(arm::SystemRegister::from_encoding(n));
+        let set = |reg, n: u64| cpu.write_register(reg, &n.to_le_bytes()).unwrap();
+        code(&cpu, &[word, 0xd503207f]);
+        cpu.map_zeroed(0x3fff_f000, 4096, 7).unwrap();
+        cpu.write_memory(0x3000, &0x609u64.to_le_bytes()).unwrap();
+        set(Register::Pstate, 0x3c5);
+        set(sys(0xc600), 0x2000);
+        set(sys(0xc100), 0x3000);
+        set(sys(0xc102), 0x1a59c251c);
+        set(sys(0xc510), 0xff4404);
+        set(sys(0xc082), 3 << 20);
+        set(sys(0xc080), 0x30d00801);
+        set(Register::X(2), start);
+        run(&cpu, 0x1000, 2);
+        assert_eq!(value(&cpu, Register::Pc), 0x2200);
+        assert_eq!(value(&cpu, sys(0xc201)), 0x1000);
+        assert_eq!(value(&cpu, sys(0xc300)), 0x4000_0000);
+        assert_eq!(value(&cpu, sys(0xc290)), syndrome);
+        assert_eq!(value(&cpu, Register::X(2)), start);
+    }
+}
+
+#[test]
+fn dc_zva_fault_is_a_restartable_write_from_user_mode() {
+    // X-E5 1.12 userspace zeroes a new page with DC ZVA, X3.
+    let cpu = cpu();
+    let sys = |n| Register::Arm64System(arm::SystemRegister::from_encoding(n));
+    let set = |reg, n: u64| cpu.write_register(reg, &n.to_le_bytes()).unwrap();
+    code(&cpu, &[0xd50b7423, 0xd503207f]);
+    cpu.write_memory(0x3000, &0x649u64.to_le_bytes()).unwrap();
+    set(Register::Pstate, 0x3c5);
+    set(sys(0xc600), 0x2000);
+    set(sys(0xc100), 0x3000);
+    set(sys(0xc102), 0x1a59c251c);
+    set(sys(0xc510), 0xff4404);
+    set(sys(0xc080), 0x30d04801); // DZE and MMU enabled
+    set(Register::X(3), 0x4000_0000);
+    set(Register::Pstate, 0);
+    run(&cpu, 0x1000, 2);
+    assert_eq!(value(&cpu, Register::Pc), 0x2400);
+    assert_eq!(value(&cpu, sys(0xc201)), 0x1000);
+    assert_eq!(value(&cpu, sys(0xc300)), 0x4000_0000);
+    assert_eq!(value(&cpu, sys(0xc290)), 0x92000045);
+    assert_eq!(value(&cpu, Register::X(3)), 0x4000_0000);
+
+    // No page fault on the mapped code page. Never zero memory in the
+    // diagnostic walk or fabricate a syndrome for a translated access.
+    set(Register::Pstate, 0);
+    set(Register::Pc, 0x1000);
+    set(Register::X(3), 0x1000);
+    assert!(
+        arm64::enter_abort(&cpu, false)
+            .unwrap_err()
+            .contains("that translates")
+    );
+    let mut bytes = [0; 4];
+    cpu.read_memory(0x1000, &mut bytes).unwrap();
+    assert_eq!(u32::from_le_bytes(bytes), 0xd50b7423);
 }

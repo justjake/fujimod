@@ -70,7 +70,7 @@ pub(crate) fn needed(
 ) -> Result<bool, String> {
     if !matches!(
         configuration.start,
-        RunStart::Rom | RunStart::SdCard | RunStart::Setup
+        RunStart::Rom | RunStart::RomFlash | RunStart::SdCard | RunStart::Setup
     ) {
         return Ok(false);
     }
@@ -287,7 +287,9 @@ pub(crate) fn open(
     }
     let handover_tick = board.now();
     let instructions: u64 = board.instruction_counts().iter().sum();
-    let saved = session.checkpoint(None)?.export_checkpoint()?;
+    // The source has no scheduler windows and never ran under the requested
+    // policy, which the receiving board's windowed processors need.
+    let saved = session.export_for_receiver(request.execution_policy)?;
     // Free the Unicorn board's memory before the receiving board maps its own.
     drop(session);
     let stage_wall = wall_start.elapsed();

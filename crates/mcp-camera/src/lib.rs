@@ -31,9 +31,9 @@ use camera::{Camera, OpenRequest};
 use profile::Profile;
 
 const INSTRUCTIONS: &str = "Emulated cameras that stay running between calls. Open one with \
-camera_open (it boots to REC from the library's boot cache when one matches, or restores a \
-checkpoint file), list its controls with camera_controls, then operate them with camera_press, \
-camera_turn or camera_set and read the reply's screen and state. Save named checkpoints with \
+camera_open, check the boot stage and list its controls with camera_controls. Use camera_press, \
+camera_turn, camera_set or camera_touch. Input receipts describe delivery. Check the screen \
+and state separately for the camera's response. Save named checkpoints with \
 camera_checkpoint and return to them with camera_restore \
 instead of booting again. camera_show opens a camera in the desktop emulator window, where it \
 runs live. To find what code runs, call camera_profile_start, act, then \
@@ -124,6 +124,28 @@ impl Cameras {
             .map_err(|_| format!("camera {camera} stopped while working"))?
     }
 
+    /// Apply the input and observe its result in the same camera job.
+    async fn input(
+        &self,
+        camera: &str,
+        receipt_key: &'static str,
+        screen: Option<bool>,
+        apply: impl FnOnce(&mut Camera) -> Result<Value, String> + Send + 'static,
+    ) -> Result<CallToolResult, ErrorData> {
+        let result = self
+            .on(camera, move |camera| {
+                let receipt = apply(camera)?;
+                let (mut summary, png) = camera.observe(screen.unwrap_or(true))?;
+                summary[receipt_key] = receipt;
+                Ok((summary, png))
+            })
+            .await;
+        match result {
+            Ok((summary, png)) => reply(summary, png),
+            Err(error) => failed(error),
+        }
+    }
+
     fn next(counter: &Mutex<u64>, prefix: &str) -> String {
         let mut next = counter
             .lock()
@@ -188,15 +210,41 @@ pub struct RunParams {
     pub screen: Option<bool>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PressAction {
+    #[default]
+    Press,
+    Hold,
+    Release,
+}
+
+impl PressAction {
+    fn default_settle_ms(self) -> u64 {
+        match self {
+            Self::Press => 500,
+            Self::Hold | Self::Release => 0,
+        }
+    }
+}
+
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct PressParams {
     /// Camera name.
     pub camera: String,
     /// Control id from camera_controls, such as `menu_ok_button`, or a pad
     /// direction such as `selector.up`.
     pub control: String,
-    /// Guest milliseconds to keep running after the firmware registers the
-    /// release. Defaults to 500.
+    /// `press` presses and releases, `hold` stays down across calls, and
+    /// `release` lets go of a held control. Defaults to `press`.
+    #[serde(default)]
+    pub(crate) action: PressAction,
+    /// Stage id from camera_controls. Required for shutter press or hold
+    /// (e.g. `half` or `full`). Omit on release.
+    pub stage: Option<String>,
+    /// Guest milliseconds to run after delivery. Defaults to 500 for
+    /// `press` and 0 for `hold` or `release`.
     pub settle_ms: Option<u64>,
     /// Return the screen afterwards. Defaults to true.
     pub screen: Option<bool>,
@@ -206,12 +254,48 @@ pub struct PressParams {
 pub struct TurnParams {
     /// Camera name.
     pub camera: String,
-    /// Rotary control id from camera_controls.
+    /// Use the `turn_control` id returned by camera_controls.
     pub control: String,
-    /// Detents to turn; negative turns the other way.
+    /// Nonzero number of detents. Negative turns the other way.
     pub steps: i32,
-    /// Guest milliseconds to keep running after the firmware registers the
-    /// steps. Defaults to 500.
+    /// Guest milliseconds to run after delivery. Defaults to 500.
+    pub settle_ms: Option<u64>,
+    /// Return the screen afterwards. Defaults to true.
+    pub screen: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum TouchPhase {
+    Press,
+    Drag,
+    Release,
+}
+
+impl TouchPhase {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::Press => "press",
+            Self::Drag => "drag",
+            Self::Release => "release",
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TouchParams {
+    /// Camera name.
+    pub camera: String,
+    /// Touch surface id from camera_controls.
+    pub control: String,
+    /// Start with `press`, optionally `drag`, then `release`.
+    phase: TouchPhase,
+    /// Zero-based horizontal coordinate on the logical screen.
+    pub x: u16,
+    /// Zero-based vertical coordinate on the logical screen.
+    pub y: u16,
+    /// Guest milliseconds to run after delivery. Defaults to 0.
     pub settle_ms: Option<u64>,
     /// Return the screen afterwards. Defaults to true.
     pub screen: Option<bool>,
@@ -247,8 +331,7 @@ pub struct SetParams {
     pub control: String,
     /// Position id from camera_controls, such as A or 1/500.
     pub position: String,
-    /// Guest milliseconds to keep running after the firmware registers the
-    /// position. Defaults to 500.
+    /// Guest milliseconds after delivery. Defaults to 2500 for power-off and 500 otherwise.
     pub settle_ms: Option<u64>,
     /// Return the screen afterwards. Defaults to true.
     pub screen: Option<bool>,
@@ -288,14 +371,14 @@ pub struct DiffParams {
 #[tool_router]
 impl Cameras {
     #[tool(
-        description = "Open an emulated camera. `camera` is the camera description: `body` (a \
-catalog body such as `xh2s`), optionally `firmware` (a version such as `7.30`, a firmware id, \
-or `none`; the body's newest when omitted), `settings`, `sd_card`/`sd_card_2`/`cfexpress_card` \
+        description = "Open an emulated camera. Supply `camera` with `body` (a catalog body such as \
+`xh2s`), optionally `firmware` (a version such as `7.30`, a firmware id or `none`, defaulting \
+to the body's newest), `settings`, `sd_card`/`sd_card_2`/`cfexpress_card` \
 (each `{present, write_protected, files | directory | image}`), `date`, `scene`, `engine` and \
-`boot`: `stock`, `sd-card` (FujiMod from the SD card, or the current release card when it \
-names no files) or `autostart`. It boots to REC (or restores `snapshot`) and stays running for \
-later calls; a firmware without REC readiness facts is returned before its first instruction, \
-saying so. Returns its name, state and screen."
+`boot` (`stock`, `sd-card` for FujiMod from the SD card or the current release when no files \
+are named, or `autostart`). The camera boots using a matching cache when available or restores \
+`snapshot`. Check `opened.stage` and `opened.rec_unobserved` before assuming it reached REC. \
+Returns the camera name, state and screen when available."
     )]
     async fn camera_open(
         &self,
@@ -419,8 +502,8 @@ checkpoint files remain."
     }
 
     #[tool(
-        description = "List the camera's controls: ids for camera_press and camera_turn, their \
-kinds, positions, and why any control is unavailable."
+        description = "List the camera's controls, available stages and positions, and reasons \
+for unavailable controls. Use turn_control for camera_turn and id for camera_press, camera_set or camera_touch."
     )]
     async fn camera_controls(
         &self,
@@ -506,9 +589,9 @@ the state and screen."
     }
 
     #[tool(
-        description = "Press and release a control. Waits until the firmware is ready for input \
-and confirms its key scanner registered the press and the release, keeps running for \
-`settle_ms`, and returns the new state and screen."
+        description = "Press and release a control or hold it across calls. For the shutter, \
+choose a stage such as `half` or `full` when pressing or holding. Use action `release` without \
+a stage to let go. Returns input delivery evidence, state and the optional screen."
     )]
     async fn camera_press(
         &self,
@@ -517,26 +600,25 @@ and confirms its key scanner registered the press and the release, keeps running
         let PressParams {
             camera,
             control,
+            action,
+            stage,
             settle_ms,
             screen,
         } = params;
-        let result = self
-            .on(&camera, move |camera| {
-                camera.press(&control, settle_ms.unwrap_or(500))?;
-                camera.observe(screen.unwrap_or(true))
-            })
-            .await;
-        match result {
-            Ok((summary, png)) => reply(summary, png),
-            Err(error) => failed(error),
-        }
+        self.input(&camera, "input", screen, move |camera| {
+            camera.press(
+                &control,
+                action,
+                stage.as_deref(),
+                settle_ms.unwrap_or_else(|| action.default_settle_ms()),
+            )
+        })
+        .await
     }
 
     #[tool(
-        description = "Move a dial, switch, ring or lever to a named position through the \
-contact driver. Waits until the firmware's own observation of the control shows the new pose, \
-keeps running for `settle_ms`, and returns the new state and screen. Buttons press with \
-camera_press; rotary detents turn with camera_turn."
+        description = "Move a dial, switch, ring or lever to a named position. Returns delivery \
+evidence under `set`, state and the optional screen. Check powered_off after switching OFF. After ON, use camera_run with until_rec where available. Use camera_turn for rotary detents."
     )]
     async fn camera_set(
         &self,
@@ -549,20 +631,10 @@ camera_press; rotary detents turn with camera_turn."
             settle_ms,
             screen,
         } = params;
-        let result = self
-            .on(&camera, move |camera| {
-                let set = camera.set(&control, &position, settle_ms.unwrap_or(500))?;
-                let (mut summary, png) = camera.observe(screen.unwrap_or(true))?;
-                if let Some(object) = summary.as_object_mut() {
-                    object.insert("set".into(), set);
-                }
-                Ok::<(Value, Option<Vec<u8>>), String>((summary, png))
-            })
-            .await;
-        match result {
-            Ok((summary, png)) => reply(summary, png),
-            Err(error) => failed(error),
-        }
+        self.input(&camera, "set", screen, move |camera| {
+            camera.set(&control, &position, settle_ms)
+        })
+        .await
     }
 
     #[tool(
@@ -602,8 +674,8 @@ focus) changes nothing."
     }
 
     #[tool(
-        description = "Turn a rotary control by detents, keep running for `settle_ms`, and \
-return the new state and screen."
+        description = "Turn a rotary control by signed detents. Returns input delivery evidence, \
+state and the optional screen."
     )]
     async fn camera_turn(
         &self,
@@ -616,16 +688,34 @@ return the new state and screen."
             settle_ms,
             screen,
         } = params;
-        let result = self
-            .on(&camera, move |camera| {
-                camera.turn(&control, steps, settle_ms.unwrap_or(500))?;
-                camera.observe(screen.unwrap_or(true))
-            })
-            .await;
-        match result {
-            Ok((summary, png)) => reply(summary, png),
-            Err(error) => failed(error),
-        }
+        self.input(&camera, "input", screen, move |camera| {
+            camera.turn(&control, steps, settle_ms.unwrap_or(500))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Send one phase of a touch gesture at logical screen coordinates. Use \
+separate calls for press, optional drags and release. Returns input delivery evidence, state \
+and the optional screen."
+    )]
+    async fn camera_touch(
+        &self,
+        Parameters(params): Parameters<TouchParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let TouchParams {
+            camera,
+            control,
+            phase,
+            x,
+            y,
+            settle_ms,
+            screen,
+        } = params;
+        self.input(&camera, "input", screen, move |camera| {
+            camera.touch(&control, phase.as_str(), x, y, settle_ms.unwrap_or(0))
+        })
+        .await
     }
 
     #[tool(
@@ -810,14 +900,16 @@ press, or stock firmware against a mod. Lists the blocks whose executed instruct
 mod tests {
     use super::*;
 
-    #[test]
-    fn camera_set_takes_a_control_and_a_position() {
+    fn input_schema(name: &str) -> Value {
         let tools = module(std::env::temp_dir()).tools();
         let tool = tools
             .iter()
-            .find(|tool| tool.name == "camera_set")
-            .expect("camera_set is declared");
-        let schema = serde_json::to_value(&tool.input_schema).unwrap();
+            .find(|tool| tool.name == name)
+            .unwrap_or_else(|| panic!("missing tool {name}"));
+        serde_json::to_value(&tool.input_schema).unwrap()
+    }
+
+    fn required(schema: &Value) -> Vec<&str> {
         let mut required: Vec<&str> = schema["required"]
             .as_array()
             .unwrap()
@@ -825,25 +917,70 @@ mod tests {
             .map(|name| name.as_str().unwrap())
             .collect();
         required.sort_unstable();
-        assert_eq!(required, ["camera", "control", "position"]);
+        required
+    }
+
+    #[test]
+    fn camera_press_defaults_to_a_pulse_and_accepts_staged_holds() {
+        let schema = input_schema("camera_press");
+        assert_eq!(required(&schema), ["camera", "control"]);
+        assert_eq!(schema["properties"]["action"]["default"], "press");
+        assert!(schema["properties"]["stage"].is_object());
+        assert_eq!(
+            schema["$defs"]["PressAction"]["enum"],
+            json!(["press", "hold", "release"])
+        );
+
+        let pulse: PressParams = serde_json::from_value(json!({
+            "camera": "c", "control": "menu_ok_button"
+        }))
+        .unwrap();
+        assert_eq!(pulse.action, PressAction::Press);
+        assert_eq!(pulse.action.default_settle_ms(), 500);
+        assert!(pulse.stage.is_none());
+        let hold: PressParams = serde_json::from_value(json!({
+            "camera": "c", "control": "shutter_button", "action": "hold", "stage": "half"
+        }))
+        .unwrap();
+        assert_eq!(hold.action, PressAction::Hold);
+        assert_eq!(hold.stage.as_deref(), Some("half"));
+        assert_eq!(hold.action.default_settle_ms(), 0);
+        assert_eq!(PressAction::Release.default_settle_ms(), 0);
+    }
+
+    #[test]
+    fn camera_touch_requires_a_surface_phase_and_coordinates() {
+        let schema = input_schema("camera_touch");
+        assert_eq!(required(&schema), ["camera", "control", "phase", "x", "y"]);
+        assert_eq!(
+            schema["$defs"]["TouchPhase"]["enum"],
+            json!(["press", "drag", "release"])
+        );
+        for phase in ["press", "drag", "release"] {
+            let touch: TouchParams = serde_json::from_value(json!({
+                "camera": "c", "control": "touch", "phase": phase, "x": 1, "y": 2
+            }))
+            .unwrap();
+            assert_eq!(touch.phase.as_str(), phase);
+        }
+        assert!(
+            serde_json::from_value::<TouchParams>(json!({
+                "camera": "c", "control": "touch", "phase": "tap", "x": 1, "y": 2
+            }))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn camera_set_takes_a_control_and_a_position() {
+        let schema = input_schema("camera_set");
+        assert_eq!(required(&schema), ["camera", "control", "position"]);
     }
 
     #[test]
     fn camera_set_picture_takes_a_camera_and_any_of_picture_ev_and_focus() {
-        let tools = module(std::env::temp_dir()).tools();
-        let tool = tools
-            .iter()
-            .find(|tool| tool.name == "camera_set_picture")
-            .expect("camera_set_picture is declared");
-        let schema = serde_json::to_value(&tool.input_schema).unwrap();
-        let mut required: Vec<&str> = schema["required"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|name| name.as_str().unwrap())
-            .collect();
-        required.sort_unstable();
-        assert_eq!(required, ["camera"]);
+        let schema = input_schema("camera_set_picture");
+        assert_eq!(required(&schema), ["camera"]);
         let properties = schema["properties"].as_object().unwrap();
         for field in ["picture", "ev", "focus", "settle_ms", "screen"] {
             assert!(properties.contains_key(field), "{field}");
@@ -852,23 +989,12 @@ mod tests {
 
     #[test]
     fn camera_open_takes_a_name_and_the_open_request() {
-        let tools = module(std::env::temp_dir()).tools();
-        let tool = tools
-            .iter()
-            .find(|tool| tool.name == "camera_open")
-            .expect("camera_open is declared");
-        let schema = serde_json::to_value(&tool.input_schema).unwrap();
+        let schema = input_schema("camera_open");
         let properties = schema["properties"].as_object().unwrap();
         let mut names: Vec<_> = properties.keys().map(String::as_str).collect();
         names.sort_unstable();
         assert_eq!(names, ["camera", "name"]);
-        let required: Vec<_> = schema["required"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|value| value.as_str().unwrap())
-            .collect();
-        assert_eq!(required, ["camera"]);
+        assert_eq!(required(&schema), ["camera"]);
         assert_eq!(schema["additionalProperties"], json!(false));
         let request = &schema["$defs"]["CameraDescription"];
         assert_eq!(request["required"], json!(["body"]));

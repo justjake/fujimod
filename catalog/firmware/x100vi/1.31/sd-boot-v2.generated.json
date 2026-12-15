@@ -1,0 +1,105 @@
+{
+  "$schema": "https://fujimod.com/schemas/sd-boot-v2.generated.schema.json",
+  "schema": 1,
+  "id": "x100vi-131-sd-boot-v2",
+  "firmware_id": "x100vi-131",
+  "update_sha256": "0d48d2ae26ac7ebab9b0e4cac56324807ec1ea8ae30df06b0b9e79066dc0a14a",
+  "update_offset": 700,
+  "header": {
+    "flash_offset": 0,
+    "size": 2048,
+    "crc32": 3820954274
+  },
+  "setup": {
+    "flash_offset": 2048,
+    "size": 73728,
+    "load_address": 4286578688,
+    "crc32": 2250474533
+  },
+  "initializer_call": {
+    "address": 4286578804,
+    "word": 2483027973
+  },
+  "reset_stage": {
+    "flash_offset": 262144,
+    "size": 81920,
+    "load_address": 0,
+    "crc32": 716490554
+  },
+  "section4_load": {
+    "decode": 11600,
+    "call_site": 10412,
+    "call_word": 2483028265,
+    "padding": {
+      "address": 452,
+      "size": 1596
+    }
+  },
+  "section4": {
+    "load_address": 18616320,
+    "size": 11673600,
+    "flash_offset": 10223616,
+    "flash_size": 7471104
+  },
+  "sections": [
+    {
+      "id": "0",
+      "address": 528384,
+      "size": 123584
+    },
+    {
+      "id": "0 bss",
+      "address": 651968,
+      "size": 4623680
+    },
+    {
+      "id": "3",
+      "address": 6819840,
+      "size": 7587656
+    },
+    {
+      "id": "4",
+      "address": 16388096,
+      "size": 688086
+    },
+    {
+      "id": "6",
+      "address": 18616320,
+      "size": 11673600
+    },
+    {
+      "id": "6 bss",
+      "address": 30289920,
+      "size": 15384576
+    },
+    {
+      "id": "7",
+      "address": 45674496,
+      "size": 22253568
+    },
+    {
+      "id": "7 bss",
+      "address": 67928064,
+      "size": 26959872
+    },
+    {
+      "id": "8 bss",
+      "address": 67928064,
+      "size": 26959872
+    },
+    {
+      "id": "5 bss",
+      "address": 227136,
+      "size": 633792
+    },
+    {
+      "id": "overlays",
+      "address": 94887936,
+      "size": 15278080
+    }
+  ],
+  "resident_region": {
+    "address": 14811136,
+    "size": 262144
+  }
+}

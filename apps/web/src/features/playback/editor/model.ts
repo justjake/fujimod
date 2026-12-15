@@ -1259,6 +1259,10 @@ export type RailId = TopSection | FilmTool;
 
 /** A recipe's file rows. */
 export type RecipeItem =
+  | number // A layer's position in the stack.
+  | 'combined'
+  | 'stack'
+  | 'quick'
   | 'name'
   | 'author'
   | 'auto'
@@ -1310,7 +1314,9 @@ const frameRecipeGrid = (s: UnifiedState): RecipeItem[][] => [
 ];
 /** CUSTOM SETTINGS' rows: a frame's, or a custom setting's file. */
 const recipeGridOf = (s: UnifiedState): RecipeItem[][] =>
-  s.frame || s.versioned ? frameRecipeGrid(s) : RECIPE_GRID;
+  s.frame || s.versioned
+    ? frameRecipeGrid(s)
+    : (s.layerRows?.map(({ item }) => [item]) ?? RECIPE_GRID);
 export const FILM_GRID: FilmFileItem[][] = [
   ['name'],
   ['author', 'auto'],
@@ -1588,6 +1594,8 @@ export interface CopySource {
 }
 
 export interface UnifiedState {
+  /** The layered sidebar and its navigation share the same ordered rows. */
+  layerRows?: { item: RecipeItem; label: string }[];
   /** Set when playback opened the editor on a frame. */
   frame?: OpenedFrame;
   /** Every frame on the SD card, for COPY FROM FRAME. */
@@ -3064,6 +3072,12 @@ export function press(s: UnifiedState, key: CameraKey): UnifiedState {
   }
 
   if (f.kind === 'header') {
+    if (
+      s.layerRows &&
+      f.section === 'recipe' &&
+      (key === 'right' || (key === 'ok' && s.collapsed.recipe))
+    )
+      return enterSection(s, 'recipe');
     if (key === 'ok' || key === 'left' || key === 'right') {
       return { ...s, collapsed: { ...s.collapsed, [f.section]: !s.collapsed[f.section] } };
     }

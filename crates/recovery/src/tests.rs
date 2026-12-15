@@ -268,7 +268,8 @@ fn gfx100ii_250_startup_is_the_stock_selector_startup() {
 
 /// The X100VI 1.31 names a stock-selector startup beside its card-resident setup. Its reset stage
 /// decodes section 6 in a shared routine (as on the GFX100RF 1.14) and the running firmware
-/// decodes section 7 itself, so both decodes go to scratch DRAM and the card's copies stay.
+/// decodes section 7 and section 8 (overlays) itself, so all three decodes go to scratch DRAM
+/// and the card's copies stay.
 #[test]
 fn x100vi_131_names_a_stock_selector_startup_beside_its_card_resident_setup() {
     let recipe = Recipe::bundled("x100vi-131").unwrap().unwrap();
@@ -292,19 +293,18 @@ fn x100vi_131_names_a_stock_selector_startup_beside_its_card_resident_setup() {
         edits,
         [
             (0x2dbc, 0xf940_0660, 0xd2a4_0000),
-            (0x156_a834, 0xf940_0660, 0xd2a4_0000)
+            (0x156_a834, 0xf940_0660, 0xd2a4_0000),
+            (0x156_aaac, 0xf940_06e0, 0xd2a4_0000)
         ]
     );
     assert!(0x2dbc < setup.reset_copy_size && setup.selector == 0x12130);
     let (section7, _) = region("section7");
     let (section6, section6_size) = region("section6");
     assert!(section6 <= 0x156_a834 && 0x156_a834 < section6 + section6_size);
+    assert!(section6 <= 0x156_aaac && 0x156_aaac < section6 + section6_size);
     assert!(section7 > 0x156_a834);
     let cleared: Vec<_> = stock.cleared.iter().map(|c| (c.address, c.size)).collect();
-    assert_eq!(
-        cleared,
-        [region("controller payload cache"), region("overlays")]
-    );
+    assert_eq!(cleared, [region("controller payload cache")]);
     // The loader's own divider 1: the card read on an X100VI 1.32 body at it.
     assert_eq!(stock.transfer_clock_divider, None);
     assert!(stock.ram_edits.iter().all(|e| !e.what.is_empty()));

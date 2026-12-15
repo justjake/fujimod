@@ -375,18 +375,19 @@ impl Gic {
         if (0xc00..0xc00 + self.config.len() as u32 * 4).contains(&offset) {
             let index = ((offset - 0xc00) / 4) as usize;
             if write {
+                // GICv2 1.4.2: a high line switched to edge waits for a new
+                // rise; one switched to level pends while its input is high.
+                for line in (index * 16).max(32)..(index * 16 + 16).min(self.lines) {
+                    let bit = 2 << (line % 16 * 2);
+                    if (self.config[index] ^ value) & bit != 0 && self.levels[line] {
+                        self.pending[0][line] = value & bit == 0;
+                    }
+                }
                 self.config[index] = value;
             }
             return Ok(self.config[index]);
         }
-        for (start, action) in [
-            (0x100, 0),
-            (0x180, 1),
-            (0x200, 2),
-            (0x280, 3),
-            (0x300, 4),
-            (0x380, 5),
-        ] {
+        for (action, start) in (0x100..0x400).step_by(0x80).enumerate() {
             if offset >= start && offset < start + self.lines.div_ceil(32) as u32 * 4 {
                 let first = ((offset - start) / 4) as usize * 32;
                 let mut result = 0;
@@ -479,7 +480,13 @@ impl fujimod_emulator_devices::gic::InterruptController for Gic {
     fn set_ppi(&mut self, _core: usize, _id: usize, _high: bool) -> Result<(), String> {
         Err("GICv2 private level inputs are not modeled".into())
     }
-    fn system(&mut self, _core: usize, _register: u16, _value: Option<u64>) -> Result<u64, String> {
+    fn system_from(
+        &mut self,
+        _core: usize,
+        _register: u16,
+        _value: Option<u64>,
+        _source: fujimod_emulator_devices::gic::ProcessorSecurity,
+    ) -> Result<u64, String> {
         Err("GICv2 uses its MMIO CPU interface".into())
     }
     fn distributor(
@@ -502,6 +509,7 @@ impl fujimod_emulator_devices::gic::InterruptController for Gic {
     }
     fn redistributor(
         &mut self,
+        _issuer: usize,
         _core: usize,
         _offset: u64,
         _size: u8,
@@ -675,6 +683,29 @@ mod tests {
         g.set_line(83, true);
         g.access(0, true, 0x288, 4, true, 1 << 19).unwrap();
         assert_eq!(g.next_irq(0), None);
+    }
+    #[test]
+    fn a_line_switched_from_level_to_edge_while_high_waits_for_a_new_rise() {
+        let mut g = Gic::new(1, 192);
+        g.access(0, true, 0, 4, true, 1).unwrap();
+        g.access(0, false, 0, 4, true, 1).unwrap();
+        g.access(0, false, 4, 4, true, 255).unwrap();
+        // Line 166, level-sensitive and high, as a ready line at rest.
+        g.set_line(166, true);
+        // Switched to edge-triggered and enabled: the held level is no edge.
+        g.access(0, true, 0xc28, 4, true, 2 << 12).unwrap();
+        g.access(0, true, 0x114, 4, true, 1 << 6).unwrap();
+        assert_eq!(g.next_irq(0), None);
+        // The line falls and rises again: that rise pends it.
+        g.set_line(166, false);
+        assert_eq!(g.next_irq(0), None);
+        g.set_line(166, true);
+        assert_eq!(g.next_irq(0), Some(166));
+        // Cleared, then switched back to level-sensitive while high: the
+        // input pends it again.
+        g.access(0, true, 0x294, 4, true, 1 << 6).unwrap();
+        g.access(0, true, 0xc28, 4, true, 0).unwrap();
+        assert_eq!(g.next_irq(0), Some(166));
     }
     #[test]
     fn a_drive_is_quiet_when_rising_and_falling_changes_no_register() {

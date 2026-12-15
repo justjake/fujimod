@@ -318,6 +318,12 @@ impl SdHost {
     pub fn new(options: Options, wiring: Wiring) -> Result<Self, String> {
         Self::construct(options, wiring.card, wiring.contacts, Some(wiring.irq))
     }
+    /// Pre-initialize SDHCI Power Control (+0x29, i.e., `regs[0x28]` bits 15..8)
+    /// when a hardware reset handoff enters with slot bus power already enabled.
+    pub fn with_initial_power_control(mut self, value: u8) -> Self {
+        self.regs.set(0x28, u16::from(value) << 8);
+        self
+    }
     /// Connect the card supply pad declared by `Options::supply`.
     pub fn with_supply(mut self, history: Arc<dyn OutputLowHistory>) -> Result<Self, String> {
         let Some(supply) = self.options.supply else {
@@ -3251,5 +3257,28 @@ mod tests {
         due(&mut m, &mut h);
         assert!(h.effects.contains(&Effect::Write(0x40001000, 512)));
         assert_eq!(&h.bytes[0x1000..0x1200], &[0x7b; 512]);
+    }
+
+    #[test]
+    fn initial_power_control_survives_cmd_dat_reset_and_clears_on_full_reset() {
+        let mut m = host(Protocol::Sdhc).with_initial_power_control(0x0f);
+        let mut h = Ram::new(0x10000);
+        assert_eq!(read(&mut m, &mut h, 0x28, 2), 0x0f00);
+
+        // Handoff loaders reset only CMD and DAT lines while keeping slot bus power.
+        write(&mut m, &mut h, 0x2e, 2, 0x600);
+        assert_eq!(read(&mut m, &mut h, 0x28, 2), 0x0f00);
+
+        write(&mut m, &mut h, 0x2c, 2, 5);
+        due(&mut m, &mut h);
+        write(&mut m, &mut h, 0x34, 2, 0xffff);
+        write(&mut m, &mut h, 0x30, 2, 0xffff);
+        command(&mut m, &mut h, 0, 0);
+        due(&mut m, &mut h);
+        assert_eq!(read(&mut m, &mut h, 0x30, 2) & 0x8001, 1);
+
+        // Software Reset For All clears host/power control.
+        write(&mut m, &mut h, 0x2e, 2, 0x100);
+        assert_eq!(read(&mut m, &mut h, 0x28, 2), 0);
     }
 }

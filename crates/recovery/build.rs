@@ -9,6 +9,7 @@ fn main() {
     println!("cargo:rerun-if-changed={}", path.display());
     let bytes = fs::read(&path).expect("bundled recovery recipes");
     fs::write(out.join("recipes.generated.json"), bytes).unwrap();
+    sd_boot_v2_facts(&root, &out);
 
     // The XP5 SD loaders are prebuilt binary assets; their layouts become constants. The default
     // build is the card-resident loader; the internal-flash build serves a startup that keeps
@@ -51,6 +52,33 @@ fn main() {
         "xp5_internal_flash_loader.rs",
         &["setup_sd_internal_flash"],
     );
+}
+
+/// Every catalogued XP5 SD boot v2 document, as one array.
+fn sd_boot_v2_facts(root: &Path, out: &Path) {
+    let catalog = root.join("../../catalog/firmware");
+    println!("cargo:rerun-if-changed={}", catalog.display());
+    let directories = |path: &Path| {
+        let mut found: Vec<PathBuf> = fs::read_dir(path)
+            .expect("catalog firmware directory")
+            .map(|entry| entry.expect("catalog entry").path())
+            .filter(|path| path.is_dir())
+            .collect();
+        found.sort();
+        found
+    };
+    let documents: Vec<String> = directories(&catalog)
+        .iter()
+        .flat_map(|body| directories(body))
+        .map(|version| version.join("sd-boot-v2.generated.json"))
+        .filter(|path| path.is_file())
+        .map(|path| {
+            println!("cargo:rerun-if-changed={}", path.display());
+            fs::read_to_string(path).expect("SD boot v2 facts")
+        })
+        .collect();
+    let text = format!("[{}]", documents.join(","));
+    fs::write(out.join("sd-boot-v2.generated.json"), text).unwrap();
 }
 
 fn loader(root: &Path, out: &Path, stem: &str, output: &str, extra_symbols: &[&str]) {

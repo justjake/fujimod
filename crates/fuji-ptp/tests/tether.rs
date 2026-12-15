@@ -1,9 +1,15 @@
 #[path = "tether/autofocus.rs"]
 mod autofocus;
+#[path = "tether/delivery.rs"]
+mod delivery;
 #[path = "tether/depth_of_field.rs"]
 mod depth_of_field;
 #[path = "tether/manual_focus.rs"]
 mod manual_focus;
+#[path = "tether/paced.rs"]
+mod paced;
+#[path = "tether/preview.rs"]
+mod preview;
 #[path = "tether/recording.rs"]
 mod recording;
 
@@ -228,6 +234,8 @@ fn previews_drain_only_live_store() {
             info(LIVE, 7),
             read(GET_OBJECT, &[7], jpeg.clone()),
             info(LIVE, 7),
+            info(LIVE, 7),
+            info(LIVE, 7),
             call(DELETE_OBJECT, &[7, 0]),
             call(TERMINATE_OPEN_CAPTURE, &[0]),
             get(0xd207, 2),
@@ -326,7 +334,6 @@ fn ignored_priority_is_detected_before_capture() {
             get(0xd207, 1),
             set(0xd207, 2),
             get(0xd207, 1),
-            set(0xd207, 1),
         ]);
         assert!(Tether::usb(&mut s, timing()).await.is_err());
         assert!(s.into_inner().into_inner().0.is_empty());
@@ -350,7 +357,6 @@ fn failed_button_release_remains_retryable_after_camera_priority_restored() {
             get(0xd207, 1),
             set(0xd208, 4),
             capture(),
-            get(0xd207, 1),
         ]);
         let mut tether = Tether::usb(&mut s, timing()).await.unwrap();
         assert!(!tether.has_held_button());
@@ -358,6 +364,9 @@ fn failed_button_release_remains_retryable_after_camera_priority_restored() {
         assert!(tether.has_held_button());
         assert!(tether.release().await.is_err());
         assert!(tether.has_held_button());
+        assert!(tether.shoot().await.is_err());
+        assert!(tether.pending().await.is_err());
+        assert!(tether.start_live_view().await.is_err());
         tether.release().await.unwrap();
         assert!(!tether.has_held_button());
         tether.release().await.unwrap();
@@ -526,11 +535,15 @@ impl UsbPipe for Bulk {
         if let Some(bytes) = step.read {
             self.push(ContainerKind::Data, step.op, &data[8..12], &bytes);
         }
-        self.push(ContainerKind::Response, step.code, &data[8..12], &[]);
+        // Zero is a test-only transport fault: command reached the camera,
+        // but its response was lost before the host could observe completion.
+        if step.code != 0 {
+            self.push(ContainerKind::Response, step.code, &data[8..12], &[]);
+        }
         Ok(())
     }
     async fn read(&mut self, n: usize) -> std::result::Result<Vec<u8>, String> {
-        let chunk = self.reads.pop_front().unwrap();
+        let chunk = self.reads.pop_front().ok_or("response lost")?;
         assert!(chunk.len() <= n);
         Ok(chunk)
     }
@@ -543,6 +556,7 @@ enum Outcome {
     CameraRefused,
     HandleReused,
     WrongSize,
+    DeleteResponseLost,
 }
 struct Destination<'a> {
     received: &'a std::cell::Cell<usize>,
@@ -563,7 +577,7 @@ impl fujimod_fuji_ptp::tether::CaptureSink for Destination<'_> {
         if self.outcome == Outcome::PublishFailed {
             return Err(Error::Transport("rename failed".into()));
         }
-        self.published.set(true);
+        assert!(!self.published.replace(true), "publication repeated");
         Ok(())
     }
 }
@@ -579,6 +593,7 @@ fn streaming_capture_only_releases_after_verified_durable_publication() {
             CameraRefused,
             HandleReused,
             WrongSize,
+            DeleteResponseLost,
         ] {
             let size = (2 << 20) + 37;
             let object = |store| {
@@ -623,10 +638,17 @@ fn streaming_capture_only_releases_after_verified_durable_publication() {
             ];
             match outcome {
                 Success => steps.extend([object(STILL), call(DELETE_OBJECT, &[33, 0])]),
+                DeleteResponseLost => steps.extend([
+                    object(STILL),
+                    Exchange {
+                        code: 0,
+                        ..call(DELETE_OBJECT, &[33, 0])
+                    },
+                ]),
                 HandleReused => steps.push(object(0x10001)),
                 _ => {}
             }
-            if outcome != WrongSize {
+            if outcome != DeleteResponseLost {
                 steps.extend([get(0xd207, 2), set(0xd207, 1), get(0xd207, 1)]);
             }
             let pipe = Bulk {
@@ -654,16 +676,50 @@ fn streaming_capture_only_releases_after_verified_durable_publication() {
                 )
                 .await;
             assert_eq!(saved.is_ok(), outcome == Success, "{outcome:?}");
-            assert_eq!(published.get(), matches!(outcome, Success | HandleReused));
+            assert_eq!(
+                published.get(),
+                matches!(outcome, Success | HandleReused | DeleteResponseLost)
+            );
             match outcome {
                 WrongSize => assert_eq!(received.get(), 0),
                 DiskFull => assert_eq!(received.get(), (1 << 20) - 12),
                 _ => assert_eq!(received.get(), size as usize),
             }
-            assert_eq!(tether.release().await.is_err(), outcome == WrongSize);
+            if outcome == DeleteResponseLost {
+                // Neither a second capture nor cleanup may reuse the failed
+                // session or retry a possibly completed deletion/publication.
+                assert!(
+                    tether
+                        .sequence_streamed(
+                            &[Frame::default()],
+                            1,
+                            || false,
+                            |_, _| -> Result<Destination<'_>> { panic!("publication retried") },
+                        )
+                        .await
+                        .is_err()
+                );
+            }
+            assert_eq!(
+                tether.release().await.is_err(),
+                outcome == DeleteResponseLost
+            );
             let pipe = s.into_inner().into_inner();
             assert!(pipe.steps.is_empty());
-            assert_eq!(pipe.reads.is_empty(), outcome != WrongSize);
+            assert!(pipe.reads.is_empty());
+            if outcome == DeleteResponseLost {
+                // A fresh session has no authority to replay the old delete.
+                let mut reconnected = session(vec![
+                    get(0xd16e, 5),
+                    get(0xd207, 2),
+                    get(0xd207, 2),
+                    set(0xd207, 1),
+                    get(0xd207, 1),
+                ]);
+                let mut tether = Tether::usb(&mut reconnected, timing()).await.unwrap();
+                tether.release().await.unwrap();
+                assert!(reconnected.into_inner().into_inner().0.is_empty());
+            }
         }
     });
 }
@@ -731,5 +787,233 @@ fn preview_size_checks_descriptor_and_readback() {
             );
             assert!(s.into_inner().into_inner().0.is_empty());
         }
+    });
+}
+
+#[test]
+fn release_reports_button_and_priority_failures_together() {
+    block_on(async {
+        let mut s = session(vec![
+            get(0xd16e, 5),
+            get(0xd207, 2),
+            set(0xd208, 0x200),
+            capture(),
+            get(0xd209, 2),
+            Exchange {
+                code: 0x2002,
+                ..set(0xd208, 4)
+            },
+            get(0xd207, 2),
+            Exchange {
+                code: 0x2005,
+                ..set(0xd207, 1)
+            },
+        ]);
+        let mut tether = Tether::usb(&mut s, timing()).await.unwrap();
+        tether.half_press().await.unwrap();
+        let error = tether.release().await.unwrap_err();
+        assert!(error.shutter.is_some());
+        assert!(error.preview.is_none());
+        assert!(error.priority.is_some());
+        assert!(tether.has_held_button());
+        assert!(s.into_inner().into_inner().0.is_empty());
+    });
+}
+
+#[test]
+fn refused_live_view_start_does_not_terminate_an_unowned_preview() {
+    block_on(async {
+        for retry in [false, true] {
+            let mut steps = vec![
+                get(0xd16e, 5),
+                get(0xd207, 2),
+                Exchange {
+                    code: DEVICE_BUSY,
+                    ..call(INITIATE_OPEN_CAPTURE, &[0, 0])
+                },
+            ];
+            if retry {
+                steps.extend([
+                    call(INITIATE_OPEN_CAPTURE, &[0, 0]),
+                    call(TERMINATE_OPEN_CAPTURE, &[0]),
+                ]);
+            }
+            steps.push(get(0xd207, 1));
+            let mut s = session(steps);
+            let mut tether = Tether::usb(&mut s, timing()).await.unwrap();
+            assert!(matches!(
+                tether.start_live_view().await,
+                Err(Error::Response {
+                    code: DEVICE_BUSY,
+                    ..
+                })
+            ));
+            if retry {
+                tether.start_live_view().await.unwrap();
+            }
+            tether.release().await.unwrap();
+            assert!(s.into_inner().into_inner().0.is_empty());
+        }
+    });
+}
+
+#[test]
+fn refused_live_view_stop_leaves_cleanup_retryable() {
+    block_on(async {
+        let mut s = session(vec![
+            get(0xd16e, 5),
+            get(0xd207, 2),
+            call(INITIATE_OPEN_CAPTURE, &[0, 0]),
+            Exchange {
+                code: DEVICE_BUSY,
+                ..call(TERMINATE_OPEN_CAPTURE, &[0])
+            },
+            call(TERMINATE_OPEN_CAPTURE, &[0]),
+            get(0xd207, 1),
+        ]);
+        let mut tether = Tether::usb(&mut s, timing()).await.unwrap();
+        tether.start_live_view().await.unwrap();
+        assert!(tether.stop_live_view().await.is_err());
+        assert!(tether.start_live_view().await.is_err());
+        assert!(tether.preview().await.is_err());
+        tether.release().await.unwrap();
+        assert!(s.into_inner().into_inner().0.is_empty());
+    });
+}
+
+struct InterruptedCapture {
+    inner: ManagedTransport<Camera>,
+    interrupt: u16,
+    pending: bool,
+}
+impl Transport for InterruptedCapture {
+    async fn send(&mut self, c: Container<&[u8]>) -> Result<()> {
+        assert!(!self.pending, "unfinished session sent another command");
+        let interrupt = c.kind == ContainerKind::Command && c.code == self.interrupt;
+        self.inner.send(c).await?;
+        self.pending = interrupt;
+        Ok(())
+    }
+    async fn receive(&mut self) -> Result<Container<Vec<u8>>> {
+        // ManagedTransport submits on receive. Let the camera accept the
+        // command before withholding its reply from the session.
+        let reply = self.inner.receive().await?;
+        if self.pending {
+            assert_eq!(reply.kind, ContainerKind::Response);
+            assert_eq!(reply.code, RESPONSE_OK);
+            std::future::pending::<()>().await;
+        }
+        Ok(reply)
+    }
+}
+#[test]
+fn dropped_live_view_start_or_stop_reports_unresolved_preview_cleanup() {
+    block_on(async {
+        for interrupt in [INITIATE_OPEN_CAPTURE, TERMINATE_OPEN_CAPTURE] {
+            let mut steps = vec![
+                get(0xd16e, 5),
+                get(0xd207, 2),
+                call(INITIATE_OPEN_CAPTURE, &[0, 0]),
+            ];
+            if interrupt == TERMINATE_OPEN_CAPTURE {
+                steps.push(call(TERMINATE_OPEN_CAPTURE, &[0]));
+            }
+            let mut session = Session::attached(
+                InterruptedCapture {
+                    inner: ManagedTransport::new(Camera(steps.into())),
+                    interrupt,
+                    pending: false,
+                },
+                1,
+            );
+            let mut tether = Tether::usb(&mut session, timing()).await.unwrap();
+            if interrupt == TERMINATE_OPEN_CAPTURE {
+                tether.start_live_view().await.unwrap();
+                assert!(
+                    futures_lite::future::poll_once(tether.stop_live_view())
+                        .await
+                        .is_none()
+                );
+            } else {
+                assert!(
+                    futures_lite::future::poll_once(tether.start_live_view())
+                        .await
+                        .is_none()
+                );
+            }
+            assert!(tether.start_live_view().await.is_err());
+            assert!(tether.preview().await.is_err());
+            assert!(tether.stop_live_view().await.is_err());
+            let errors = tether.release().await.unwrap_err();
+            assert!(errors.preview.is_some());
+            assert!(errors.priority.is_some());
+            assert!(tether.release().await.unwrap_err().preview.is_some());
+            let transport = session.into_inner();
+            assert!(transport.pending);
+            assert!(transport.inner.into_inner().0.is_empty());
+        }
+    });
+}
+
+#[test]
+fn failed_acquisition_readback_only_restores_observed_host_priority() {
+    block_on(async {
+        for observed in [1, 2, 3] {
+            let mut steps = vec![
+                get(0xd16e, 5),
+                get(0xd207, 1),
+                set(0xd207, 2),
+                Exchange {
+                    code: DEVICE_BUSY,
+                    ..call(GET_DEVICE_PROP_VALUE, &[0xd207])
+                },
+                get(0xd207, observed),
+            ];
+            if observed == 2 {
+                steps.extend([set(0xd207, 1), get(0xd207, 1)]);
+            }
+            let mut s = session(steps);
+            assert!(Tether::usb(&mut s, timing()).await.is_err());
+            assert!(s.into_inner().into_inner().0.is_empty());
+        }
+    });
+}
+
+#[test]
+fn refused_priority_return_allows_file_recovery_but_no_new_capture() {
+    block_on(async {
+        let mut s = session(vec![
+            get(0xd16e, 5),
+            get(0xd207, 2),
+            get(0xd207, 2),
+            Exchange {
+                code: DEVICE_BUSY,
+                ..set(0xd207, 1)
+            },
+            handles(STILL, &[33]),
+            handles(STILL, &[33]),
+            info(STILL, 33),
+            read(GET_OBJECT, &[33], vec![42; 4]),
+            info(STILL, 33),
+            call(DELETE_OBJECT, &[33, 0]),
+            get(0xd207, 2),
+            set(0xd207, 1),
+            get(0xd207, 1),
+        ]);
+        let mut tether = Tether::usb(&mut s, timing()).await.unwrap();
+        assert!(tether.release().await.unwrap_err().priority.is_some());
+        assert!(tether.half_press().await.is_err());
+        assert!(tether.change(Control::Drive, &Value::U16(1)).await.is_err());
+        assert_eq!(tether.pending().await.unwrap(), [33]);
+        tether
+            .save(33, |_, data| {
+                assert_eq!(data, [42; 4]);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        tether.release().await.unwrap();
+        tether.release().await.unwrap();
+        assert!(s.into_inner().into_inner().0.is_empty());
     });
 }

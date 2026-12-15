@@ -66,9 +66,6 @@ impl PowerCycle {
         self.switch = Some((control, on));
         self
     }
-    pub(crate) fn handles_switch(&self, id: &str) -> bool {
-        self.switch_on_position(id).is_some()
-    }
     pub(crate) fn switch_on_position(&self, id: &str) -> Option<&str> {
         self.switch
             .as_ref()
@@ -82,6 +79,14 @@ impl Session {
     /// Whether a device has removed the camera's supply.
     pub fn powered_off(&self) -> bool {
         self.board.is_powered_off()
+    }
+
+    /// Whether this position control is wired to the modeled supply.
+    pub fn is_power_switch(&self, id: &str) -> bool {
+        self.power_cycle
+            .as_ref()
+            .and_then(|cycle| cycle.switch_on_position(id))
+            .is_some()
     }
 
     /// Whether the modeled supply's physical switch is in its open position.
@@ -131,6 +136,14 @@ impl Session {
             return Err("power supply has no retained state".into());
         }
         self.power_cycle = Some(cycle);
+        if let Some(mut driver) = self.contact_driver.take() {
+            let result = self.mark_power_switch(&mut driver.spec.catalog);
+            self.contact_driver = Some(driver);
+            if let Err(error) = result {
+                self.power_cycle = None;
+                return Err(error);
+            }
+        }
         Ok(())
     }
 

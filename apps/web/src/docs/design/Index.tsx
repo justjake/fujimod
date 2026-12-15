@@ -1,7 +1,12 @@
 import { SiteFrame } from '../../ui/SiteFrame';
 
-/** Prototypes of camera screens, drawn with the design library in src/design. */
+/** Interactive design studies. */
 const PROTOTYPES = [
+  {
+    path: '/docs/design/app/',
+    name: 'Companion app',
+    summary: 'Try the iPhone prototype for remote shooting, photo review and custom settings.',
+  },
   {
     path: '/docs/design/kit/',
     name: 'Design kit',
@@ -10,7 +15,8 @@ const PROTOTYPES = [
   {
     path: '/docs/design/custom-settings-editor/',
     name: 'Custom settings editor',
-    summary: 'Edit a custom setting over live view, with the film editor over it.',
+    summary:
+      'Stack recipes over live view, edit the film and assign camera controls to individual layers.',
   },
 ];
 

@@ -3,8 +3,21 @@ use crate::board::{State, scalar, set};
 use fujimod_emulator_cpu::{Access, Cpu, Register, arm, arm64};
 use fujimod_emulator_devices::gic::ProcessorSecurity;
 
+#[cfg(test)]
 fn system(encoding: u16) -> Register {
     Register::Arm64System(arm::SystemRegister::from_encoding(encoding))
+}
+
+// Armv8-A CNTKCTL_EL1. EL0PCTEN and EL0VCTEN independently grant
+// physical and virtual counter reads. Either grants the frequency read.
+// Timer controls and PMU permissions are separate from counter access.
+fn el0_counter_read(encoding: u16, control: u32) -> bool {
+    match encoding {
+        0xdf00 => control & 3 != 0,
+        0xdf01 => control & 1 != 0,
+        0xdf02 => control & 2 != 0,
+        _ => false,
+    }
 }
 
 impl State {
@@ -21,15 +34,19 @@ impl State {
         if core >= interrupts.cores || !interrupts.gic.tracks_processor_security() {
             return Ok(());
         }
+        interrupts
+            .gic
+            .set_processor_security(core, Self::processor_security(cpu)?)
+    }
+    pub(in crate::board) fn processor_security(cpu: &dyn Cpu) -> Result<ProcessorSecurity, String> {
         let pstate = scalar(cpu, Register::Pstate)?;
         if pstate & 0x10 != 0 {
             return Err("AArch32 Security state delivery to the GIC is not implemented".into());
         }
-        let security = ProcessorSecurity {
+        Ok(ProcessorSecurity {
             el3: (pstate >> 2) & 3 == 3,
-            non_secure: scalar(cpu, system(0xf088))? & 1 != 0,
-        };
-        interrupts.gic.set_processor_security(core, security)
+            non_secure: cpu.aarch64_scr_ns()?,
+        })
     }
     pub(in crate::board) fn aarch64_before(
         &mut self,
@@ -63,8 +80,16 @@ impl State {
             let r = arm::SystemRegister::from_encoding(encoding);
             let framework = fujimod_emulator_cpu::arm64::framework_instruction(word);
             if framework {
-                arm64::validate_framework_register_access(encoding, pstate)?;
                 let read = word & (1 << 21) != 0;
+                let allowed_counter = pstate & 12 == 0
+                    && read
+                    && self.aprofile[core]
+                        .as_ref()
+                        .is_some_and(|p| el0_counter_read(encoding, p.kernel_control));
+                if !allowed_counter {
+                    arm64::validate_framework_register_access(encoding, pstate)
+                        .map_err(|e| format!("{e} (register {encoding:#06x}, PC {pc:#x})"))?;
+                }
                 let rt = (word & 31) as u64;
                 let syndrome = (0x18 << 26)
                     | (u64::from(r.op0) << 20)
@@ -232,14 +257,16 @@ mod tests {
             let mut state = board.state.borrow_mut();
             let gic = &mut state.interrupts.as_mut().unwrap().gic;
             gic.distributor(0, 0, 4, Some(0x37)).unwrap();
-            gic.redistributor(0, 0x14, 4, Some(0)).unwrap();
+            gic.redistributor(0, 0, 0x14, 4, Some(0)).unwrap();
             gic.distributor(0, 0xd04, 4, Some(1 << 8)).unwrap();
             gic.distributor(0, 0x428, 1, Some(0x80)).unwrap();
             gic.distributor(0, 0x104, 4, Some(1 << 8)).unwrap();
             gic.set_processor_security(0, ProcessorSecurity::RESET)
                 .unwrap();
-            gic.system(0, 0xc230, Some(0xff)).unwrap();
-            gic.system(0, 0xf667, Some(3)).unwrap();
+            gic.system_from(0, 0xc230, Some(0xff), ProcessorSecurity::RESET)
+                .unwrap();
+            gic.system_from(0, 0xf667, Some(3), ProcessorSecurity::RESET)
+                .unwrap();
             gic.set_spi(40, true).unwrap();
         }
         board
@@ -274,6 +301,103 @@ mod tests {
         assert_eq!(board.read_register(0, system(0xc201)).unwrap(), 0x1800);
         assert_eq!(board.read_register(0, Register::Pc).unwrap(), 0x2288);
         assert_eq!(board.read_register(0, Register::X(0)).unwrap(), 40);
+    }
+
+    #[test]
+    fn kernel_grants_el0_counter_reads_independently() {
+        for (control, encoding, expected) in [
+            (1, 0xdf01, 1),
+            (2, 0xdf02, 1),
+            (1, 0xdf00, 100),
+            (2, 0xdf00, 100),
+        ] {
+            let mut board = board();
+            let code = [
+                0xd5000000u32 | (0xc708 << 5), // MSR CNTKCTL_EL1, X0
+                0xd5200001 | (encoding << 5),  // MRS X1, counter
+            ];
+            let bytes: Vec<_> = code.into_iter().flat_map(u32::to_le_bytes).collect();
+            board.write_memory(0, 0x1000, &bytes).unwrap();
+            board.write_register(0, Register::Pstate, 5).unwrap();
+            board.write_register(0, Register::X(0), control).unwrap();
+            board.run_for_instructions(1, 1000).unwrap();
+            board.write_register(0, Register::Pstate, 0).unwrap();
+            board.run_for_instructions(1, 1000).unwrap();
+            assert_eq!(board.read_register(0, Register::X(1)).unwrap(), expected);
+            assert_eq!(board.read_register(0, Register::Pc).unwrap(), 0x1008);
+        }
+    }
+
+    #[test]
+    fn el0_counter_grants_exclude_writes_and_other_registers() {
+        for (control, access, encoding) in [
+            (0, 0xd5200000u32, 0xdf00),
+            (1, 0xd5200000, 0xdf02),
+            (2, 0xd5200000, 0xdf01),
+            (3, 0xd5000000, 0xdf00),
+            (3, 0xd5200000, 0xc708),
+            (3, 0xd5200000, 0xdf19),
+            (3, 0xd5200000, 0xdce8),
+        ] {
+            let mut board = board();
+            let word = access | (encoding << 5) | 1;
+            board.write_memory(0, 0x1000, &word.to_le_bytes()).unwrap();
+            board.state.borrow_mut().aprofile[0]
+                .as_mut()
+                .unwrap()
+                .kernel_control = control;
+            board.write_register(0, Register::Pstate, 0).unwrap();
+            board.write_register(0, Register::X(1), 7).unwrap();
+            let error = board.run_for_instructions(1, 1000).unwrap_err();
+            assert!(
+                error.contains(&format!("register {encoding:#06x}")),
+                "{error}"
+            );
+            assert_eq!(board.read_register(0, Register::X(1)).unwrap(), 7);
+        }
+    }
+
+    #[test]
+    fn counter_edges_before_wfe_coalesce_and_keep_the_original_phase() {
+        let mut board = board();
+        let mut code = [0xd503201fu32; 19]; // NOP
+        code[0] = 0xd5000000 | (0xc708 << 5); // MSR CNTKCTL_EL1, X0
+        // Bit 2 rose at ticks 4 and 12. Only the first WFE can fall through.
+        code[14..].copy_from_slice(&[
+            0xd503205f, // WFE
+            0xd53be041, // MRS X1, CNTVCT_EL0
+            0xd503205f, // WFE
+            0xd53be042, // MRS X2, CNTVCT_EL0
+            0xd503207f, // WFI
+        ]);
+        let bytes: Vec<_> = code.into_iter().flat_map(u32::to_le_bytes).collect();
+        board.write_memory(0, 0x1000, &bytes).unwrap();
+        board.write_register(0, Register::X(0), 0x24).unwrap();
+        board.run_for_instructions(19, 1000).unwrap();
+        assert_eq!(board.read_register(0, Register::X(1)).unwrap(), 15);
+        assert_eq!(board.read_register(0, Register::X(2)).unwrap(), 20);
+    }
+
+    #[test]
+    fn counter_event_stream_wakes_wfe_twice_but_does_not_wake_wfi() {
+        let mut board = board();
+        let code = [
+            0xd5000000 | (0xc708 << 5), // MSR CNTKCTL_EL1, X0
+            0xd503205f,                 // WFE
+            0xd53be041,                 // MRS X1, CNTVCT_EL0
+            0xd503205f,                 // WFE
+            0xd53be042,                 // MRS X2, CNTVCT_EL0
+            0xd503207f,                 // WFI
+            0x91000463,                 // ADD X3, X3, #1
+        ];
+        let bytes: Vec<_> = code.into_iter().flat_map(u32::to_le_bytes).collect();
+        board.write_memory(0, 0x1000, &bytes).unwrap();
+        board.write_register(0, Register::X(0), 0x34).unwrap();
+        board.run_for_instructions(7, 1000).unwrap();
+        assert_eq!(board.read_register(0, Register::X(1)).unwrap(), 8);
+        assert_eq!(board.read_register(0, Register::X(2)).unwrap(), 24);
+        assert_eq!(board.read_register(0, Register::X(3)).unwrap(), 0);
+        assert_eq!(board.instruction_counts(), [6]);
     }
 
     #[test]

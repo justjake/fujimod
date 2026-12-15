@@ -47,8 +47,10 @@ XP5 key scripts (`--press`, `--keys`) name physical keys
 (`MENU`, `STICK_UP`, `REAR+`); `Inputs::key` maps each to its catalog control
 and schedules it on the session. There is no second key model.
 
-A position without located firmware scanner records has no confirmation
-checks; its transition completes when its contacts are applied.
+Automation hosts use [physical input operations](INPUTS.md) to wait for
+scanner observations or a declared minimum hold on the guest clock. A
+persistent position with neither completes on device delivery. Checkpoints
+preserve held contacts and queued transitions.
 
 ## One run loop
 

@@ -83,7 +83,7 @@ pub fn device_windows_json(configuration_id: &str) -> Result<String, String> {
 pub(crate) fn boot_rom_use(firmware: &str, start: RunStart) -> crate::BootRomUse {
     match start {
         RunStart::Loader => crate::BootRomUse::Unused,
-        RunStart::Rom => crate::BootRomUse::Required,
+        RunStart::Rom | RunStart::RomFlash => crate::BootRomUse::Required,
         RunStart::SdCard if rom_start::Handoff::for_firmware(firmware).is_some() => {
             crate::BootRomUse::Optional
         }
@@ -135,8 +135,20 @@ pub(super) fn open_startup(
     let first_card = cards.get(&1).cloned().unwrap_or_default();
     let second_card = cards.get(&2);
     let sd_image = first_card.image.clone();
-    let card_files = crate::media::read_files(&first_card.files)?;
     let start = configuration.start;
+    if start != RunStart::Loader {
+        if second_card.is_some() {
+            return Err("an SD card in slot 2 needs the loader start".into());
+        }
+        if first_card.write_protected || (start != RunStart::Setup && !first_card.present) {
+            return Err("a ROM or SD card start always has a writable SD card in slot 1".into());
+        }
+    }
+    let card_files = if matches!(start, RunStart::Rom | RunStart::RomFlash | RunStart::SdCard) {
+        crate::media::read_files(&first_card.files)?
+    } else {
+        Vec::new()
+    };
     let body = &configuration.reference.body;
     let power_cycle = body.power_supply.as_ref().filter(|supply| {
         !body.durable_media.is_empty()
@@ -191,52 +203,35 @@ pub(super) fn open_startup(
     if let Some(directory) = &run_directory {
         std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
     }
-    let mut loader = Vec::new();
-    let mut rom = if matches!(start, RunStart::Rom | RunStart::SdCard | RunStart::Setup) {
-        if second_card.is_some() {
-            return Err("a card in SD slot 2 needs the loader start".into());
-        }
-        if first_card.write_protected || (start != RunStart::Setup && !first_card.present) {
-            return Err("a ROM or SD card start always has a writable card in slot 1".into());
-        }
-        let mut setup_handoff = false;
+    let mut loader = if matches!(start, RunStart::Setup | RunStart::Loader) {
+        loader_card::insert_media(&mut state, &cards)?
+    } else {
+        Vec::new()
+    };
+    let mut rom = if matches!(
+        start,
+        RunStart::Rom | RunStart::RomFlash | RunStart::SdCard | RunStart::Setup
+    ) {
+        let setup_handoff = start == RunStart::Setup;
         let start = match (rom_path, start) {
             (None, RunStart::Setup) => {
-                setup_handoff = true;
-                if first_card.present {
-                    loader.extend(loader_card::LoaderCard::load(
-                        loader_card::SLOT,
-                        first_card.image.as_deref(),
-                        &first_card.files,
-                    )?);
-                    for card in &loader {
-                        card.apply(&mut state)?;
-                    }
-                }
                 let handoff = rom_start::SetupHandoff::for_firmware(&firmware_id)
                     .ok_or("this firmware declares no setup-stage start")??;
                 rom_start::RomStart::from_setup_handoff(handoff)?
             }
             (Some(rom), RunStart::Setup) => {
-                setup_handoff = true;
-                let has_slot1_card = cards.get(&1).is_some_and(|card| card.present);
-                if has_slot1_card {
-                    loader.extend(loader_card::LoaderCard::insert(
-                        loader_card::SLOT,
-                        &first_card,
-                    )?);
-                    for card in &loader {
-                        card.apply(&mut state)?;
-                    }
-                }
+                let has_slot1_card = !loader.is_empty();
                 let mut rom_start =
                     rom_start::RomStart::load(rom, false, Vec::new(), has_slot1_card)?
                         .with_setup_windows_of(&firmware_id)?;
                 rom_start.use_loader_card = true;
                 rom_start
             }
-            (Some(rom), _) => rom_start::RomStart::load(rom, true, card_files, true)?
-                .with_setup_windows_of(&firmware_id)?,
+            (Some(rom), _) => {
+                let dials_held = start != RunStart::RomFlash;
+                rom_start::RomStart::load(rom, dials_held, card_files, true)?
+                    .with_setup_windows_of(&firmware_id)?
+            }
             (None, RunStart::SdCard) => {
                 let handoff = rom_start::Handoff::for_firmware(&firmware_id)
                     .ok_or("this SD card start requires --boot-rom")??;
@@ -258,16 +253,6 @@ pub(super) fn open_startup(
             _ => start,
         })
     } else {
-        // The loader start's cards, inserted before the board is built (loader_card.rs).
-        if let Some(card) = cards.get(&1) {
-            loader.extend(loader_card::LoaderCard::insert(loader_card::SLOT, card)?);
-        }
-        if let Some(card) = second_card {
-            loader.extend(loader_card::LoaderCard::insert(loader_card::SLOT_2, card)?);
-        }
-        for card in &loader {
-            card.apply(&mut state)?;
-        }
         None
     };
     // A ROM or SD card start drops the hand-off preload: stage one builds that block itself,

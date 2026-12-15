@@ -1,9 +1,25 @@
 use super::*;
 use crate::contact_driver::{Actuator, Check, ControlInput, Pose, Spec as DriverSpec};
-use fujimod_emulator_cpu::{Register, arm};
+use fujimod_emulator_cpu::{ExecutionPolicy, Register, arm};
 use fujimod_emulator_devices::parts::switch_panel::{Case, Circuit, Control, Signal, Spec};
 use fujimod_emulator_imaging::scene::{Frame, FramePixels, SensorFrames};
 use std::sync::{Arc, Mutex};
+
+#[test]
+fn an_export_for_a_receiver_restores_under_the_requested_policy() {
+    let mut source = card_session();
+    assert_eq!(source.board.execution_policy(), ExecutionPolicy::Exact);
+    let saved = source
+        .export_for_receiver(ExecutionPolicy::Interactive)
+        .unwrap();
+    let mut receiver = card_session();
+    let point = receiver.import_checkpoint(&saved).unwrap();
+    receiver.restore(&point).unwrap();
+    assert_eq!(
+        receiver.board.execution_policy(),
+        ExecutionPolicy::Interactive
+    );
+}
 
 #[test]
 fn durable_media_can_be_installed_before_a_continuing_epoch_runs() {
@@ -154,6 +170,53 @@ fn continue_session(session: &mut Session) {
     session.pump_contacts().unwrap();
     session.board.run_for_instructions(200, 17).unwrap();
     assert!(!session.contact_driver.as_ref().unwrap().busy());
+}
+
+#[test]
+fn a_timed_press_and_release_each_wait_for_the_declared_guest_ticks() {
+    let mut session = session();
+    let mut spec = session.contact_driver.take().unwrap().spec;
+    for pose in &mut spec.actuators[0].states {
+        pose.ready.clear();
+        pose.expected.clear();
+        pose.hold_ticks = 5;
+    }
+    session.configure_contact_driver(spec).unwrap();
+    let start = session.board.now();
+    session.contact_input("menu", None, false).unwrap();
+    session.contact_input("menu", None, true).unwrap();
+    for (elapsed, expected, completed) in [(4, 21, 0), (5, 1023, 1), (9, 1023, 1), (10, 1023, 2)] {
+        session
+            .run_window(10000, 7, None, Some(start + elapsed))
+            .unwrap();
+        assert_eq!(session.adc_samples("adc").unwrap()[8], expected);
+        assert_eq!(
+            session.contact_driver.as_ref().unwrap().state().completed,
+            completed
+        );
+    }
+}
+
+#[test]
+fn a_full_contact_queue_still_accepts_the_held_buttons_release() {
+    let mut session = session();
+    for _ in 0..31 {
+        session.contact_input("menu", None, false).unwrap();
+        session.contact_input("menu", None, true).unwrap();
+    }
+    session.contact_input("menu", None, false).unwrap();
+    session.contact_input("menu", None, true).unwrap();
+    let error = session.contact_input("menu", None, false).unwrap_err();
+    assert!(error.contains("queue is full"));
+    assert!(
+        session
+            .contact_driver
+            .as_ref()
+            .unwrap()
+            .state()
+            .requested
+            .is_empty()
+    );
 }
 
 #[test]

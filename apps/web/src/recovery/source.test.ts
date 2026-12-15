@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test';
-import { recoverySource } from './source';
+import { recoverySource, recoverySources } from './source';
 
 test('recovery looks up a verified mirror without depending on emulator support', () => {
   const source = recoverySource('X-T5', (id) => id === 'xt5-431');
@@ -12,4 +12,10 @@ test('recovery looks up a verified mirror without depending on emulator support'
 test('an unavailable latest mirror never silently downgrades firmware', () => {
   expect(recoverySource('X-H2', (id) => id === 'xh2-533' || id === 'xh2-530')).toBeUndefined();
   expect(recoverySource('X-H2', (id) => id === 'xh2-530')?.id).toBe('xh2-530');
+});
+
+test('recovery sources cover cameras without a browser emulator', () => {
+  const ids = recoverySources(() => true).map((source) => source.id);
+  for (const id of ['xpro2-511', 'xh1-215', 'x100v-301', 'xt30ii-204']) expect(ids).toContain(id);
+  expect(recoverySources((id) => id === 'xt5-431').map((source) => source.id)).toEqual(['xt5-431']);
 });

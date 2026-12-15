@@ -1286,12 +1286,7 @@ pub fn resample_plane(source: &[u8], s: Scale) -> Result<Vec<Vec<u8>>, String> {
         .collect())
 }
 
-/// Bit positions of Y0, Y1, Y2, Y3, Cb and Cr in a Y0L2 block, 10 bits
-/// each (Linux drm_fourcc.h, DRM_FORMAT_Y0L2: one little-endian 64-bit word
-/// per 2 x 2 pixels, Y0 9..0, Cb 19..10, Y1 29..20, A0 30, A1 31, Y2 41..32,
-/// Cr 51..42, Y3 61..52, A2 62, A3 63). Which pixel each luma sample is
-/// (here Y0 Y1 the upper line, Y2 Y3 the lower one) is declared.
-pub const Y0L2: [u32; 6] = [0, 20, 32, 52, 10, 42];
+use fujimod_emulator_imaging::frame::{Y0L2, y0l2_block};
 
 /// Y, Cb and Cr of pixel `x` of the upper (`line` 0) or lower line of a row
 /// of Y0L2 blocks.
@@ -1304,17 +1299,6 @@ pub fn y0l2_sample(row: &[u8], x: usize, line: usize) -> [u16; 3] {
         field(Y0L2[4]),
         field(Y0L2[5]),
     ]
-}
-
-/// A Y0L2 block from its four luma samples (upper line, then lower) and its
-/// chroma; the alpha bits are 0.
-pub fn y0l2_block(luma: [u16; 4], cb: u16, cr: u16) -> u64 {
-    luma.into_iter()
-        .chain([cb, cr])
-        .zip(Y0L2)
-        .fold(0, |block, (value, bit)| {
-            block | u64::from(value & 0x3ff) << bit
-        })
 }
 
 /// How a picture's lines sit in its pitch rows.

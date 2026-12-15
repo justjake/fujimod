@@ -1,4 +1,4 @@
-//! An emulated X70 registers a virtual PC through its menus and sends it a
+//! An emulated EXR II camera registers a virtual PC through its menus and sends it a
 //! photo with PC AUTO SAVE; `fujimod-fuji-wireless` imports the photo through
 //! the PC's bridge to the camera's PTP port, and the camera completes the
 //! import.
@@ -14,9 +14,9 @@ use std::time::{Duration, Instant};
 
 const PHOTO: &str = "DCIM/100_FUJI/DSCF0001.JPG";
 
-fn x70_is_openable() -> bool {
+fn is_openable(firmware: &str) -> bool {
     Library::from_env()
-        .is_ok_and(|library| library.firmwares().iter().any(|row| row.id == "x70-110"))
+        .is_ok_and(|library| library.firmwares().iter().any(|row| row.id == firmware))
 }
 
 /// A JPEG made of its markers alone: start, one comment, end.
@@ -39,13 +39,14 @@ fn free_port() -> u16 {
 
 #[derive(Default)]
 struct Inbox {
+    expected_name: String,
     already_saved: bool,
     partial: Vec<u8>,
     photos: Vec<(String, Vec<u8>)>,
 }
 impl Destination for Inbox {
     fn saved(&self, camera: &str, p: &Photo) -> bool {
-        assert_eq!(camera, "X70");
+        assert_eq!(camera, self.expected_name);
         self.already_saved && p.filename == "DSCF0001.JPG" && p.size as usize == photo().len()
     }
     async fn resume(&mut self, _: &str, _: &Photo) -> ImportResult<u32> {
@@ -67,7 +68,11 @@ impl Destination for Inbox {
 
 /// Imports every photo the camera offers, connecting once the bridge listens,
 /// and waits for the camera to close the connection.
-fn import(port: u16, already_saved: bool) -> Result<Vec<(String, Vec<u8>)>, String> {
+fn import(
+    port: u16,
+    already_saved: bool,
+    expected_name: String,
+) -> Result<Vec<(String, Vec<u8>)>, String> {
     let started = Instant::now();
     let stream = loop {
         match TcpStream::connect(("127.0.0.1", port)) {
@@ -86,6 +91,7 @@ fn import(port: u16, already_saved: bool) -> Result<Vec<(String, Vec<u8>)>, Stri
     let photos = futures_lite::future::block_on(async {
         let (session, camera) = connect(AssertAsync::new(stream), &client).await?;
         let mut inbox = Inbox {
+            expected_name,
             already_saved,
             ..Default::default()
         };
@@ -106,29 +112,59 @@ fn import(port: u16, already_saved: bool) -> Result<Vec<(String, Vec<u8>)>, Stri
     }
 }
 
-fn press(camera: &mut Camera, control: &str, settle_ms: u64) {
-    camera
-        .press(control, settle_ms)
-        .unwrap_or_else(|error| panic!("{control}: {error}"));
-}
-
 #[test]
 fn the_x70_sends_a_photo_to_the_registered_pc() {
-    run_import(false);
+    run_import("x70", "1.10", "x70-110", false);
 }
 
 #[test]
 fn the_x70_completes_when_the_pc_already_has_every_photo() {
-    run_import(true);
+    run_import("x70", "1.10", "x70-110", true);
 }
 
-fn run_import(already_saved: bool) {
-    if !x70_is_openable() {
-        eprintln!("skipped: the library holds no openable x70-110");
+#[test]
+fn the_x100t_sends_a_photo_to_the_registered_pc() {
+    run_import("x100t", "1.11", "x100t-111", false);
+}
+
+/// Keep the virtual network exchange with the test SD card for diagnosing a
+/// failed registration. Discard SDIO firmware, buffers and other device state.
+fn network(camera: &Camera) -> Value {
+    use fujimod_emulator_devices::Device;
+    use fujimod_emulator_parts_wifi::sdhci::SdioHost;
+    camera
+        .session
+        .nodes
+        .values()
+        .find_map(|&id| {
+            camera
+                .session
+                .board
+                .inspect_device::<SdioHost, _>(id, |host| {
+                    let mut state = host.fingerprint()?;
+                    let endpoint = &mut state["module"]["endpoint"];
+                    let mut network = endpoint["network"].take();
+                    network["associated"] = endpoint["station"]["associated"].take();
+                    network["commands"] = endpoint["commands"].take();
+                    network["interrupt_status"] = endpoint["interrupt_status"].take();
+                    for fifo in ["rx0", "rx1"] {
+                        network[fifo] =
+                            Value::from(endpoint[fifo].as_array().expect("RX FIFO").len());
+                    }
+                    Ok(network)
+                })
+                .ok()
+        })
+        .expect("SDIO station")
+}
+
+fn run_import(body: &str, version: &str, firmware: &str, already_saved: bool) {
+    if !is_openable(firmware) {
+        eprintln!("skipped: the library holds no openable {firmware}");
         return;
     }
     let directory = std::env::temp_dir().join(format!(
-        "fujimod-mcp-pc-auto-save-{already_saved}-{}",
+        "fujimod-mcp-pc-auto-save-{firmware}-{already_saved}-{}",
         std::process::id()
     ));
     let file = directory.join(PHOTO);
@@ -137,13 +173,13 @@ fn run_import(already_saved: bool) {
     let port = free_port();
     let request = OpenRequest {
         camera: serde_json::from_value(json!({
-            "body": "x70",
-            "firmware": "1.10",
+            "body": body,
+            "firmware": version,
             "boot_cache": false,
             "sd_card": {"directory": directory.display().to_string()},
             "access_point": {
                 "ssid": "Phone",
-                "bssid": [2, 0, 0, 0, 0, 1],
+                "bssid": [2, 0, 0, 0, 0, 9],
                 "channel": 6,
                 "rcpi": 80,
                 "gateway": [192, 168, 1, 1],
@@ -163,43 +199,120 @@ fn run_import(already_saved: bool) {
     };
     let (mut camera, _) = Camera::open(request).unwrap();
     let camera = &mut camera;
+    // Retain the last screen on failure alongside the test SD card contents.
+    let press = |camera: &mut Camera, control: &str, settle_ms: u64| {
+        camera
+            .press(control, crate::PressAction::Press, None, settle_ms)
+            .unwrap_or_else(|error| panic!("{control}: {error}"));
+        if let Some(png) = camera.latest_png() {
+            std::fs::write(directory.join("screen.png"), png).unwrap();
+        }
+    };
 
-    // SET-UP 2 > CONNECTION SETTING > PC AUTO SAVE SETTING > MANUAL SETUP.
-    press(camera, "playback_button", 1500);
+    // The X100T lists PC AUTO SAVE SETTING directly on SET-UP 3.
+    // The X70 nests it under CONNECTION SETTING on SET-UP 2.
+    let x100t = body == "x100t";
+    press(camera, "playback_button", if x100t { 3500 } else { 1500 });
     press(camera, "menu_ok_button", 1500);
     press(camera, "selector.left", 500);
-    for _ in 0..4 {
+    for _ in 0..if x100t { 5 } else { 4 } {
         press(camera, "selector.down", 500);
     }
     press(camera, "selector.right", 500);
-    for _ in 0..6 {
+    if x100t {
+        // The synthetic profile starts without a wireless name. Have the
+        // camera initialize DSCNAME with GENERAL SETTINGS → RESET WIRELESS
+        // SETTINGS before asking it to register the PC.
         press(camera, "selector.down", 500);
+        press(camera, "menu_ok_button", 1000);
+        press(camera, "menu_ok_button", 1000);
+        press(camera, "selector.down", 500);
+        press(camera, "menu_ok_button", 1000);
+        press(camera, "selector.up", 500);
+        press(camera, "menu_ok_button", 12_000);
+        // Reset returns to playback. SET-UP 3 wraps above PLAYBACK MENU 1.
+        press(camera, "menu_ok_button", 1500);
+        press(camera, "selector.left", 500);
+        press(camera, "selector.up", 500);
+        press(camera, "selector.right", 500);
+        press(camera, "selector.down", 500);
+    } else {
+        for _ in 0..6 {
+            press(camera, "selector.down", 500);
+        }
     }
     press(camera, "menu_ok_button", 1500);
-    press(camera, "selector.down", 500);
-    press(camera, "menu_ok_button", 1500);
+    if !x100t {
+        press(camera, "selector.down", 500);
+        press(camera, "menu_ok_button", 1500);
+    }
+    // MANUAL SETUP
     press(camera, "selector.down", 500);
     press(camera, "menu_ok_button", 3000);
     // SELECT FROM NETWORK LIST. The module's NVRAM warning row lists above Phone.
     press(camera, "menu_ok_button", 11_000);
     press(camera, "selector.down", 500);
     // Joins Phone and finds the PC: REGISTER THIS DESTINATION?
-    press(camera, "menu_ok_button", 21_000);
+    press(
+        camera,
+        "menu_ok_button",
+        if x100t { 26_000 } else { 21_000 },
+    );
     press(camera, "menu_ok_button", 3000);
+    let mut registration = network(camera);
+    // Wait for the camera's callback, bounded in guest time. Record the
+    // firmware's last frame even when the PC never sees a TCP connection.
+    for _ in 0..6 {
+        if registration["pc"]["requests"]
+            .as_array()
+            .is_some_and(|r| !r.is_empty())
+        {
+            break;
+        }
+        camera.run_for(5.0).unwrap();
+        registration = network(camera);
+    }
+    if let Some(png) = camera.latest_png() {
+        std::fs::write(directory.join("screen.png"), png).unwrap();
+    }
+    std::fs::write(
+        directory.join("registration.json"),
+        serde_json::to_vec_pretty(&registration).unwrap(),
+    )
+    .unwrap();
+    let requests = &registration["pc"]["requests"];
+    assert!(
+        requests.as_array().is_some_and(|rows| rows
+            .iter()
+            .any(|row| row.as_str().is_some_and(|s| s.starts_with("REGISTER ")))),
+        "no registration request, last traffic: {}",
+        registration["recent"]
+    );
     // REGISTRATION COMPLETED, then back to playback.
     press(camera, "menu_ok_button", 2000);
     for _ in 0..3 {
         press(camera, "disp_back_button", 1000);
     }
 
-    // PLAYBACK MENU 2 > PC AUTO SAVE > FUJIMOD: START PC AUTO SAVE?
-    camera.run_for(2.0).unwrap();
+    // PC AUTO SAVE is on PLAYBACK MENU 3 on X100T, page 2 on X70.
+    camera.run_for(if x100t { 12.0 } else { 2.0 }).unwrap();
+    // DISP/BACK can leave playback in Favorites. In that case the first
+    // MENU/OK exits Favorites and the second opens the playback menu.
     press(camera, "menu_ok_button", 1500);
-    press(camera, "menu_ok_button", 1500);
+    if boot::status(&camera.session).unwrap().menu_active == 0 {
+        press(camera, "menu_ok_button", 1500);
+    }
+    assert_ne!(
+        boot::status(&camera.session).unwrap().menu_active,
+        0,
+        "playback menu did not open after registration on {firmware}"
+    );
     press(camera, "selector.left", 500);
-    press(camera, "selector.down", 500);
+    for _ in 0..if x100t { 2 } else { 1 } {
+        press(camera, "selector.down", 500);
+    }
     press(camera, "selector.right", 500);
-    for _ in 0..4 {
+    for _ in 0..if x100t { 1 } else { 4 } {
         press(camera, "selector.down", 500);
     }
     press(camera, "menu_ok_button", 2000);
@@ -207,7 +320,8 @@ fn run_import(already_saved: bool) {
     press(camera, "menu_ok_button", 2000);
 
     let (sender, received) = mpsc::channel();
-    std::thread::spawn(move || sender.send(import(port, already_saved)));
+    let expected_name = body.to_ascii_uppercase();
+    std::thread::spawn(move || sender.send(import(port, already_saved, expected_name)));
     let photos = loop {
         if let Ok(result) = received.try_recv() {
             break result.unwrap();

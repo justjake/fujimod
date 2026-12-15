@@ -3,10 +3,12 @@
 mod autofocus;
 mod live_view;
 mod manual_focus;
+mod paced;
 pub use live_view::{LiveViewSize, PreviewFrame, PreviewLimits};
 mod recording;
 pub use autofocus::{FocusArea, FocusAreaDescriptor, FocusResult};
 pub use manual_focus::FocusPosition;
+pub use paced::{PacedFailure, PacedOutcome};
 pub use recording::ExposureOutcome;
 
 use crate::controls::{self, Control, UsbMode};
@@ -52,17 +54,88 @@ enum Held {
     Movie,
 }
 
+/// All failures from one [`Tether::release`] attempt. An absent error
+/// indicates that the step succeeded or was unnecessary. Formatting names
+/// the failed steps without exposing transport messages.
+pub struct ReleaseError {
+    pub shutter: Option<Error>,
+    pub preview: Option<Error>,
+    pub priority: Option<Error>,
+}
+
+impl std::fmt::Display for ReleaseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("tether cleanup failed")?;
+        let mut separator = " for ";
+        for (step, error) in [
+            ("shutter release", &self.shutter),
+            ("preview shutdown", &self.preview),
+            ("camera priority", &self.priority),
+        ] {
+            if error.is_some() {
+                write!(f, "{separator}{step}")?;
+                separator = ", ";
+            }
+        }
+        Ok(())
+    }
+}
+impl std::fmt::Debug for ReleaseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, f)
+    }
+}
+impl std::error::Error for ReleaseError {}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LiveView {
+    Off,
+    Live,
+    // A command may have reached the camera. Only cleanup can resolve it.
+    Unresolved,
+}
+
+impl LiveView {
+    fn is_live(self) -> Result<bool> {
+        match self {
+            Self::Off => Ok(false),
+            Self::Live => Ok(true),
+            Self::Unresolved => Err(Error::Protocol(
+                "live view unresolved, stop or reconnect before reuse".into(),
+            )),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lifecycle {
+    Active,
+    ReturningPriority,
+    PriorityReturned,
+    Released,
+}
+
 #[must_use = "call release to return control to the camera"]
 pub struct Tether<'a, T> {
     session: &'a mut Session<T>,
     timing: Timing,
     held: Held,
-    live: bool,
+    live: LiveView,
     preview_owner: std::sync::Arc<()>,
-    active: bool,
+    lifecycle: Lifecycle,
 }
 async fn read16<T: Transport>(s: &mut Session<T>, control: Control) -> Result<u16> {
-    match s.value(control as u16, DataType::U16).await? {
+    let reply = s
+        .call(ptp::GET_DEVICE_PROP_VALUE, &[control as u32], None)
+        .await?;
+    // These reads authorize priority writes and button gestures. Require
+    // one scalar in the data phase and no additional response parameters.
+    if !reply.params.is_empty() {
+        return Err(Error::Protocol(
+            "unexpected tether property response parameters".into(),
+        ));
+    }
+    match DataType::U16.decode(&reply.data)? {
         Value::U16(v) => Ok(v),
         _ => Err(Error::Protocol("expected a 16-bit camera property".into())),
     }
@@ -115,8 +188,13 @@ impl<'a, T: Transport> Tether<'a, T> {
                 write16(s, Control::Priority as u32, 2).await?;
                 match read16(s, Control::Priority).await {
                     Ok(2) => {}
-                    result => {
-                        let cleanup = write16(s, Control::Priority as u32, 1).await;
+                    Ok(other) => {
+                        return Err(Error::Protocol(format!(
+                            "host priority did not verify: read {other}"
+                        )));
+                    }
+                    Err(result) => {
+                        let cleanup = Self::return_priority(s).await;
                         return Err(Error::Protocol(format!(
                             "host priority did not verify: {result:?}; recovery: {cleanup:?}"
                         )));
@@ -130,9 +208,9 @@ impl<'a, T: Transport> Tether<'a, T> {
             session: s,
             timing,
             held: Held::None,
-            live: false,
+            live: LiveView::Off,
             preview_owner: std::sync::Arc::new(()),
-            active: true,
+            lifecycle: Lifecycle::Active,
         })
     }
     /// Whether a button or exposure owned by this session still needs release.
@@ -142,10 +220,10 @@ impl<'a, T: Transport> Tether<'a, T> {
     }
 
     fn active(&self) -> Result<()> {
-        if self.active {
+        if self.lifecycle == Lifecycle::Active {
             Ok(())
         } else {
-            Err(Error::Protocol("tether has been released".into()))
+            Err(Error::Protocol("tether release has started".into()))
         }
     }
     /// Host priority can change both the available controls and their choices.
@@ -249,8 +327,9 @@ impl<'a, T: Transport> Tether<'a, T> {
         self.active()?;
         read16(self.session, Control::FreeBuffer).await
     }
+    // Opening actions check active() before assuming a button obligation.
+    // Closing gestures remain available throughout release.
     async fn gesture(&mut self, code: u16) -> Result<()> {
-        self.active()?;
         write16(self.session, ACTION, code).await?;
         for i in 0..self.timing.attempts {
             match self.session.capture(0, 0).await {
@@ -309,6 +388,7 @@ impl<'a, T: Transport> Tether<'a, T> {
     /// Request one exposure. A successful command does not identify a saved
     /// photo. Use pending() and save() to complete delivery.
     pub async fn shoot(&mut self) -> Result<()> {
+        self.active()?;
         if self.held == Held::None {
             self.half_press().await?;
         }
@@ -333,17 +413,39 @@ impl<'a, T: Transport> Tether<'a, T> {
         self.held = Held::None;
         Ok(())
     }
+    /// Validate the entire queue before any caller can publish and release
+    /// its first object. A duplicate could otherwise count twice in a pair.
     pub async fn pending(&mut self) -> Result<Vec<u32>> {
-        self.active()?;
-        self.session.handles(STILLS, 0, 0).await
+        if self.lifecycle == Lifecycle::PriorityReturned || self.lifecycle == Lifecycle::Released {
+            return Err(Error::Protocol("camera priority already returned".into()));
+        }
+        let reply = self
+            .session
+            .call(ptp::GET_OBJECT_HANDLES, &[STILLS, 0, 0], None)
+            .await?;
+        let mut reader = ptp::Reader::new(&reply.data);
+        let handles = reader.u32_array()?;
+        let mut seen = std::collections::BTreeSet::new();
+        if reader.remaining() != 0
+            || !reply.params.is_empty()
+            || handles
+                .iter()
+                .any(|&handle| matches!(handle, 0 | u32::MAX) || !seen.insert(handle))
+        {
+            return Err(Error::Protocol("invalid pending capture list".into()));
+        }
+        Ok(handles)
     }
     async fn still_info(&mut self, handle: u32) -> Result<ObjectInfo> {
-        self.active()?;
         if matches!(handle, 0 | u32::MAX) || !self.pending().await?.contains(&handle) {
             return Err(Error::Protocol("no such pending frame".into()));
         }
         let info = self.session.object_info(handle).await?;
-        if info.storage != STILLS || info.size == 0 || info.size == u32::MAX {
+        if info.storage != STILLS
+            || info.association_type != 0
+            || crate::media::kind(&info) == crate::media::Kind::Folder
+            || matches!(info.size, 0 | u32::MAX)
+        {
             return Err(Error::Protocol(
                 "expected a volatile still of known size".into(),
             ));
@@ -381,70 +483,46 @@ impl<'a, T: Transport> Tether<'a, T> {
     }
     pub async fn start_live_view(&mut self) -> Result<()> {
         self.active()?;
-        if !self.live {
-            self.session.open_capture(0, 0).await?;
-            self.live = true;
+        if self.live.is_live()? {
+            return Ok(());
         }
-        Ok(())
-    }
-    pub async fn preview(&mut self) -> Result<Option<Vec<u8>>> {
-        self.active()?;
-        self.preview_owner = std::sync::Arc::new(());
-        if !self.live {
-            return Err(Error::Protocol("live view is off".into()));
-        }
-        let handles = self.session.handles(PREVIEWS, 0, 0).await?;
-        let Some(&latest) = handles.last() else {
-            return Ok(None);
-        };
-        // Validate the entire list before any data read or destructive release.
-        let mut identities = Vec::new();
-        let mut seen = std::collections::BTreeSet::new();
-        for &handle in &handles {
-            if handle == 0 || handle == u32::MAX || !seen.insert(handle) {
-                return Err(Error::Protocol("invalid preview handles".into()));
+        // A dropped future cannot tell whether OpenCapture took effect.
+        self.live = LiveView::Unresolved;
+        match self.session.open_capture(0, 0).await {
+            Ok(_) => {
+                self.live = LiveView::Live;
+                Ok(())
             }
-            let info = self.session.object_info(handle).await?;
-            if info.storage != PREVIEWS || info.association_type != 0 {
-                return Err(Error::Protocol("unexpected preview store".into()));
+            Err(
+                error @ Error::Response {
+                    operation: ptp::INITIATE_OPEN_CAPTURE,
+                    ..
+                },
+            ) => {
+                // A camera refusal acquired no preview for us to terminate.
+                self.live = LiveView::Off;
+                Err(error)
             }
-            identities.push((handle, info));
+            Err(error) => Err(error),
         }
-        let jpeg = self.session.object(latest).await?;
-        if !jpeg.starts_with(&[0xff, 0xd8]) || !jpeg.ends_with(&[0xff, 0xd9]) {
-            return Err(Error::Protocol("invalid live preview".into()));
-        }
-        for (handle, info) in identities {
-            if self.session.object_info(handle).await? != info {
-                return Err(Error::Protocol("preview identity changed".into()));
-            }
-            self.session.delete_object(handle).await?;
-        }
-        Ok(Some(jpeg))
     }
     pub async fn stop_live_view(&mut self) -> Result<()> {
         self.preview_owner = std::sync::Arc::new(());
-        if self.live {
+        if self.live != LiveView::Off {
+            // Do not report an idempotent start after an interrupted stop.
+            self.live = LiveView::Unresolved;
             // The USB tether implementation uses zero, unlike Wi-Fi remote.
             self.session.stop_capture(0).await?;
-            self.live = false;
+            self.live = LiveView::Off;
         }
         Ok(())
     }
 
-    /// Attempt every cleanup step, even if an earlier step was refused.
-    /// A priority refusal may mean pending frames must be saved before retrying.
-    /// No pending frame is discarded automatically.
-    pub async fn release(&mut self) -> Result<()> {
-        if !self.active {
-            return Ok(());
-        }
-        let shutter = self.let_go().await;
-        let preview = self.stop_live_view().await;
-        let priority = match read16(self.session, Control::Priority).await {
+    async fn return_priority(session: &mut Session<T>) -> Result<()> {
+        match read16(session, Control::Priority).await {
             Ok(1) => Ok(()),
-            Ok(2) => match write16(self.session, Control::Priority as u32, 1).await {
-                Ok(()) => match read16(self.session, Control::Priority).await {
+            Ok(2) => match write16(session, Control::Priority as u32, 1).await {
+                Ok(()) => match read16(session, Control::Priority).await {
                     Ok(1) => Ok(()),
                     Ok(other) => Err(Error::Protocol(format!(
                         "camera priority reads {other} after release"
@@ -455,11 +533,41 @@ impl<'a, T: Transport> Tether<'a, T> {
             },
             Ok(other) => Err(Error::Protocol(format!("unknown priority mode {other}"))),
             Err(e) => Err(e),
-        };
-        if priority.is_ok() && shutter.is_ok() && preview.is_ok() {
-            self.active = false;
         }
-        priority.and(shutter).and(preview)
+    }
+
+    /// Attempt every cleanup step, even if an earlier step was refused.
+    /// A priority refusal may mean pending frames must be saved before retrying.
+    /// No pending frame is discarded automatically.
+    pub async fn release(&mut self) -> std::result::Result<(), ReleaseError> {
+        if self.lifecycle == Lifecycle::Released {
+            return Ok(());
+        }
+        // Record cleanup before awaiting any command, including when a
+        // caller drops the release future while a response is in flight.
+        if self.lifecycle == Lifecycle::Active {
+            self.lifecycle = Lifecycle::ReturningPriority;
+        }
+        let shutter = self.let_go().await;
+        let preview = self.stop_live_view().await;
+        let priority = if self.lifecycle == Lifecycle::PriorityReturned {
+            Ok(())
+        } else {
+            Self::return_priority(self.session).await
+        };
+        if priority.is_ok() {
+            self.lifecycle = Lifecycle::PriorityReturned;
+        }
+        if priority.is_ok() && shutter.is_ok() && preview.is_ok() {
+            self.lifecycle = Lifecycle::Released;
+            Ok(())
+        } else {
+            Err(ReleaseError {
+                shutter: shutter.err(),
+                preview: preview.err(),
+                priority: priority.err(),
+            })
+        }
     }
 }
 
@@ -503,6 +611,7 @@ impl<T: Transport> Tether<'_, T> {
         mut canceled: impl FnMut() -> bool,
         mut deliver: impl AsyncFnMut(&mut Self, usize, u32) -> Result<()>,
     ) -> Result<usize> {
+        self.active()?;
         if files_per_frame == 0 || !self.pending().await?.is_empty() {
             return Err(Error::Protocol(
                 "expected an empty store and positive file count".into(),
@@ -532,6 +641,29 @@ impl<T: Transport> Tether<'_, T> {
             }
             if !frame.changes.is_empty() && canceled() {
                 break;
+            }
+            // The initial empty-store check only covers an immediate first
+            // shot. A delayed file may arrive while a sink finishes, while
+            // waiting between shots or while the camera applies changes.
+            if index != 0 || !frame.delay_before.is_zero() || !frame.changes.is_empty() {
+                if !self.pending().await?.is_empty() {
+                    return Err(Error::Protocol(format!(
+                        "unexpected pending capture before frame {index}"
+                    )));
+                }
+                if canceled() {
+                    break;
+                }
+            }
+            // Autofocus can span multiple camera polls. Give the caller a
+            // final chance to cancel before converting our half press into
+            // an exposure. A failed release leaves the button held for cleanup.
+            if self.held == Held::None {
+                self.half_press().await?;
+                if canceled() {
+                    self.let_go().await?;
+                    break;
+                }
             }
             self.shoot().await?;
             let mut saved = 0;
@@ -578,9 +710,15 @@ struct Delivery<S> {
 impl<S: CaptureSink> ptp::ChunkSink for Delivery<S> {
     fn begin(&mut self, header: ptp::Container<usize>) -> Result<()> {
         if header.payload != self.expected {
-            return Err(Error::Protocol(
-                "capture size differs from ObjectInfo".into(),
-            ));
+            // Drain a known-length mismatch only within the size accepted
+            // by open plus a fixed recovery budget. An unchecked header
+            // could otherwise make a tiny capture consume gigabytes.
+            const MAX_EXCESS: usize = 64 * 1024;
+            let error = Error::Protocol("capture size differs from ObjectInfo".into());
+            if header.payload.saturating_sub(self.expected) > MAX_EXCESS {
+                return Err(error);
+            }
+            self.failure = Some(error);
         }
         Ok(())
     }
@@ -602,6 +740,15 @@ impl<T: ptp::StreamingTransport> Tether<'_, T> {
         handle: u32,
         open: impl FnOnce(&ObjectInfo) -> Result<S>,
     ) -> Result<()> {
+        let info = self.publish_streamed(handle, open).await?;
+        self.release_saved(handle, &info).await
+    }
+
+    async fn publish_streamed<S: CaptureSink>(
+        &mut self,
+        handle: u32,
+        open: impl FnOnce(&ObjectInfo) -> Result<S>,
+    ) -> Result<ObjectInfo> {
         let info = self.still_info(handle).await?;
         let mut delivery = Delivery {
             expected: info.size as usize,
@@ -615,11 +762,12 @@ impl<T: ptp::StreamingTransport> Tether<'_, T> {
             return Err(error);
         }
         delivery.sink.finish()?;
-        self.release_saved(handle, &info).await
+        Ok(info)
     }
 
     /// Like sequence, streaming each file to a fresh sink. Cancellation is
-    /// checked between exposures so all files for a started frame are drained.
+    /// checked before exposure, including after autofocus. Once the shutter
+    /// fires, drain the expected files before checking cancellation again.
     pub async fn sequence_streamed<S: CaptureSink>(
         &mut self,
         frames: &[Frame],

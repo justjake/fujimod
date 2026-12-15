@@ -19,7 +19,7 @@ pub enum InterruptRegisters {
 enum RegisterTarget {
     Distributor(usize, u64),
     CpuInterface(usize, u64),
-    Redistributor(usize, u64),
+    Redistributor(usize, usize, u64),
 }
 
 impl RegisterTarget {
@@ -32,7 +32,9 @@ impl RegisterTarget {
         match self {
             Self::Distributor(core, offset) => gic.distributor(core, offset, size, value),
             Self::CpuInterface(core, offset) => gic.cpu_interface(core, offset, size, value),
-            Self::Redistributor(core, offset) => gic.redistributor(core, offset, size, value),
+            Self::Redistributor(issuer, core, offset) => {
+                gic.redistributor(issuer, core, offset, size, value)
+            }
         }
     }
 }
@@ -50,7 +52,7 @@ impl InterruptRegisters {
         Some(match self {
             Self::GicV2 { .. } => RegisterTarget::CpuInterface(core, offset),
             Self::GicV3 { stride, .. } => {
-                RegisterTarget::Redistributor((offset / stride) as usize, offset % stride)
+                RegisterTarget::Redistributor(core, (offset / stride) as usize, offset % stride)
             }
         })
     }

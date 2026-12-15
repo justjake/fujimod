@@ -1098,6 +1098,32 @@ mod tests {
     }
 
     #[test]
+    fn xs20_bundles_a_setup_start() {
+        let config = RunConfiguration::bundled("xs20-330").unwrap();
+        let overlay = RunOverlay::bundled("xs20-330-setup-start").unwrap();
+        overlay.validate(&overlay.id, &config.id).unwrap();
+        assert_eq!(
+            overlay.change,
+            RunOverlayChange::Start {
+                start: RunStart::Setup
+            }
+        );
+    }
+
+    #[test]
+    fn xs20_bundles_a_flash_strap_rom_start() {
+        let config = RunConfiguration::bundled("xs20-330").unwrap();
+        let overlay = RunOverlay::bundled("xs20-330-rom-flash-start").unwrap();
+        overlay.validate(&overlay.id, &config.id).unwrap();
+        assert_eq!(
+            overlay.change,
+            RunOverlayChange::Start {
+                start: RunStart::RomFlash
+            }
+        );
+    }
+
+    #[test]
     fn statistics_offsets_are_destination_offsets() {
         let mut config = RunConfiguration::bundled("x70-110-rec").unwrap();
         let Some(RunScene::Exr2(scene)) = config.scene.as_mut() else {

@@ -12,6 +12,12 @@ license.workspace = true
 doctest = false
 
 [dependencies]
+serde.workspace = true
+serde_json.workspace = true
+fujimod-emulator-devices.workspace = true
+fujimod-emulator-ip.workspace = true
+fujimod-emulator-parts-cyw43455-fullmac.workspace = true
+fujimod-emulator-parts-cyw43455-wire.workspace = true
 fujimod-emulator-parts-wifi-network.workspace = true
 fujimod-workspace-hack.workspace = true
 

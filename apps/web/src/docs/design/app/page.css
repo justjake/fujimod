@@ -1,0 +1,130 @@
+.companion-design > main {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(40px, 9vw, 128px);
+}
+
+.study-index {
+  max-width: 290px;
+}
+.study-index > a,
+.study-index p {
+  color: var(--dim);
+}
+.study-index h1 {
+  font-size: 32px;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+  margin: 8px 0 12px;
+}
+.study-index nav {
+  display: grid;
+  margin-top: 26px;
+}
+.study-index nav a {
+  text-decoration: none;
+  padding: 11px 0;
+  border-top: 1px solid var(--line);
+}
+.study-index nav a[aria-current],
+.study-index a:hover {
+  color: #ffd60a;
+}
+.study-index nav a::after {
+  content: '›';
+  float: right;
+  opacity: 0.5;
+}
+.study-phone {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  aspect-ratio: 402/874;
+  width: min(402px, calc((100dvh - 120px) * 402 / 874));
+  display: flex;
+  flex-direction: column;
+  background: black;
+  border-radius: 11% / 5%;
+  box-shadow:
+    0 0 0 1px #ffffff38,
+    0 16px 50px #0005;
+  user-select: none;
+}
+.study-panel {
+  position: relative;
+  width: 100%;
+  flex: none;
+}
+.study-panel canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  pointer-events: none;
+}
+.study-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  flex: 1;
+}
+.study-scroll.study-end {
+  display: flex;
+  flex-direction: column-reverse;
+}
+.study-phone a {
+  position: absolute;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  border-radius: 12px;
+}
+.study-phone a:focus-visible,
+.study-phone a:active,
+.study-phone:active:not(:has(a:active)) .study-panel a {
+  background: #ffffff25;
+  outline: 1px solid #ffffff80;
+  outline-offset: -2px;
+}
+.study-menu,
+.study-menu > a {
+  position: absolute;
+  inset: 0;
+}
+.study-menu {
+  background: #0005;
+}
+.study-models,
+.study-halation {
+  position: absolute;
+  overflow: hidden;
+  border-radius: 9%;
+}
+.study-models {
+  width: 66.169%;
+  left: 4.229%;
+  top: 56.179%;
+}
+.study-halation {
+  width: 61.692%;
+  left: 30%;
+  top: 43%;
+}
+@media (max-width: 740px), (max-height: 570px) {
+  .shell.companion-design {
+    padding: 0;
+    background: black;
+    max-width: none;
+  }
+  .companion-design > .site-header,
+  .study-index {
+    display: none;
+  }
+  .companion-design > main {
+    height: 100dvh;
+  }
+  .study-phone {
+    width: min(100vw, calc(100dvh * 402 / 874));
+    border-radius: 0;
+    box-shadow: none;
+  }
+}

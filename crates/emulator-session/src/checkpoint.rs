@@ -61,6 +61,15 @@ impl Session {
         span.guest(start, progress(&self.board));
         result
     }
+    /// A power cycle replaces the board. Rebind older snapshots through
+    /// the validated portable format only when the original board is gone.
+    pub fn restore_across_boots(&mut self, saved: &Snapshot) -> Result<(), String> {
+        if self.board.owns_keyframe(&saved.board) {
+            return self.restore(saved);
+        }
+        let imported = self.import_checkpoint(&saved.export_checkpoint()?)?;
+        self.restore(&imported)
+    }
     pub fn restore(&mut self, saved: &Snapshot) -> Result<(), String> {
         let mut span = fujimod_perf::span(fujimod_perf::SpanKind::Restore);
         let start = progress(&self.board);

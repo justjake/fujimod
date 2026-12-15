@@ -14,16 +14,16 @@ const PAGE: usize = 4096;
 pub type Shared = Arc<Mutex<Storage>>;
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum WriteKind {
+pub(crate) enum WriteKind {
     Erase,
     Program,
 }
 
 #[derive(Serialize, Deserialize)]
-struct WriteOperation {
-    kind: WriteKind,
-    offset: u64,
-    size: usize,
+pub(crate) struct WriteOperation {
+    pub(crate) kind: WriteKind,
+    pub(crate) offset: u64,
+    pub(crate) size: usize,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -374,7 +374,7 @@ impl Device for Aperture {
                 let session: crate::nand_storage::NandSession =
                     serde_json::from_value(session.clone())
                         .map_err(|e| format!("invalid flash storage checkpoint: {e}"))?;
-                session.reads.validate(SIZE)?;
+                session.validate()?;
                 s.lock().unwrap().session = session;
                 Ok(())
             }
@@ -496,7 +496,7 @@ impl Aperture {
     fn validate_stored(&self, stored: &Stored) -> Result<(), String> {
         match (&self.0, stored) {
             (Medium::Nor(_), Stored::Nor(session)) => session.validate(),
-            (Medium::Nand(_), Stored::Nand(session)) => session.reads.validate(SIZE),
+            (Medium::Nand(_), Stored::Nand(session)) => session.validate(),
             _ => Err("flash storage checkpoint medium differs from the device".into()),
         }
     }

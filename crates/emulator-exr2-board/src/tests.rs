@@ -425,6 +425,71 @@ fn both_sd_hosts_own_their_clock_words_and_reject_a_competing_owner() {
 }
 
 #[test]
+fn a_declared_sata_card_bridge_holds_its_card_and_an_undeclared_one_none() {
+    let bridge = |card: serde_json::Value, present: bool, irq: serde_json::Value| {
+        node(
+            "satahost",
+            0x9fec0000,
+            0x10000,
+            json!({"kind":"sata-host","options":{"card_bridge":{"command_ticks":4,"status_reply_device":1}},
+            "card":card,"present":present,"protected":false,"irq":irq}),
+        )
+    };
+    let blank = json!({"kind":"blank","options":{"sectors":0x400000,"max_dirty_sectors":64}});
+    let irq = json!({"core":0,"line":114});
+    let mut built = build(document(vec![bridge(blank.clone(), true, irq.clone())])).unwrap();
+    assert!(built.contacts["satahost"].present());
+    let mut host = Ram::new(0);
+    // The bridge answers the task file with the ATA device signature.
+    assert_eq!(get(&mut built, &mut host, 0x9fec021c, 1), 0x50);
+    assert_eq!(get(&mut built, &mut host, 0x9fec0208, 1), 1);
+
+    let empty = build(document(vec![bridge(
+        serde_json::Value::Null,
+        false,
+        irq.clone(),
+    )]))
+    .unwrap();
+    assert!(!empty.contacts["satahost"].present());
+    for (card, present, irq, refusal) in [
+        (
+            blank.clone(),
+            true,
+            serde_json::Value::Null,
+            "interrupt line",
+        ),
+        (
+            serde_json::Value::Null,
+            true,
+            irq.clone(),
+            "needs its medium",
+        ),
+    ] {
+        let error = build(document(vec![bridge(card, present, irq)]))
+            .err()
+            .unwrap();
+        assert!(error.contains(refusal), "{error}");
+    }
+
+    let plain = node("satahost", 0x9fec0000, 0x10000, json!({"kind":"sata-host"}));
+    let mut built = build(document(vec![plain])).unwrap();
+    assert!(!built.contacts.contains_key("satahost"));
+    assert_eq!(get(&mut built, &mut host, 0x9fec021c, 1), 0);
+    let carded = node(
+        "satahost",
+        0x9fec0000,
+        0x10000,
+        json!({"kind":"sata-host","card":blank,"present":true,"protected":false}),
+    );
+    assert!(
+        build(document(vec![carded]))
+            .err()
+            .unwrap()
+            .contains("no card slot")
+    );
+}
+
+#[test]
 fn adapters_are_explicit_and_unavailable_implementations_refuse() {
     let adapter = node(
         "pending",

@@ -1,0 +1,41 @@
+//! Native shells exchange generated Crux events, views and requests.
+mod application;
+pub use application::Companion;
+
+mod browse;
+mod pairing;
+mod preview;
+mod receiver;
+mod shooting;
+mod stage;
+mod transfer;
+pub use stage::Publication;
+pub use transfer::CaptureFile;
+use transfer::{Event, Phase, Shell, Transfers, View};
+/// Persist the proposed system-library identifier before submitting the asset.
+/// The synchronous platform callback returns true only after the save commits.
+///
+/// # Safety
+/// Pass the current callback's exclusive publication and a live NUL-terminated
+/// identifier. Finish before the callback returns. Never retain either pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fm_prepare_photo(
+    out: *mut Publication,
+    asset: *const std::ffi::c_char,
+    tagged: bool,
+) -> bool {
+    if out.is_null() || asset.is_null() {
+        return false;
+    }
+    let Ok(id) = unsafe { std::ffi::CStr::from_ptr(asset) }.to_str() else {
+        return false;
+    };
+    unsafe { &mut *out }.prepare(id, tagged).is_ok()
+}
+
+mod connection;
+mod inspection;
+#[cfg(feature = "jvm")]
+mod jvm;
+mod native;
+mod recipes;

@@ -1,0 +1,99 @@
+.layer-panel {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 360px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  background: var(--k-page);
+  box-shadow: 2px 0 10px #0005;
+}
+.layer-panel.layer-full {
+  width: 100%;
+}
+.layer-swatch {
+  display: block;
+  width: 10px;
+  height: 26px;
+  border-radius: 3px;
+}
+.layer-audition {
+  position: absolute;
+  top: 10px;
+  left: 370px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--k-page);
+  padding: 8px 12px;
+  font-size: 20px;
+}
+.layer-panel .k-row-label,
+.layer-panel .k-detail,
+.layer-panel .k-title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.layer-line {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  position: relative;
+  overflow: hidden;
+}
+.layer-edge {
+  width: 5px;
+  flex: none;
+}
+.layer-arrow {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  flex: none;
+  font-size: 28px;
+  color: rgb(255 255 255 / 0.65);
+}
+.layer-name {
+  height: 62px;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+.layer-name span {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+}
+.layer-name strong {
+  font-weight: 500;
+  font-size: 21px;
+}
+.layer-name > * {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.layer-line[data-focused] {
+  outline: 2px solid white;
+  outline-offset: -2px;
+  z-index: 1;
+}
+.layer-line[data-focused] .layer-arrow {
+  color: white;
+}
+.layer-action {
+  display: flex;
+  width: 100%;
+  padding: 0 14px;
+  height: 45px;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 18px;
+}

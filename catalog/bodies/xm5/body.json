@@ -109,7 +109,9 @@
         "part_id": "power-controller",
         "controller_id": "spi8",
         "connection_id": "power-controller-bus",
-        "select_connection_id": "power-controller-select"
+        "select_connection_id": "power-controller-select",
+        "programming_mode_connection_id": "power-controller-programming-mode",
+        "programming_flash_bytes": 65536
       },
       {
         "part_id": "serial-command-8-mode3",
@@ -204,6 +206,31 @@
           "active_level": true
         }
       ]
+    },
+    {
+      "id": "power-controller-programming-mode",
+      "kind": "power-control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 8,
+          "pin": 1,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "located",
+        "firmware_ids": [
+          "xm5-130"
+        ],
+        "addresses": [
+          {
+            "firmware_id": "xm5-130",
+            "address": 21933904,
+            "space": "code"
+          }
+        ]
+      }
     },
     {
       "id": "sensor-power-enable",

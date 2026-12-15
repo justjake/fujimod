@@ -68,30 +68,38 @@ fn switch_wakes_an_idle_board_with_its_card_and_nand() {
             )
             .unwrap();
         let positions = vec!["ON".to_owned(), "OFF".to_owned()];
+        let switches = ["power", "flash"];
         session
             .configure_controls(Spec {
-                controls: vec![Control {
-                    id: "power".into(),
-                    label: "Power".into(),
-                    kind: "switch".into(),
-                    positions: positions.clone(),
-                    initial: "ON".into(),
-                    unavailable: None,
-                }],
-                circuits: vec![Circuit {
-                    controls: vec!["power".into()],
-                    cases: positions
-                        .iter()
-                        .map(|position| Case {
-                            positions: vec![position.clone()],
-                            signals: vec![Signal::Analog {
-                                node: "adc".into(),
-                                channel: 0,
-                                value: if position == "ON" { 1023 } else { 0 },
-                            }],
-                        })
-                        .collect(),
-                }],
+                controls: switches
+                    .into_iter()
+                    .map(|id| Control {
+                        id: id.into(),
+                        label: id.into(),
+                        kind: "switch".into(),
+                        positions: positions.clone(),
+                        initial: "ON".into(),
+                        unavailable: None,
+                    })
+                    .collect(),
+                circuits: switches
+                    .into_iter()
+                    .enumerate()
+                    .map(|(channel, id)| Circuit {
+                        controls: vec![id.into()],
+                        cases: positions
+                            .iter()
+                            .map(|position| Case {
+                                positions: vec![position.clone()],
+                                signals: vec![Signal::Analog {
+                                    node: "adc".into(),
+                                    channel,
+                                    value: if position == "ON" { 1023 } else { 0 },
+                                }],
+                            })
+                            .collect(),
+                    })
+                    .collect(),
             })
             .unwrap();
         session
@@ -99,19 +107,23 @@ fn switch_wakes_an_idle_board_with_its_card_and_nand() {
                 poll_ticks: 100,
                 max_phase_ticks: 1000,
                 catalog: session.control_state().unwrap().inputs,
-                actuators: vec![Actuator {
-                    id: "power".into(),
-                    momentary: false,
-                    states: positions
-                        .into_iter()
-                        .map(|position| Pose {
-                            position,
-                            ready: vec![],
-                            expected: vec![],
-                            hold_ticks: 0,
-                        })
-                        .collect(),
-                }],
+                actuators: switches
+                    .into_iter()
+                    .map(|id| Actuator {
+                        id: id.into(),
+                        momentary: false,
+                        states: positions
+                            .iter()
+                            .cloned()
+                            .map(|position| Pose {
+                                position,
+                                ready: vec![],
+                                expected: vec![],
+                                hold_ticks: 0,
+                            })
+                            .collect(),
+                    })
+                    .collect(),
                 interfaces: vec![],
             })
             .unwrap();
@@ -133,6 +145,9 @@ fn switch_wakes_an_idle_board_with_its_card_and_nand() {
         let mut medium = session.nand_medium("nand").unwrap();
         medium.program(0, &page, &[]).unwrap();
         session.retain_nand("nand", medium).unwrap();
+
+        let before = session.checkpoint(None).unwrap();
+        session.set_position("flash", "OFF").unwrap();
 
         // The switch changes the external input. A synthetic guest store
         // releases the supply hold and a self-loop runs until power drops.
@@ -204,5 +219,125 @@ fn switch_wakes_an_idle_board_with_its_card_and_nand() {
             .read(0, &mut retained)
             .unwrap();
         assert_eq!(retained, page);
+
+        // The second switch keeps its level, while the panel retains the
+        // same identity for restoring a checkpoint taken before shutdown.
+        assert_eq!(session.control_state().unwrap().positions["flash"], "OFF");
+        assert_eq!(session.adc_samples("adc").unwrap()[1], 0);
+        assert_eq!(session.control_wiring().unwrap().controls[1].initial, "ON");
+        // A cold start replaces the board that owned the original keyframe.
+        let imported = session
+            .import_checkpoint(&before.export_checkpoint().unwrap())
+            .unwrap();
+        session.restore(&imported).unwrap();
+        assert_eq!(session.control_state().unwrap().positions["flash"], "ON");
+        assert_eq!(session.adc_samples("adc").unwrap()[1], 1023);
     }
+}
+
+fn switch_cycle(session: &Session) -> PowerCycle {
+    PowerCycle::new(
+        session.resources.power_supply("clocks").unwrap(),
+        durable::Spec {
+            cards: vec!["sd".into()],
+            nands: vec!["nand".into()],
+            flash: vec![],
+        },
+        Box::new(Restart),
+    )
+    .with_switch("power".into(), "ON".into())
+}
+
+fn switch_panel(session: &mut Session) {
+    let positions = vec!["ON".to_owned(), "OFF".to_owned()];
+    session
+        .configure_controls(Spec {
+            controls: vec![Control {
+                id: "power".into(),
+                label: "Power".into(),
+                kind: "switch".into(),
+                positions: positions.clone(),
+                initial: "ON".into(),
+                unavailable: None,
+            }],
+            circuits: vec![Circuit {
+                controls: vec!["power".into()],
+                cases: positions
+                    .iter()
+                    .map(|position| Case {
+                        positions: vec![position.clone()],
+                        signals: vec![Signal::Analog {
+                            node: "adc".into(),
+                            channel: 0,
+                            value: if position == "ON" { 1023 } else { 0 },
+                        }],
+                    })
+                    .collect(),
+            }],
+        })
+        .unwrap();
+}
+
+fn switch_driver(catalog: Vec<crate::contact_driver::ControlInput>) -> DriverSpec {
+    DriverSpec {
+        poll_ticks: 100,
+        max_phase_ticks: 1000,
+        catalog,
+        actuators: vec![Actuator {
+            id: "power".into(),
+            momentary: false,
+            states: ["ON", "OFF"]
+                .into_iter()
+                .map(|position| Pose {
+                    position: position.into(),
+                    ready: vec![],
+                    expected: vec![],
+                    hold_ticks: 0,
+                })
+                .collect(),
+        }],
+        interfaces: vec![],
+    }
+}
+
+#[test]
+fn installed_driver_catalog_is_the_reported_catalog() {
+    // A catalog compiled from the body's controls knows nothing of the supply;
+    // the installed driver reports the same catalog as control_state, whichever
+    // of the driver and the power cycle is configured first.
+    for cycle_first in [true, false] {
+        let mut session = switched_board(None, [0x5a; 16]).unwrap();
+        switch_panel(&mut session);
+        let mut compiled = session.control_state().unwrap().inputs;
+        compiled[0].power_on_position = None;
+        if cycle_first {
+            let cycle = switch_cycle(&session);
+            session.configure_power_cycle(cycle).unwrap();
+        }
+        session
+            .configure_contact_driver(switch_driver(compiled))
+            .unwrap();
+        if !cycle_first {
+            let cycle = switch_cycle(&session);
+            session.configure_power_cycle(cycle).unwrap();
+        }
+        let reported = session.control_state().unwrap().inputs;
+        assert_eq!(reported[0].power_on_position.as_deref(), Some("ON"));
+        assert_eq!(session.contact_driver_spec().unwrap().catalog, reported);
+    }
+}
+
+#[test]
+fn driver_catalog_cannot_contradict_the_power_switch() {
+    let mut session = switched_board(None, [0x5a; 16]).unwrap();
+    switch_panel(&mut session);
+    let cycle = switch_cycle(&session);
+    session.configure_power_cycle(cycle).unwrap();
+    let mut catalog = session.control_state().unwrap().inputs;
+    catalog[0].power_on_position = Some("OFF".into());
+    assert!(
+        session
+            .configure_contact_driver(switch_driver(catalog))
+            .is_err()
+    );
 }

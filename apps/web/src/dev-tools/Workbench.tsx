@@ -41,7 +41,7 @@ import './workbench.css';
 /** Dev Tools: the splash until a camera is known, then the workbench. */
 export function Workbench(props: {
   model: CameraModel;
-  usbSupported: boolean;
+  usbSupported: boolean | undefined;
   initialWizard?: Wizard;
   remoteStatus?: string;
 }) {
@@ -152,7 +152,7 @@ export function Workbench(props: {
     }
   }
   const guideConnection = () => {
-    if (!props.usbSupported) return GuideConnection.Unsupported;
+    if (props.usbSupported === false) return GuideConnection.Unsupported;
     if (connecting()) return GuideConnection.Choosing;
     const current = camera();
     return current?.present && current.transport === 'usb'
@@ -227,7 +227,7 @@ export function Workbench(props: {
         )}
       </Show>
       <Show
-        when={cameras().length || wizard()}
+        when={cameras().length || (props.usbSupported !== undefined && wizard())}
         fallback={
           <>
             <Show when={props.remoteStatus}>
@@ -316,6 +316,11 @@ export function Workbench(props: {
                     onConnect={() => void connect()}
                     onClose={closeWizard}
                   />
+                </Match>
+                <Match when={camera()?.readingIdentity}>
+                  <p class="wb-loading" role="status">
+                    Reading camera details…
+                  </p>
                 </Match>
                 <Match when={camera()}>
                   {(current) => (

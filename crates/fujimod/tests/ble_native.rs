@@ -25,13 +25,30 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
+#[path = "common/ble_contract.rs"]
+mod ble_contract;
+#[path = "ble_native/lifecycle.rs"]
+mod lifecycle;
+
 const CHARACTERISTIC: Uuid = Uuid::from_u128(1);
 const SERVICE: Uuid = Uuid::from_u128(2);
 const TIMEOUT: Duration = Duration::from_secs(2);
+#[derive(Debug, Default, Clone)]
+enum Disconnect {
+    #[default]
+    Normal,
+    NotConnected,
+    Wait(Arc<tokio::sync::Notify>),
+}
+
 #[derive(Debug, Default)]
 struct State {
     calls: Vec<String>,
     connected: bool,
+    deny_connect: bool,
+    disconnect: Disconnect,
+    drop_on_write: bool,
     pending_write: bool,
     pending_discovery: bool,
     fail_discovery: bool,
@@ -106,11 +123,21 @@ impl Peripheral for FakePeripheral {
     }
     async fn connect(&self) -> btleplug::Result<()> {
         self.record("connect");
-        self.state.lock().unwrap().connected = true;
+        let mut state = self.state.lock().unwrap();
+        if state.deny_connect {
+            return Err(btleplug::Error::PermissionDenied);
+        }
+        state.connected = true;
         Ok(())
     }
     async fn disconnect(&self) -> btleplug::Result<()> {
         self.record("disconnect");
+        let action = self.state.lock().unwrap().disconnect.clone();
+        match action {
+            Disconnect::Normal => {}
+            Disconnect::NotConnected => return Err(btleplug::Error::NotConnected),
+            Disconnect::Wait(signal) => signal.notified().await,
+        }
         self.state.lock().unwrap().connected = false;
         Ok(())
     }
@@ -142,7 +169,14 @@ impl Peripheral for FakePeripheral {
             assert_eq!(c, &characteristic());
         }
         self.record(&format!("write:{bytes:?}"));
-        let waits = self.state.lock().unwrap().pending_write;
+        let waits = {
+            let mut state = self.state.lock().unwrap();
+            if state.drop_on_write {
+                state.connected = false;
+                return Err(btleplug::Error::NotConnected);
+            }
+            state.pending_write
+        };
         if waits {
             pending::<()>().await;
         }
@@ -470,6 +504,10 @@ fn scan_denial_power_off_timeout_and_abandoned_scan_stop_the_adapter() {
                 let result = platform.next_candidate(Duration::from_millis(5)).await;
                 if case == 0 {
                     assert!(matches!(result, Ok(None)));
+                } else if case == 1 {
+                    assert!(matches!(result, Err(Error::PermissionDenied)));
+                } else if case == 2 {
+                    assert!(matches!(result, Err(Error::PoweredOff)));
                 } else {
                     assert!(matches!(result, Err(Error::Transport(_))));
                 }
@@ -519,6 +557,18 @@ fn timed_out_write_requires_reconnect_and_is_never_replayed() {
     });
 }
 
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
+fn observed(n: u8, name: &str) -> (PeripheralId, FakePeripheral) {
+    #[cfg(target_vendor = "apple")]
+    let value = serde_json::json!(format!("00000000-0000-0000-0000-{n:012}"));
+    #[cfg(target_os = "linux")]
+    let value =
+        serde_json::json!({"object_path":format!("/org/bluez/hci0/dev_00_00_00_00_00_{n:02}")});
+    let mut peer = FakePeripheral::new(23);
+    peer.advertised = Some(name.to_owned());
+    (serde_json::from_value(value).unwrap(), peer)
+}
+
 // Construct opaque backend identifiers through btleplug's public serde feature.
 // The scripted central never contacts a system Bluetooth service.
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
@@ -530,16 +580,6 @@ fn workflow_observes_two_cameras_in_one_scan_and_registers_only_the_match() {
             ConnectRequest, SavedCamera, WorkflowLimits, WorkflowReason, connect_registered,
         },
     };
-    fn observed(n: u8, name: &str) -> (PeripheralId, FakePeripheral) {
-        #[cfg(target_vendor = "apple")]
-        let value = serde_json::json!(format!("00000000-0000-0000-0000-{n:012}"));
-        #[cfg(target_os = "linux")]
-        let value =
-            serde_json::json!({"object_path":format!("/org/bluez/hci0/dev_00_00_00_00_00_{n:02}")});
-        let mut peer = FakePeripheral::new(23);
-        peer.advertised = Some(name.to_owned());
-        (serde_json::from_value(value).unwrap(), peer)
-    }
     run(async {
         for observations in [1, 2] {
             let central = FakeCentral {
@@ -607,7 +647,7 @@ fn powered_off_adapter_does_not_start_a_scan() {
         let mut platform = Platform::new(central.clone(), Limits::default()).unwrap();
         assert!(matches!(
             platform.next_candidate(TIMEOUT).await,
-            Err(Error::Transport(_))
+            Err(Error::PoweredOff)
         ));
         assert!(central.scan_log.lock().unwrap().is_empty());
     });

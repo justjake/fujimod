@@ -184,6 +184,95 @@ jobs:
       - uses: ./.github/actions/setup
       - run: mise run rust-doc-test
 
+  companion-plan:
+    name: Companion dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      core: ${{ steps.plan.outputs.core }}
+      apple: ${{ steps.plan.outputs.apple }}
+      android: ${{ steps.plan.outputs.android }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - &companion-merge
+        name: Merge onto main
+        if: inputs.merge != ''
+        env:
+          MAIN: ${{ inputs.merge }}
+        run: *merge-onto-main
+      - &companion-tools
+        uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+        with:
+          version: 2026.9.15
+          install_args: node rust python
+      - id: plan
+        env:
+          BASE: ${{ inputs.merge || github.event.before }}
+        run: |
+          node --test scripts/ci/companion.test.ts
+          node scripts/ci/companion.ts "$BASE" | tee -a "$GITHUB_OUTPUT"
+
+  companion-core:
+    name: Companion Rust, PC AUTO SAVE and native bindings
+    needs: companion-plan
+    if: needs.companion-plan.outputs.core == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - &companion-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - *companion-merge
+      - *companion-tools
+      - run: mise run companion-test
+
+  companion-apple:
+    name: Companion Swift, iOS and macOS
+    needs: companion-plan
+    if: needs.companion-plan.outputs.apple == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - *companion-checkout
+      - *companion-merge
+      - *companion-tools
+      - run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          mise -C apps/companion install --locked resvg github:yonaskolb/XcodeGen
+          mise run companion-test-apple
+
+  companion-android:
+    name: Companion JNI and Compose
+    needs: companion-plan
+    if: needs.companion-plan.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - *companion-checkout
+      - *companion-merge
+      - *companion-tools
+      - name: Prepare Companion tools and enable KVM
+        run: |
+          mise -C apps/companion install --locked resvg java gradle
+          sudo setfacl -m "u:$(whoami):rw" /dev/kvm
+      - name: Test on Android 15
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: '37.0'
+          system-image-api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          ndk: 29.0.14206865
+          script: mise run companion-test-android
+
   rust-tests:
     name: Rust tests ${{ matrix.shard }}/3
     needs: rust-test-build
@@ -338,6 +427,10 @@ jobs:
         rust-test-build,
         rust-tests,
         rust-doc-tests,
+        companion-plan,
+        companion-core,
+        companion-apple,
+        companion-android,
         desktop-app,
         python-tests,
         javascript-tests,
@@ -347,7 +440,15 @@ jobs:
     steps:
       - name: Require every check to succeed
         env:
-          RESULTS: ${{ join(needs.*.result, ',') }}
+          CHECKS: ${{ toJSON(needs) }}
         run: |
-          # Every needed job must succeed; skipped or canceled jobs fail the check.
-          ! tr ',' '\n' <<< "$RESULTS" | grep -vx success
+          # Only an explicit false from a successful plan permits a skipped suite.
+          jq -e '
+            .["companion-plan"].outputs as $plan |
+            all(to_entries[];
+              if (.key | test("^companion-(core|apple|android)$")) then
+                $plan[.key | sub("^companion-"; "")] as $run |
+                ($run == "true" and .value.result == "success") or
+                ($run == "false" and .value.result == "skipped")
+              else .value.result == "success" end)
+          ' <<< "$CHECKS"

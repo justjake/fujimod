@@ -95,26 +95,11 @@ impl Session {
         }
         Ok(())
     }
-    pub fn configure_controls(&mut self, mut spec: Spec) -> Result<(), String> {
+    pub fn configure_controls(&mut self, spec: Spec) -> Result<(), String> {
         if self.controls.is_some() {
             return Err("physical controls are already connected".into());
         }
-        for control in &mut spec.controls {
-            if let Some(position) = self.initial_positions.get(&control.id) {
-                if !control
-                    .positions
-                    .iter()
-                    .any(|declared| declared == position)
-                {
-                    return Err(format!(
-                        "initial position {position} is not declared for {}",
-                        control.id
-                    ));
-                }
-                control.initial = position.clone();
-            }
-        }
-        let panel = SwitchPanel::new(spec)?;
+        let panel = SwitchPanel::with_positions(spec, &self.initial_positions)?;
         // Check every compiled position's endpoints, including choices that
         // are not initially selected. No unavailable target can masquerade as
         // a usable control merely because its initial value was harmless.
@@ -303,11 +288,7 @@ impl Session {
         Ok(())
     }
     pub fn admit_position(&self, id: &str, position: &str) -> Result<(), String> {
-        let wakes_power = self.board.is_powered_off()
-            && self
-                .power_cycle
-                .as_ref()
-                .is_some_and(|cycle| cycle.handles_switch(id));
+        let wakes_power = self.powered_off() && self.is_power_switch(id);
         if !wakes_power && self.contact_driver.as_ref().is_some_and(|d| d.owns(id)) {
             return Err("wait for queued physical transitions before setting this position".into());
         }

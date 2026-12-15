@@ -1,0 +1,9 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@android:color/black" />
+    <foreground>
+        <inset android:drawable="@drawable/camera" android:inset="22%" />
+    </foreground>
+    <monochrome>
+        <inset android:drawable="@drawable/camera" android:inset="22%" />
+    </monochrome>
+</adaptive-icon>

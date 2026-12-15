@@ -2510,6 +2510,53 @@ mod tests {
         assert!(shared.take_deferred().is_none());
     }
 
+    /// An inline still RESZ start (RCIZ, class 1) before a RIFP run with no output address also
+    /// writes nothing and must not refuse when the movie path is active without
+    /// `XT5_STILL_PATH=real`.
+    #[test]
+    fn an_inline_still_resz_start_without_the_still_path_writes_nothing() {
+        use crate::imaging::preview::{Io, Preview, StillPath};
+
+        let (mut host, sensor) = packed_raw_host([40, 180, 90]);
+        let mut io = Io::default().with_queue_completion_ticks(1);
+        let shared = YcOutput::default();
+        let mut rifp = Preview::new(
+            true,
+            io.clone(),
+            &toml::from_str("completion_us=100\nsource_luma=128").unwrap(),
+        )
+        .unwrap()
+        .with_still_path(StillPath {
+            sensor,
+            output: shared.clone(),
+            develop: false,
+            movie: true,
+        });
+        let mut resz = resz().with_movie_path(shared.clone());
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        io.write(&mut cx, 0xffd0104c, 4, 1);
+        for (o, v) in [
+            (0x14, 11 << 16 | 23),
+            (0x20, 5 << 16 | 11),
+            (0xe8, RAM as u32 + 0x2000),
+            (0xf4, 32),
+            (0x04, 1),
+        ] {
+            resz.write(&mut cx, 0xffd0c000 + o, 4, u64::from(v));
+        }
+        let words = rifp_words(RAM, 0);
+        for o in [0x0c, 0x10, 0x1c, 0x20] {
+            rifp.write(&mut cx, 0xffd02000 + o, 4, u64::from(words(o)));
+        }
+        rifp.write(&mut cx, 0xffd02004, 4, 1);
+        assert!(cx.refusal().is_none());
+        host.now = rifp.next_deadline(0).unwrap();
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        rifp.advance(&mut cx);
+        assert!(cx.refusal().is_none(), "{:?}", cx.refusal());
+        assert!(shared.take_deferred().is_none());
+    }
+
     /// A two-plane start needs a stream at least as large as its source, and a source
     /// address of 0.
     #[test]

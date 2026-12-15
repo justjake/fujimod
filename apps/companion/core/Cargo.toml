@@ -1,0 +1,43 @@
+[workspace]
+
+[package]
+name = "fujimod-companion"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[features]
+jvm = ["dep:jni"]
+studio = []
+facet_typegen = ["crux_core/facet_typegen"]
+
+[dependencies]
+jni = { version = "0.21.1", optional = true }
+base64 = "0.22"
+qrcodegen = "1.8"
+fujimod-qr = { path = "../../../crates/qr" }
+crux_core = "0.17"
+facet = "0.31"
+bincode = "1.3"
+fujimod-fuji-wireless = { path = "../../../crates/fuji-wireless" }
+fujimod-ptp = { path = "../../../crates/ptp" }
+futures-lite = "2"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+sha2 = "0.10"
+chacha20poly1305 = "0.10"
+getrandom = "0.4"
+hkdf = "0.12"
+fujimod-photo-metadata = { path = "../../../crates/photo-metadata" }
+fujimod-fuji-ptp = { path = "../../../crates/fuji-ptp" }
+fujimod-raw-conversion = { path = "../../../crates/raw-conversion", default-features = false }
+libc = "0.2"
+
+[[bin]]
+name = "generate"
+path = "src/generate.rs"
+required-features = ["facet_typegen"]

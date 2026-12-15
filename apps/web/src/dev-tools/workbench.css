@@ -351,6 +351,34 @@
 .wb .wb-text:hover {
   color: var(--wb-text);
 }
+.wb-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 0;
+  padding: 14px;
+  color: var(--wb-text);
+  font: 500 14px/1.5 var(--wb-sans);
+}
+.wb-loading::before {
+  content: '';
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--wb-line-2);
+  border-top-color: var(--wb-accent);
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wb-loading::before {
+    animation: wb-spin 0.9s linear infinite;
+  }
+}
+@keyframes wb-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
 .wb-status {
   margin: 0;
   font-size: 12px;

@@ -1,4 +1,10 @@
 //! Tokio-backed Bluetooth central. See BLUETOOTH_NATIVE.md for platform setup.
+//!
+//! A dropped scan or connection schedules cleanup on its original runtime.
+//! The owner stays busy until cleanup succeeds. If cleanup fails or the runtime
+//! abandons it, retire that owner and inspect native state before starting over.
+//! A lost connection can be closed normally when the backend independently
+//! confirms disconnection. Start a fresh connection without replaying writes.
 mod catalog;
 mod gatt;
 mod inbox;
@@ -78,9 +84,9 @@ fn transport(error: btleplug::Error) -> Error {
     use btleplug::Error as Backend;
     Error::Transport(
         match error {
-            Backend::PermissionDenied => "Bluetooth permission denied",
+            Backend::PermissionDenied => return Error::PermissionDenied,
             Backend::DeviceNotFound => "Bluetooth device unavailable",
-            Backend::NotConnected => "Bluetooth disconnected",
+            Backend::NotConnected => return Error::Disconnected,
             Backend::NoAdapterAvailable => "no Bluetooth adapter",
             Backend::TimedOut(_) => "Bluetooth operation timed out",
             Backend::NotSupported(_) => return Error::Unsupported,
@@ -91,6 +97,24 @@ fn transport(error: btleplug::Error) -> Error {
 }
 
 type Cleanup = Pin<Box<dyn Future<Output = Result<(), Error>> + Send>>;
+
+// Construct this guard before creating the future. Runtime shutdown can
+// discard the spawned task without polling it even once.
+struct PendingCleanup(Option<OwnedSemaphorePermit>);
+
+impl PendingCleanup {
+    fn confirm(mut self) {
+        self.0.take();
+    }
+}
+
+impl Drop for PendingCleanup {
+    fn drop(&mut self) {
+        if let Some(permit) = &self.0 {
+            permit.semaphore().close();
+        }
+    }
+}
 
 /// Keep the adapter reserved until cleanup actually finishes, including
 /// cancellation in the middle of cleanup. A failed cleanup retires this owner.
@@ -104,22 +128,37 @@ impl Lease {
         limit: Duration,
         action: impl Future<Output = btleplug::Result<()>> + Send + 'static,
     ) -> Self {
+        let pending = PendingCleanup(Some(permit));
         let task = async move {
-            let result = timeout(limit, action)
+            timeout(limit, action)
                 .await
-                .map_err(|_| Error::Transport("Bluetooth cleanup timed out".into()))
-                .and_then(|r| r.map_err(transport));
-            if result.is_err() {
-                permit.semaphore().close();
-            }
-            drop(permit);
-            result
+                .map_err(|_| Error::Transport("Bluetooth cleanup timed out".into()))?
+                .map_err(transport)?;
+            pending.confirm();
+            Ok(())
         };
         Self {
             task: Some(Box::pin(task)),
             runtime: Handle::current(),
         }
     }
+    // Both errors have already passed through the adapter's redaction.
+    // A permission failure must stay visible if cleanup also fails.
+    async fn finish<T>(self, operation: Result<T, Error>) -> Result<T, Error> {
+        match (operation, self.close().await) {
+            (Err(operation), Err(cleanup)) => Err(Error::OperationAndCleanup {
+                operation: Box::new(operation),
+                cleanup: Box::new(cleanup),
+            }),
+            (result, Ok(())) => result,
+            (Ok(_), Err(cleanup)) => Err(cleanup),
+        }
+    }
+
+    fn spawn_close(mut self) -> tokio::task::JoinHandle<Result<(), Error>> {
+        self.runtime.spawn(self.task.take().expect("active lease"))
+    }
+
     async fn close(mut self) -> Result<(), Error> {
         let result = self.task.as_mut().expect("active lease").await;
         self.task = None;
@@ -164,9 +203,7 @@ impl<C: Central, B: Bonds<C::Peripheral>> Platform<C, B> {
     }
     fn reserve(&self) -> Result<OwnedSemaphorePermit, Error> {
         self.slot.clone().try_acquire_owned().map_err(|e| match e {
-            tokio::sync::TryAcquireError::Closed => {
-                Error::Transport("Bluetooth cleanup failed".into())
-            }
+            tokio::sync::TryAcquireError::Closed => Error::AdapterRetired,
             tokio::sync::TryAcquireError::NoPermits => Error::Busy,
         })
     }
@@ -204,7 +241,7 @@ where
         // BlueZ attempts to power the radio on when starting discovery.
         // Some platforms can only report Unknown until the first scan.
         if power == CentralState::PoweredOff {
-            return Err(Error::Transport("Bluetooth powered off".into()));
+            return Err(Error::PoweredOff);
         }
         let mut events = tokio::time::timeout_at(deadline, self.central.events())
             .await
@@ -216,7 +253,7 @@ where
             match event {
                 None => return Err(Error::Transport("Bluetooth events ended".into())),
                 Some(CentralEvent::StateUpdate(CentralState::PoweredOff)) => {
-                    return Err(Error::Transport("Bluetooth powered off".into()));
+                    return Err(Error::PoweredOff);
                 }
                 _ => {}
             }
@@ -244,7 +281,7 @@ where
                     | CentralEvent::ManufacturerDataAdvertisement { id, .. }
                     | CentralEvent::ServicesAdvertisement { id, .. } => id,
                     CentralEvent::StateUpdate(CentralState::PoweredOff) => {
-                        return Err(Error::Transport("Bluetooth powered off".into()));
+                        return Err(Error::PoweredOff);
                     }
                     _ => continue,
                 };
@@ -265,8 +302,7 @@ where
         let result = tokio::time::timeout_at(deadline, observe)
             .await
             .unwrap_or(Ok(None));
-        scan.close().await?;
-        result
+        scan.finish(result).await
     }
 
     async fn connect(
@@ -290,7 +326,12 @@ where
         }
         let remote = peer.clone();
         let lease = Lease::new(permit, self.limits.cleanup_timeout, async move {
-            remote.disconnect().await
+            match remote.disconnect().await {
+                // A peripheral may disappear before the explicit disconnect.
+                // Require a fresh state check under the same cleanup deadline.
+                Err(btleplug::Error::NotConnected) if !remote.is_connected().await? => Ok(()),
+                result => result,
+            }
         });
         let open = async {
             peer.connect().await.map_err(transport)?;
@@ -314,10 +355,7 @@ where
                 inbox,
                 lease,
             ))),
-            Err(e) => {
-                lease.close().await?;
-                Err(e)
-            }
+            Err(e) => lease.finish(Err(e)).await,
         }
     }
     async fn bond(&mut self, gatt: &Self::Gatt) -> Result<Vec<u8>, Error> {

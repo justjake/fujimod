@@ -2,12 +2,18 @@
 use super::{Discover, Purpose, Request, accepted, complete};
 use std::{
     io::{self, Read, Write},
-    net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSocket},
+    net::{Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4, TcpListener, TcpStream, UdpSocket},
     time::{Duration, Instant},
 };
 
 const POLL: Duration = Duration::from_millis(10);
 const MAX_MESSAGE: usize = 4096;
+// Allow a duplicate acceptance without waiting for a camera that keeps NOTIFY
+// open until its callback is answered. This is a local grace period, not a
+// protocol timing requirement. The overall handshake deadline still applies.
+fn notify_grace(remaining: Duration) -> Duration {
+    Duration::from_secs(1).min(remaining / 4)
+}
 
 /// Validated discovery and callback identities. DSCPORT is not interpreted
 /// as a PTP connection address.
@@ -59,8 +65,7 @@ impl Listener {
                 "invalid importer name or notify port",
             ));
         }
-        let listener = TcpListener::bind(bind)?;
-        let udp = UdpSocket::bind(listener.local_addr()?)?;
+        let (listener, udp) = bind_sockets(bind, UdpSocket::bind)?;
         listener.set_nonblocking(true)?;
         Ok(Self {
             purpose,
@@ -339,14 +344,44 @@ fn notify_camera(
                     ));
                 }
                 if complete(&bytes) {
-                    return if accepted(&bytes) {
-                        Ok(())
-                    } else {
-                        Err(io::Error::new(
+                    if !accepted(&bytes) {
+                        return Err(io::Error::new(
                             io::ErrorKind::InvalidData,
                             "camera refused destination",
-                        ))
-                    };
+                        ));
+                    }
+                    // X100T can send a second acceptance after our FIN. Keep
+                    // reading to avoid resetting that response. Public reference:
+                    // https://github.com/itsties/fujifilm-autosave/blob/d51759cafac27aeefee14fad2fc8538042a4476b/fuji_autosave/discovery.py#L172-L192
+                    // The surrounding deadline/cancellation race remains active.
+                    // Independently cap drain so callback acceptance can proceed.
+                    stream.shutdown(Shutdown::Write)?;
+                    return future::or(
+                        async {
+                            futures_timer::Delay::new(notify_grace(
+                                deadline.saturating_duration_since(Instant::now()),
+                            ))
+                            .await;
+                            Ok(())
+                        },
+                        async {
+                            let mut received = bytes.len();
+                            loop {
+                                let n = stream.read(&mut part).await?;
+                                if n == 0 {
+                                    return Ok(());
+                                }
+                                received += n;
+                                if received > MAX_MESSAGE {
+                                    return Err(io::Error::new(
+                                        io::ErrorKind::InvalidData,
+                                        "notify response too large",
+                                    ));
+                                }
+                            }
+                        },
+                    )
+                    .await;
                 }
             }
         },
@@ -366,12 +401,94 @@ fn notify_camera(
     )?;
     stream.set_nonblocking(true)?;
     send(&mut stream, &offer.notify(name), deadline, canceled)?;
-    if accepted(&message(&mut stream, None, deadline, canceled)?) {
-        Ok(())
-    } else {
-        Err(io::Error::new(
+    let bytes = message(&mut stream, None, deadline, canceled)?;
+    if !accepted(&bytes) {
+        return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "camera refused destination",
-        ))
+        ));
+    }
+    stream.shutdown(Shutdown::Write)?;
+    let drain_until = Instant::now() + notify_grace(check(deadline, canceled)?);
+    let mut received = bytes.len();
+    let mut part = [0; 512];
+    loop {
+        check(deadline, canceled)?;
+        if Instant::now() >= drain_until {
+            return Ok(());
+        }
+        match stream.read(&mut part) {
+            Ok(0) => return Ok(()),
+            Ok(n) => {
+                received += n;
+                if received > MAX_MESSAGE {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "notify response too large",
+                    ));
+                }
+            }
+            Err(e) if transient(&e) => pause(deadline, canceled)?,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+// TCP and UDP have separate ephemeral allocators. Hold the selected TCP socket
+// while binding UDP; release it before trying another ephemeral candidate.
+fn bind_sockets(
+    address: SocketAddrV4,
+    mut udp_bind: impl FnMut(SocketAddr) -> io::Result<UdpSocket>,
+) -> io::Result<(TcpListener, UdpSocket)> {
+    const ATTEMPTS: usize = 16;
+    for attempt in 0..ATTEMPTS {
+        let tcp = TcpListener::bind(address)?;
+        match udp_bind(tcp.local_addr()?) {
+            Ok(udp) => return Ok((tcp, udp)),
+            Err(error)
+                if address.port() == 0
+                    && error.kind() == io::ErrorKind::AddrInUse
+                    && attempt + 1 < ATTEMPTS =>
+            {
+                continue;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!("final attempt returns its result")
+}
+
+#[cfg(test)]
+mod bind_tests {
+    use super::*;
+    #[test]
+    fn ephemeral_udp_collision_retries_on_another_port() {
+        let mut occupied = None;
+        let mut first = None;
+        let (tcp, udp) = bind_sockets(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0), |address| {
+            if occupied.is_none() {
+                occupied = Some(UdpSocket::bind(address)?);
+                first = Some(address);
+            }
+            UdpSocket::bind(address)
+        })
+        .unwrap();
+        assert_eq!(tcp.local_addr().unwrap(), udp.local_addr().unwrap());
+        assert_ne!(tcp.local_addr().unwrap(), first.unwrap());
+    }
+    #[test]
+    fn retry_budget_and_other_errors() {
+        for (kind, expected) in [
+            (io::ErrorKind::AddrInUse, 16),
+            (io::ErrorKind::PermissionDenied, 1),
+        ] {
+            let mut attempts = 0;
+            let result = bind_sockets(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0), |_| {
+                attempts += 1;
+                Err(io::Error::from(kind))
+            });
+            assert_eq!(result.err().unwrap().kind(), kind);
+            assert_eq!(attempts, expected);
+        }
     }
 }

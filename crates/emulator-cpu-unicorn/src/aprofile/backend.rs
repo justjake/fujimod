@@ -132,6 +132,7 @@ impl Cpu for Core {
             tighten_instruction_limit: true,
             backing_observation: true,
             watched_stores: true,
+            physical_store_hooks: true,
             completed_store_hooks: true,
             store_pc_control: true,
             ..Features::default()
@@ -547,6 +548,36 @@ impl Cpu for Core {
                 e.stores.borrow_mut().clear();
             }
             if let Some(exception) = e.exception.take() {
+                if !e.a32 && exception == arm::Exception::UndefinedInstruction {
+                    let pc = e.scalar(Register::Pc)?;
+                    arm64::enter_undefined(&*e.cpu, pc)?;
+                    e.count_entry(|n| n.undefined += 1);
+                    return Ok(Exit::Stopped);
+                }
+                if !e.a32 && a64_call(exception) {
+                    // Unicorn reports the next PC and no syndrome. Recover the
+                    // immediate from the trapping instruction before changing EL.
+                    let pc = e.scalar(Register::Pc)?;
+                    let mut instruction = [0; 4];
+                    e.cpu
+                        .read_virtual(pc.wrapping_sub(4), Access::Fetch, &mut instruction)?;
+                    let word = u32::from_le_bytes(instruction);
+                    let immediate = (word >> 5) as u16;
+                    match (exception, word & 0xffe0_001f) {
+                        (A64_SMC, 0xd400_0003) => arm64::enter_smc(&*e.cpu, pc, immediate)?,
+                        (arm::Exception::SupervisorCall, 0xd400_0001) => {
+                            arm64::enter_svc(&*e.cpu, pc, immediate)?
+                        }
+                        _ => {
+                            return Err(format!(
+                                "AArch64 {exception:?} without a matching call at {:#x}",
+                                pc.wrapping_sub(4)
+                            )
+                            .into());
+                        }
+                    }
+                    return Ok(Exit::Stopped);
+                }
                 let fetch = exception == arm::Exception::PrefetchAbort;
                 if e.a32 {
                     armv7a::abort::enter(&*e.cpu, fetch)?;

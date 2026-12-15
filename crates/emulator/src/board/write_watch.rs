@@ -291,7 +291,7 @@ unsafe fn watched_store(
         return;
     };
     let cpu = &*cpus[binding.core];
-    let Ok(physical) = cpu.translate(address, fujimod_emulator_cpu::Access::Write) else {
+    let Ok(physical) = cpu.store_hook_address(address) else {
         return;
     };
     let Ok(state) = binding.state.try_borrow() else {

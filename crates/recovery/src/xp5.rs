@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 mod banks;
 pub use banks::Banks;
 mod card_boot;
+mod debug_gate;
 pub use card_boot::CardBoot;
 pub mod handoff_result;
 pub use handoff_result::HandoffRange;
@@ -19,6 +20,7 @@ mod template {
 mod speed_template {
     include!(concat!(env!("OUT_DIR"), "/xp5_speed_loader.rs"));
 }
+pub(crate) mod sd_boot_v2;
 pub mod speed;
 static SPEED_LOADER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Use the speed build in place of the default card loader for the startups that take it.
@@ -1312,6 +1314,35 @@ fn bind_diagnostics(
     Ok(())
 }
 
+/// The flash controller, its pins and the status lamp a loader is bound to.
+fn check_flash_lamp(flash: &Flash, lamp: &Lamp) -> Result<()> {
+    require(
+        [
+            flash.controller,
+            flash.aperture,
+            flash.clock,
+            flash.clock_commit,
+            lamp.pio_base,
+            lamp.clock_address,
+            lamp.reset_address,
+        ]
+        .into_iter()
+        .all(mmio)
+            && flash.pins.len() == 6
+            && flash.pins.iter().all(|p| mmio(p.address))
+            && flash.window_mask != 0
+            && lamp.clock_mask != 0
+            && lamp.reset_mask != 0
+            && lamp.green_port < 16
+            && lamp.red_port < 16
+            && lamp.green_port != 3
+            && lamp.red_port != 3
+            && lamp.green_port != lamp.red_port
+            && lamp.pin < 8,
+        "Invalid XP5 flash/lamp binding",
+    )
+}
+
 fn package_inner(
     inverted: &[u8],
     setup: &Setup,
@@ -1433,33 +1464,9 @@ fn package_inner(
         extent(&program, cfg, 216)? == empty,
         "XP5 setup configuration template changed",
     )?;
+    check_flash_lamp(&setup.flash, &setup.lamp)?;
     let flash = &setup.flash;
     let lamp = &setup.lamp;
-    require(
-        [
-            flash.controller,
-            flash.aperture,
-            flash.clock,
-            flash.clock_commit,
-            lamp.pio_base,
-            lamp.clock_address,
-            lamp.reset_address,
-        ]
-        .into_iter()
-        .all(mmio)
-            && flash.pins.len() == 6
-            && flash.pins.iter().all(|p| mmio(p.address))
-            && flash.window_mask != 0
-            && lamp.clock_mask != 0
-            && lamp.reset_mask != 0
-            && lamp.green_port < 16
-            && lamp.red_port < 16
-            && lamp.green_port != 3
-            && lamp.red_port != 3
-            && lamp.green_port != lamp.red_port
-            && lamp.pin < 8,
-        "Invalid XP5 flash/lamp binding",
-    )?;
     let stock = extent(&prefix, 0x800, setup.low_length)?;
     let first = word(stock, 0)?;
     let jump = branch(setup.base, address + loader.setup_entry as u64, false)?;

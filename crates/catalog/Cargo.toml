@@ -17,6 +17,7 @@ fujimod-catalog-card.workspace = true
 fujimod-catalog-execution.workspace = true
 fujimod-catalog-restart.workspace = true
 fujimod-catalog-memory-reservations.workspace = true
+fujimod-catalog-sd-boot-v2.workspace = true
 fujimod-catalog-construction.workspace = true
 fujimod-catalog-run-inputs.workspace = true
 fujimod-catalog-identity.workspace = true
@@ -47,6 +48,7 @@ schema = [
   "fujimod-catalog-execution/schema",
   "fujimod-catalog-restart/schema",
   "fujimod-catalog-memory-reservations/schema",
+  "fujimod-catalog-sd-boot-v2/schema",
   "fujimod-catalog-construction/schema",
   "fujimod-catalog-run-inputs/schema",
   "fujimod-catalog-controls/schema",

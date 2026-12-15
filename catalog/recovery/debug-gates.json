@@ -1,0 +1,32 @@
+[
+  {
+    "firmware_id": "xs20-330",
+    "reader": {
+      "address": 21578976,
+      "size": 40,
+      "sha256": "f18a6d6307cff449edb08ce4248b6cc082e4409b235f3ba22c48de377a305aac"
+    },
+    "map_key": {
+      "address": 21578836,
+      "size": 84,
+      "sha256": "0adaaa9590d149bce2aa4a15d0b8c610b700ad23fc85f76790ad13205646b902"
+    },
+    "configuration_pointer": 34238008,
+    "region": 13172736
+  },
+  {
+    "firmware_id": "x100vi-131",
+    "reader": {
+      "address": 22452088,
+      "size": 40,
+      "sha256": "0575ccdb1ad373a99f8f4a238fb3d7bdcba3045bf7bcf9356144daf093c1fb2d"
+    },
+    "map_key": {
+      "address": 22451828,
+      "size": 184,
+      "sha256": "690ab94a7caa4a0694098fc60d30406bd929424c57bfadf6d8075e6e77347c3f"
+    },
+    "configuration_pointer": 34718152,
+    "region": 14811136
+  }
+]

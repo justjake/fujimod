@@ -62,10 +62,28 @@ pub(crate) struct WriteBack {
     pub original: Card,
 }
 
+/// Setup boots from internal flash and accepts the same optional SD card
+/// media as the loader. Only an explicit insert can populate an empty slot.
+pub(super) fn insert_media(
+    state: &mut BootState,
+    cards: &BTreeMap<u8, crate::media::CardInsert>,
+) -> Result<Vec<LoaderCard>, String> {
+    let mut media = Vec::new();
+    for (index, slot) in [(1, SLOT), (2, SLOT_2)] {
+        if let Some(input) = cards.get(&index)
+            && let Some(card) = LoaderCard::insert(slot, input)?
+        {
+            card.apply(state)?;
+            media.push(card);
+        }
+    }
+    Ok(media)
+}
+
 impl LoaderCard {
     /// The card a host puts in `slot`: none when it is absent, an empty in-memory card when it
     /// names no image or files, else the image or files it names.
-    pub fn insert(slot: u64, card: &crate::media::CardInsert) -> Result<Option<Self>, String> {
+    fn insert(slot: u64, card: &crate::media::CardInsert) -> Result<Option<Self>, String> {
         if !card.present {
             return Ok(None);
         }

@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 3200 3200">
+  <title>OpenFugaku</title>
+  <style>
+    #outline { display: none }
+    @media (prefers-color-scheme: dark) {
+      #outline { display: inline }
+    }
+  </style>
+  <defs>
+    <clipPath id="glass">
+      <circle cx="1900" cy="1770" r="689"/>
+    </clipPath>
+    <mask id="mark" maskUnits="userSpaceOnUse" x="0" y="0" width="3200" height="3200" fill="white">
+      <path id="body" d="
+        M100 1076 Q100 956 220 956 H1214 A271 271 0 0 0 1485 685 V650
+        H2980 Q3100 650 3100 770 V2355 Q3100 2475 2980 2475
+        H220 Q100 2475 100 2355 Z"/>
+      <g id="controls">
+        <path id="dial" d="
+          M800 876 V684 A34 34 0 0 1 834 650 H1371
+          A34 34 0 0 1 1405 684 V685 A191 191 0 0 1 1214 876 Z"/>
+        <path id="lever" d="
+          M245 876 V765 Q245 731 279 731 H372
+          C480 731 446 650 554 650 H666 Q700 650 700 684 V876 Z"/>
+      </g>
+      <rect id="finder" x="2460" y="773" width="495" height="330" rx="42" fill="black"/>
+      <path id="seams" fill="none" stroke="black" stroke-width="110" d="
+        M0 1280 H3200 M100 1280 H420 Q535 1280 555 1410
+        C595 1725 800 1735 800 2055 V2500"/>
+      <g id="lens">
+        <circle cx="1900" cy="1770" r="775" fill="black"/>
+        <circle cx="1900" cy="1770" r="650" fill="white"/>
+        <path id="snowcap" fill="black" clip-path="url(#glass)" d="
+          M1212 1969 Q1510 1762 1713 1555 Q1753 1512 1819 1512 H1981
+          Q2047 1512 2087 1555 Q2290 1762 2588 1969 L2581 1989
+          Q2412 1924 2224 1843 Q2153 1818 2174 1889
+          L2189 1950 Q2214 2031 2138 1985
+          L1976 1894 Q1920 1859 1885 1899
+          L1763 2026 Q1723 2066 1692 2016
+          L1626 1904 Q1601 1854 1550 1874
+          C1459 1904 1368 1940 1220 1994 Z"/>
+      </g>
+    </mask>
+  </defs>
+  <path id="outline" fill="white" d="
+    M10 1076 C10 872 155 914 155 765 Q155 641 279 641 H352
+    C430 641 430 560 554 560 H2980 Q3190 560 3190 770
+    V2355 Q3190 2565 2980 2565 H220 Q10 2565 10 2355 Z"/>
+  <rect id="camera" fill="black" width="3200" height="3200" mask="url(#mark)"/>
+</svg>

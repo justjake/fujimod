@@ -154,6 +154,30 @@ impl Phone {
         }
     }
 
+    /// Start the shared Ethernet client when an external radio has already
+    /// completed association and any required link authentication.
+    pub fn from_association(
+        options: PhoneOptions,
+        bssid: [u8; 6],
+        aid: u16,
+    ) -> Result<Self, String> {
+        options.validate(bssid)?;
+        if !(1..=2007).contains(&aid) || bssid == [0; 6] || bssid[0] & 1 != 0 {
+            return Err("invalid Wi-Fi association".into());
+        }
+        let mut phone = Self::new(options);
+        phone.bssid = Some(bssid);
+        phone.start_dhcp(aid, 1);
+        Ok(phone)
+    }
+
+    fn start_dhcp(&mut self, aid: u16, reply_delay: u64) {
+        self.phase = Phase::Associated { aid };
+        self.dhcp = Dhcp::Discovering;
+        let discover = self.dhcp_message(DhcpMessageType::Discover, None, None);
+        self.send(DATA, discover, reply_delay);
+    }
+
     pub fn phase(&self) -> &Phase {
         &self.phase
     }
@@ -302,13 +326,7 @@ impl Phone {
             (ASSOCIATION_RESPONSE, Phase::Associating) => {
                 let status = word(26).unwrap_or(u16::MAX);
                 if status == 0 {
-                    self.phase = Phase::Associated {
-                        aid: word(28).unwrap_or(0) & 0x3fff,
-                    };
-                    // A phone asks for an address as soon as it joins.
-                    self.dhcp = Dhcp::Discovering;
-                    let discover = self.dhcp_message(DhcpMessageType::Discover, None, None);
-                    self.send(DATA, discover, reply_delay);
+                    self.start_dhcp(word(28).unwrap_or(0) & 0x3fff, reply_delay);
                 } else {
                     self.phase = Phase::Refused {
                         subtype,
@@ -407,6 +425,26 @@ impl Phone {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// Append to the configured TCP byte stream and drain all bytes received
+    /// since the last successful exchange. An empty write just reads. Once
+    /// DHCP has opened the connection, bytes can queue behind the initial
+    /// script during SYN or a closed window. Poll to deliver outgoing frames.
+    /// Each pending buffer holds at most 64 KiB. Errors drain neither side.
+    pub fn exchange(&mut self, outbound: &[u8]) -> Result<Vec<u8>, String> {
+        let (Some(options), [connection]) = (&self.options.tcp, self.connections.as_mut_slice())
+        else {
+            return Err("expected one configured phone TCP connection".into());
+        };
+        if !self.options.bridge.is_empty() {
+            return Err("phone TCP exchange cannot use a bridge".into());
+        }
+        let received = connection.exchange(options.port, outbound)?;
+        for frame in connection.flush() {
+            self.send(DATA, frame, 0);
+        }
+        Ok(received)
     }
 
     /// The phone's TCP connections.
@@ -598,5 +636,100 @@ impl Phone {
         self.sequence = (self.sequence + 1) & 0xfff;
         frame.extend_from_slice(body);
         frame
+    }
+}
+
+#[cfg(test)]
+mod exchange_tests {
+    use super::*;
+    use crate::phone_tcp::State;
+    use smoltcp::wire::TcpSeqNumber;
+
+    fn phone() -> Phone {
+        let mut phone = Phone::new(PhoneOptions {
+            address: [2, 0, 0, 0, 0, 1],
+            tcp: Some(TcpOptions {
+                port: 1234,
+                send: b"init".to_vec(),
+            }),
+            bridge: vec![],
+        });
+        assert!(phone.exchange(&[]).is_err());
+        let endpoints = Endpoints {
+            phone_mac: phone.options.address,
+            phone: [10, 0, 0, 1],
+            host_mac: [2, 0, 0, 0, 0, 2],
+            host: [10, 0, 0, 2],
+        };
+        let (connection, _) =
+            Connection::open(endpoints, 1234, FIRST_LOCAL_PORT, b"init".to_vec(), None);
+        phone.connections.push(connection);
+        phone
+    }
+
+    fn reply(phone: &mut Phone, seq: i32, data: &[u8]) -> Vec<Vec<u8>> {
+        let c = &mut phone.connections[0];
+        let mut bytes = vec![0; 20 + data.len()];
+        let mut tcp = TcpPacket::new_unchecked(&mut bytes[..]);
+        tcp.set_header_len(20);
+        tcp.set_syn(c.state() == &State::SynSent);
+        tcp.set_ack(true);
+        tcp.set_seq_number(TcpSeqNumber(seq));
+        tcp.set_ack_number(TcpSeqNumber(
+            c.fingerprint()["send_next"].as_u64().unwrap() as i32
+        ));
+        tcp.set_window_len(5);
+        tcp.payload_mut().copy_from_slice(data);
+        c.receive(
+            1234,
+            FIRST_LOCAL_PORT,
+            &TcpPacket::new_checked(bytes.as_slice()).unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn exchange_preserves_script_window_and_drain_order() {
+        let mut p = phone();
+        assert!(p.exchange(b"abc").unwrap().is_empty());
+        assert!(p.outbox.is_empty());
+        let syn_ack = reply(&mut p, 50, b"");
+        assert_eq!(&syn_ack[1][54..], b"inita");
+        let ack = reply(&mut p, 51, b"one");
+        assert_eq!(&ack[1][54..], b"bc");
+        reply(&mut p, 54, b"two");
+        assert!(p.exchange(&vec![0; 65537]).is_err());
+        assert_eq!(p.exchange(b"next").unwrap(), b"onetwo");
+        assert!(p.exchange(&[]).unwrap().is_empty());
+        assert!(p.poll(1, 1, 1, 1).is_empty());
+        let frames = p.poll(1, 1, 1, 1);
+        assert_eq!(&frames[0].1[54..], b"next");
+    }
+
+    #[test]
+    fn exchange_rejects_ambiguous_or_unusable_connections() {
+        let mut p = phone();
+        p.options.bridge.push(BridgeOptions {
+            host_port: 1,
+            camera_port: 2,
+        });
+        assert!(p.exchange(b"data").is_err());
+        p.options.bridge.clear();
+        p.connections[0].half_close();
+        assert!(p.exchange(&[]).is_err());
+        for state in ["Reset", "Closed"] {
+            let mut p = phone();
+            let mut saved = serde_json::to_value(&p.connections[0]).unwrap();
+            saved["state"] = state.into();
+            p.connections[0] = serde_json::from_value(saved).unwrap();
+            assert!(p.exchange(b"data").is_err());
+        }
+        let mut p = phone();
+        reply(&mut p, 0, b"");
+        for i in 0..65 {
+            reply(&mut p, 1 + i * 1024, &[7; 1024]);
+        }
+        assert!(p.exchange(&[]).is_err());
+        assert_eq!(p.connections[0].received().len(), 65536);
     }
 }

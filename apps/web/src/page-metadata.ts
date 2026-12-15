@@ -127,13 +127,13 @@ export function pageMetadata(path: string) {
   if (normalized === '/docs/design/')
     return {
       title: 'Design · FujiMod',
-      description: 'Prototypes of Fujimod camera screens.',
+      description: 'Interactive camera and companion app prototypes.',
       canonical: siteOrigin + normalized,
     };
   if (normalized === '/docs/design/custom-settings-editor/')
     return {
       title: 'Custom settings editor · Design · FujiMod',
-      description: 'The custom settings editor and film editor prototype.',
+      description: 'Combine recipe layers, edit film and assign controls over live view.',
       canonical: siteOrigin + normalized,
     };
   if (normalized === '/features/custom-settings-editor/')
@@ -147,6 +147,13 @@ export function pageMetadata(path: string) {
       title: 'Fujimod Playback Demo',
       description:
         'An interactive prototype of a modernized playback UI for Fujifilm cameras with grouped bursts, culling, compare, and calendar views.',
+      canonical: siteOrigin + normalized,
+    };
+  if (normalized === '/docs/design/app/')
+    return {
+      title: 'Companion app · Design · FujiMod',
+      description:
+        'Explore the iPhone companion prototype with sample cameras, photos and custom settings.',
       canonical: siteOrigin + normalized,
     };
   if (normalized === '/docs/design/kit/')

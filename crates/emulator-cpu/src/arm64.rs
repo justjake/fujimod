@@ -8,6 +8,7 @@ pub fn register(name: &str) -> Result<Register, String> {
     match name {
         "pc" => Ok(Register::Pc),
         "sp" => Ok(Register::Sp),
+        _ if name.eq_ignore_ascii_case("SP_EL3") => Ok(Register::SpEl3),
         "pstate" => Ok(Register::Pstate),
         "fpcr" => Ok(Register::Fpcr),
         "fpsr" => Ok(Register::Fpsr),
@@ -66,10 +67,11 @@ pub fn system_register(name: &str) -> Result<super::arm::SystemRegister, String>
         "CNTV_CTL_EL0" => 0xdf19,
         "CNTV_CVAL_EL0" => 0xdf1a,
         "SP_EL1" => 0xe208,
-        "SP_EL3" => 0xf208,
+        "SP_EL2" => 0xf208,
         "SPSR_EL3" => 0xf200,
         "ELR_EL3" => 0xf201,
-        "SCR_EL3" => 0xf080,
+        "SCR_EL3" => 0xf088,
+        "SCTLR_EL3" => 0xf080,
         "VBAR_EL3" => 0xf600,
         "ICC_PMR_EL1" => 0xc230,
         "ICC_IGRPEN0_EL1" => 0xc666,
@@ -621,12 +623,15 @@ mod tests {
         })
     }
     #[test]
-    fn el3_system_register_names_resolve_to_their_encodings() {
+    fn higher_level_register_names_resolve_to_distinct_banks() {
+        assert_eq!(register("SP_EL3").unwrap(), Register::SpEl3);
+        assert!(system_register("SP_EL3").is_err());
         for (name, encoding) in [
-            ("SP_EL3", 0xf208),
+            ("SP_EL2", 0xf208),
             ("SPSR_EL3", 0xf200),
             ("ELR_EL3", 0xf201),
-            ("SCR_EL3", 0xf080),
+            ("SCR_EL3", 0xf088),
+            ("SCTLR_EL3", 0xf080),
             ("VBAR_EL3", 0xf600),
         ] {
             assert_eq!(system_register(name).unwrap().encoding().unwrap(), encoding);
@@ -639,6 +644,23 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn contiguous_vector_list_fault_extents() {
+        for (word, base, bytes, access) in [
+            (0x4cdfa041, 2, 32, Access::Read),
+            (0x4c9fa041, 2, 32, Access::Write),
+            (0x0c4063ff, 31, 24, Access::Read),
+            (0x4cc32041, 2, 64, Access::Read),
+            (0x0c407000, 0, 8, Access::Read),
+        ] {
+            assert_eq!(vector_list_access(word), Some((base, bytes, access)));
+        }
+        // LD2, single-lane, nonzero Rm without post-index, reserved bit.
+        for word in [0x4c408041, 0x0d400041, 0x4c41a041, 0x4cffa041] {
+            assert_eq!(vector_list_access(word), None);
+        }
+    }
+
     #[test]
     fn indexed_and_pair() {
         let d = decode_load_store(0xf8408420, 0, registers).unwrap(); // ldr x0,[x1],#8
@@ -872,6 +894,123 @@ pub fn enter_interrupt(cpu: &dyn super::Cpu, irq: bool, fiq: bool) -> Result<boo
     cpu.write_register(Register::Pc, &vector.to_le_bytes())?;
     Ok(true)
 }
+/// Enter the AArch64 EL3 monitor for an SMC accepted by a lower AArch64
+/// exception level. The backend supplies the return address after the SMC.
+/// The guest monitor owns the service and its result, including ERET.
+pub fn enter_smc(cpu: &dyn super::Cpu, return_pc: u64, immediate: u16) -> Result<(), String> {
+    use super::{Register, arm::SystemRegister};
+    let read = |r| {
+        let mut b = [0; 8];
+        cpu.read_register(r, &mut b)?;
+        Ok::<u64, String>(u64::from_le_bytes(b))
+    };
+    let sys = |r| Register::Arm64System(SystemRegister::from_encoding(r));
+    let pstate = read(Register::Pstate)?;
+    if !matches!(pstate & 31, 4 | 5 | 8 | 9) || return_pc & 3 != 0 {
+        return Err("SMC needs an aligned AArch64 return to EL1 or EL2".into());
+    }
+    let scr = read(sys(0xf088))?;
+    // HCR_EL2.TSC traps nonsecure EL1 SMCs before SCR_EL3.SMD applies.
+    if pstate & 12 == 4 && scr & 1 != 0 && read(sys(0xe088))? & (1 << 19) != 0 {
+        return Err("SMC trapped to EL2".into());
+    }
+    if scr & (1 << 7) != 0 {
+        return Err("SMC disabled by SCR_EL3".into());
+    }
+    let vector = (read(sys(0xf600))? & !0x7ff) + 0x400;
+    // ESR_EL3.EC = 0x17, IL = 1, ISS = imm16.
+    let syndrome = 0x5e00_0000 | u64::from(immediate);
+    cpu.write_register(sys(0xf201), &return_pc.to_le_bytes())?;
+    cpu.write_register(sys(0xf200), &pstate.to_le_bytes())?;
+    cpu.write_register(sys(0xf290), &syndrome.to_le_bytes())?;
+    cpu.write_register(
+        Register::Pstate,
+        &((pstate & 0xf0000000) | 0x3cd).to_le_bytes(),
+    )?;
+    cpu.write_register(Register::Pc, &vector.to_le_bytes())
+}
+
+/// Deliver A64 SVC to the guest kernel. The instruction has retired and
+/// the kernel owns the entire service, including the return via ERET.
+/// <https://www.scs.stanford.edu/~zyedidia/arm64/svc.html>
+pub fn enter_svc(cpu: &dyn super::Cpu, return_pc: u64, immediate: u16) -> Result<(), String> {
+    let read = |r| {
+        let mut b = [0; 8];
+        cpu.read_register(r, &mut b)?;
+        Ok::<u64, String>(u64::from_le_bytes(b))
+    };
+    let sys = |r| Register::Arm64System(super::arm::SystemRegister::from_encoding(r));
+    let pstate = read(Register::Pstate)?;
+    if !matches!(pstate & 31, 0 | 4 | 5) || return_pc & 3 != 0 {
+        return Err("SVC needs an aligned AArch64 return to EL0 or EL1".into());
+    }
+    // Nonsecure EL0 general exceptions can be redirected to EL2 by HCR.TGE.
+    if pstate & 31 == 0 && read(sys(0xf088))? & 1 != 0 && read(sys(0xe088))? & (1 << 27) != 0 {
+        return Err("AArch64 SVC routing to EL2 is unsupported".into());
+    }
+    // ESR_EL1.EC = 0x15, IL = 1, ISS = imm16. FAR_EL1 is unaffected.
+    enter_el1_sync(
+        cpu,
+        pstate,
+        read(sys(0xc080))?,
+        return_pc,
+        0x5600_0000 | u64::from(immediate),
+        None,
+    )
+}
+
+/// HCR_EL2 bits that can route an undefined or trapped instruction at EL0 or
+/// EL1 to EL2: TWI..TDZ (15..=28, which includes TGE) and TRVM.
+const HCR_UNDEFINED_ROUTING: u64 = 0x5fff_8000;
+
+/// Deliver an unallocated or permanently undefined encoding (UDF) to the guest
+/// kernel: EC 0x00, and the preferred return address is the instruction itself.
+pub fn enter_undefined(cpu: &dyn super::Cpu, pc: u64) -> Result<(), String> {
+    use super::{Register, arm::SystemRegister};
+    let read = |r| {
+        let mut b = [0; 8];
+        cpu.read_register(r, &mut b)?;
+        Ok::<u64, String>(u64::from_le_bytes(b))
+    };
+    let sys = |r| Register::Arm64System(SystemRegister::from_encoding(r));
+    let pstate = read(Register::Pstate)?;
+    if !matches!(pstate & 31, 0 | 4 | 5) || pc & 3 != 0 {
+        return Err("an undefined instruction needs an aligned AArch64 EL0 or EL1 context".into());
+    }
+    let hcr = read(sys(0xe088))?;
+    if hcr & HCR_UNDEFINED_ROUTING != 0 {
+        return Err(format!(
+            "AArch64 undefined instruction routing to EL2 is unsupported (HCR_EL2 {hcr:#x})"
+        ));
+    }
+    // ESR_EL1.EC = 0x00, IL = 1. FAR_EL1 is unaffected.
+    enter_el1_sync(cpu, pstate, read(sys(0xc080))?, pc, 1 << 25, None)
+}
+
+/// Contiguous A64 LD1/ST1 multiple-structure accesses, for fault recovery
+/// only. Post-indexing changes the base after the transfer succeeds. Other
+/// structure opcodes and single-lane transfers are outside this decoder.
+/// <https://www.scs.stanford.edu/~zyedidia/arm64/ld1_advsimd_mult.html>
+fn vector_list_access(word: u32) -> Option<(u8, u64, Access)> {
+    if word & 0xbf20_0000 != 0x0c00_0000 || (word & (1 << 23) == 0 && word & 0x1f_0000 != 0) {
+        return None;
+    }
+    let registers = match (word >> 12) & 15 {
+        7 => 1,
+        10 => 2,
+        6 => 3,
+        2 => 4,
+        _ => return None,
+    };
+    let bytes = if word & (1 << 30) == 0 { 8 } else { 16 };
+    let access = if word & (1 << 22) != 0 {
+        Access::Read
+    } else {
+        Access::Write
+    };
+    Some((((word >> 5) & 31) as u8, registers * bytes, access))
+}
+
 /// Enter an EL1 synchronous abort that the engine raised for the current
 /// instruction, from EL0 or EL1. The fault status comes from this module's
 /// stage-1 walker; an abort the walker cannot explain is refused, since its
@@ -914,32 +1053,76 @@ pub fn enter_abort(cpu: &dyn super::Cpu, fetch: bool) -> Result<(), String> {
         let mut word = [0; 4];
         cpu.read_virtual(pc, Access::Fetch, &mut word)?;
         let word = u32::from_le_bytes(word);
-        let decoded = decode_load_store(word, pc, |r| {
+        let base = |r| {
             read(if r == 31 {
                 Register::Sp
             } else {
                 Register::X(r)
             })
-        })
-        .map_err(|e| format!("data abort at {pc:#x} ({word:#010x}): {e}"))?;
-        let access = if decoded.load {
-            Access::Read
-        } else {
-            Access::Write
         };
-        let mut found = None;
-        'transfers: for t in &decoded.transfers {
-            // Every byte: a transfer may cross into the faulting page.
-            for at in [t.address, t.address + t.size as u64 - 1] {
-                if let Some(fault) = state.fault(at, access, table)? {
-                    found = Some((at, fault));
-                    break 'transfers;
+        // A transfer is at most 64 bytes, and the smallest translation
+        // granule is 4 KiB. Report the first byte in the faulting page.
+        let transfer_fault =
+            |start: u64, bytes: u64, access| -> Result<Option<(u64, Fault)>, String> {
+                if let Some(fault) = state.fault(start, access, table)? {
+                    return Ok(Some((start, fault)));
+                }
+                let remaining = 4096 - (start & 4095);
+                if bytes <= remaining {
+                    return Ok(None);
+                }
+                let next = start.wrapping_add(remaining);
+                Ok(state.fault(next, access, table)?.map(|fault| (next, fault)))
+            };
+        // An exclusive can fault before it touches memory. Recover the
+        // address for the guest handler without emulating an MMIO access
+        // or changing a reservation. Aligned pairs stay on one page.
+        if let Some(op) = decode_exclusive(word)? {
+            let at = base(op.base)?;
+            let size = u64::from(op.bytes) * if op.pair { 2 } else { 1 };
+            if !at.is_multiple_of(size) {
+                return Err(format!("unaligned exclusive abort at {pc:#x} ({at:#x})"));
+            }
+            let access = if op.load { Access::Read } else { Access::Write };
+            let fault = state.fault(at, access, table)?.ok_or_else(|| {
+                format!("exclusive abort at {pc:#x} ({word:#010x}) that translates")
+            })?;
+            (at, !op.load, fault)
+        } else if word & !31 == 0xd50b_7420 {
+            // DC ZVA reports a write with ESR_EL1.CM clear.
+            // Its naturally aligned block fits in a translation granule.
+            // The operand names Xt or XZR, never SP. Recover only a fault
+            // confirmed by the page tables, leaving the store for retry.
+            let rt = (word & 31) as u8;
+            let at = if rt == 31 { 0 } else { read(Register::X(rt))? };
+            let fault = state
+                .fault(at, Access::Write, table)?
+                .ok_or_else(|| format!("DC ZVA abort at {pc:#x} ({at:#x}) that translates"))?;
+            (at, true, fault)
+        } else if let Some((rn, bytes, access)) = vector_list_access(word) {
+            let (at, fault) = transfer_fault(base(rn)?, bytes, access)?.ok_or_else(|| {
+                format!("vector list abort at {pc:#x} ({word:#010x}) that translates")
+            })?;
+            (at, access == Access::Write, fault)
+        } else {
+            let decoded = decode_load_store(word, pc, base)
+                .map_err(|e| format!("data abort at {pc:#x} ({word:#010x}): {e}"))?;
+            let access = if decoded.load {
+                Access::Read
+            } else {
+                Access::Write
+            };
+            let mut found = None;
+            for t in &decoded.transfers {
+                found = transfer_fault(t.address, u64::from(t.size), access)?;
+                if found.is_some() {
+                    break;
                 }
             }
+            let (at, fault) = found
+                .ok_or_else(|| format!("data abort at {pc:#x} ({word:#010x}) that translates"))?;
+            (at, !decoded.load, fault)
         }
-        let (at, fault) =
-            found.ok_or_else(|| format!("data abort at {pc:#x} ({word:#010x}) that translates"))?;
-        (at, !decoded.load, fault)
     };
     let same_el = (pstate >> 2) & 3 == 1;
     let class: u64 = match (fetch, same_el) {
@@ -949,14 +1132,36 @@ pub fn enter_abort(cpu: &dyn super::Cpu, fetch: bool) -> Result<(), String> {
         (false, true) => 0x25,
     };
     let syndrome = class << 26 | 1 << 25 | (write as u64) << 6 | fault.status() as u64;
-    let offset = match pstate & 15 {
+    enter_el1_sync(
+        cpu,
+        pstate,
+        state.sctlr,
+        pc,
+        syndrome,
+        Some((address, fetch)),
+    )
+}
+
+/// Shared AArch64 synchronous entry. Only aborts provide a fault address.
+fn enter_el1_sync(
+    cpu: &dyn super::Cpu,
+    pstate: u64,
+    sctlr: u64,
+    pc: u64,
+    syndrome: u64,
+    fault: Option<(u64, bool)>,
+) -> Result<(), String> {
+    let sys = |r| Register::Arm64System(super::arm::SystemRegister::from_encoding(r));
+    let offset = match pstate & 31 {
         0 => 0x400,
         4 => 0,
         5 => 0x200,
-        _ => return Err("AArch64 abort entry mode is unsupported".into()),
+        _ => return Err("AArch64 synchronous entry mode is unsupported".into()),
     };
-    let vector = read(sys(0xc600))? + offset;
-    if fetch && pc == vector {
+    let mut vbar = [0; 8];
+    cpu.read_register(sys(0xc600), &mut vbar)?;
+    let vector = (u64::from_le_bytes(vbar) & !0x7ff) + offset;
+    if matches!(fault, Some((_, true))) && pc == vector {
         // Entering would fault again at once without retiring anything: the
         // guest has no vector there.
         return Err(format!(
@@ -964,11 +1169,13 @@ pub fn enter_abort(cpu: &dyn super::Cpu, fetch: bool) -> Result<(), String> {
         ));
     }
     cpu.write_register(sys(0xc290), &syndrome.to_le_bytes())?;
-    cpu.write_register(sys(0xc300), &address.to_le_bytes())?;
+    if let Some((address, _)) = fault {
+        cpu.write_register(sys(0xc300), &address.to_le_bytes())?;
+    }
     cpu.write_register(sys(0xc201), &pc.to_le_bytes())?;
     cpu.write_register(sys(0xc200), &pstate.to_le_bytes())?;
     // PAN is set on entry unless SCTLR_EL1.SPAN keeps it.
-    let pan = if state.sctlr & (1 << 23) == 0 {
+    let pan = if sctlr & (1 << 23) == 0 {
         1 << 22
     } else {
         pstate & (1 << 22)
