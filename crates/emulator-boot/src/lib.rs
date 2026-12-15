@@ -2630,8 +2630,7 @@ fn to_rec_inner(
             if on_language_screen {
                 // A dynamic menu node carries no flat child table to verify.
                 if !menu.dynamic_menu_node {
-                    let children =
-                        u64::from(word(session, menu.menu_node + menu.children_offset)?);
+                    let children = u64::from(word(session, menu.menu_node + menu.children_offset)?);
                     for (row, language) in menu.languages.iter().enumerate() {
                         if word(session, children + row as u64 * menu.row_bytes)? != language.key {
                             return Err(
