@@ -16,6 +16,11 @@
       "line": 117
     },
     {
+      "output": "port0-pin11",
+      "line": 111,
+      "asserted_level": true
+    },
+    {
       "output": "port0-pin4",
       "line": 27,
       "core": "core4"
@@ -28,7 +33,7 @@
       "port": 9,
       "pin": 4
     },
-    "basis": "GPIO controller Input pads read their data latch while it is set (the X-H2S companion START configures pad 0.4 and the peer-ready status depends on it). Pins 0.0 and 0.1 raise INTIDs 116 and 117 (records 1 and 2 of the X-E5 1.12 table at 0x01a62c58); pin 0.4 raises companion NVIC line 27 (X-H2S companion handler 0x18d50)."
+    "basis": "GPIO controller Input pads read their data latch while it is set (the X-H2S companion START configures pad 0.4 and the peer-ready status depends on it). Pins 0.0 and 0.1 raise INTIDs 116 and 117 (records 1 and 2 of the X-E5 1.12 table at 0x01a62c58); pin 0.4 raises companion NVIC line 27 (X-H2S companion handler 0x18d50). Pin 0.11, the lens detect contact, raises INTID 111 while it is high (no lens): X-M5 1.30 record 0xad of the table at 0x01a66c60 is (111, 176, 1, 0); FUN_01503bb8 and FUN_01506258 register its handler FUN_015061ec only once a lens is powered, and the handler starts the attach poll FUN_01506258, which waits for pin 0.11 low."
   },
   "evidence": [
     {
@@ -36,6 +41,7 @@
       "firmware_ids": [
         "x100vi-131",
         "xe5-112",
+        "xm5-130",
         "xt5-431"
       ]
     }

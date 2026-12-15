@@ -9,9 +9,10 @@ same camera.
 
 The catalog declares a separately prepared USB-connected graph as
 `emulate.usb.bundle`, conventionally `runtime/<firmware-id>-usb/`. Its ABI 1
-`wasm.json` must use session construction and declare `usb: {kind: 'exr2', node}`. Optional
-`bootInputs` and `initialPositions` inside `usb` select physical contacts;
-these do not supply firmware state. Cable, endpoint geometry, IRQ wiring and
+`wasm.json` must use session construction and declare `usb: {kind: 'exr2', node}`.
+The boot holds and USB connection input come from the selected body's
+`physical_controls.boot.service` entry. Optional `usb.initialPositions` in
+the manifest overrides the catalog's device positions. Cable, endpoint geometry, IRQ wiring and
 cold media inputs belong to the prepared graph. No graph or debug setting is
 silently added at connection time. Saved media retain their settings; firmware
 that does not expose the diagnostic interface refuses connection.

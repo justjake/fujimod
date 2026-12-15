@@ -82,5 +82,11 @@
         "native_flash_offset": 10223616
       }
     ]
+  },
+  "generated_facts": {
+    "cfgdata_location": {
+      "address": 22558908,
+      "kind": "pointer"
+    }
   }
 }

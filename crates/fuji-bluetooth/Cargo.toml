@@ -1,0 +1,26 @@
+[package]
+name = "fujimod-fuji-bluetooth"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Transport-independent Fujifilm Bluetooth camera protocol"
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+sha2.workspace = true
+async-trait = "0.1"
+uuid = "1"
+thiserror = "2"
+serde_json = "1"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+[dev-dependencies]
+futures = "0.3"
+fujimod-emulator-devices.workspace = true
+fujimod-emulator-ip-arm.workspace = true

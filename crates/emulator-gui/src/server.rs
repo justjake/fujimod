@@ -446,8 +446,8 @@ impl Viewer {
             return;
         };
         let Ok(serialized) = (Event::State {
-            // A native session has no cold power-off; the firmware reads the power switch.
-            powered_on: true,
+            powered_on: !session.powered_off(),
+            powered_off: session.powered_off(),
             inputs: state.inputs,
             positions: state.positions,
         })

@@ -1,5 +1,5 @@
 //! One emulated camera, owned by its thread.
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use fujimod_camera::{
     CameraDescription, Library, Request as CameraOpenRequest, Stage, StateDir, open as open_camera,
@@ -46,7 +46,7 @@ impl OpenRequest {
 
 pub struct Camera {
     session: Session,
-    resolved: ResolvedConfiguration,
+    resolved: Arc<ResolvedConfiguration>,
     quantum: usize,
     ticks_per_second: u64,
     checkpoints: BTreeMap<String, Snapshot>,
@@ -639,6 +639,9 @@ impl Camera {
 }
 
 #[cfg(test)]
+mod pc_auto_save;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use fujimod_camera::{ExecutionPolicy, Preset};
@@ -754,11 +757,17 @@ mod tests {
 
         let mut restored = x70("stock");
         restored.camera.snapshot = Some(file.display().to_string());
-        let (restored, (summary, _)) = Camera::open(restored).unwrap();
+        let (mut restored, (summary, _)) = Camera::open(restored).unwrap();
         assert_eq!(summary["opened"]["stage"], "REC");
         assert_eq!(summary["opened"]["snapshot"], file.display().to_string());
         assert_eq!(summary["opened"]["cpu_backend"], cpu_backend);
         assert_eq!(boot::status(&restored.session).unwrap().status, "rec");
+        // A restored camera must still accept both edges of successive buttons
+        // on its saved CPU backend. Check the firmware's own menu state.
+        restored.press("menu_ok_button", 100).unwrap();
+        assert_ne!(boot::status(&restored.session).unwrap().menu_active, 0);
+        restored.press("disp_back_button", 100).unwrap();
+        assert_eq!(boot::status(&restored.session).unwrap().menu_active, 0);
         drop(restored);
 
         if dynarmic {

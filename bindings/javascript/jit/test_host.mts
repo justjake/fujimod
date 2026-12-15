@@ -25,6 +25,9 @@ const context = {
     assert.deepEqual(args, [7, 8, 0, 9]);
     return 42n;
   },
+  _uc_embedder_tci_wasm_load_aarch64: () => assert.fail('unexpected AArch64 call'),
+  _uc_embedder_tci_wasm_store_aarch64: () => assert.fail('unexpected AArch64 call'),
+  _uc_embedder_tci_wasm_call_aarch64: () => assert.fail('unexpected AArch64 call'),
   _uc_embedder_tci_wasm_store: () => assert.fail('the fixture imports only load'),
   _uc_embedder_tci_wasm_call: () => assert.fail('the fixture imports only load'),
   wasmMemory: memory,

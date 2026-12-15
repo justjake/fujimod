@@ -13,9 +13,9 @@ supplies `WasmEngine` and keeps firmware choice and saved-camera policy in
 `apps/web/src/home/controller.ts`.
 
 `EmulatorWorkspace` renders the session's viewer, inputs, card and status. Its
-slots hold frontend controls and the firmware prompt. `DevicePanel` remains the
-control layout data used by the shared renderer. Module exports point directly
-to their implementations; there is no facade or compatibility layer.
+slots hold frontend controls and the firmware prompt. `DevicePanel` is the
+control layout data used by the shared renderer. `EmulatorWorkspace` owns the
+layout editor and reports edits to the frontend through `onLayoutChange`.
 
 `src/style.css` owns shared emulator presentation. The web app's
 `src/home/site.css` adds its shell, catalog and page styles. Lucide icon

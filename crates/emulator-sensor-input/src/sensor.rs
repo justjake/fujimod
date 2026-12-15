@@ -874,6 +874,8 @@ struct State {
     /// each channel whose start bit (+4) is set.
     #[serde(default)]
     channels: BTreeMap<u64, u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unit_deadline: Option<u64>,
 }
 /// Trigger channel blocks: X-T5 4.31 programs 0x288 (0x100), 0x28c (a count),
 /// 0x290/0x294 (1) and starts the channel with 0x284 = 1, then its REC task
@@ -1102,9 +1104,24 @@ const AE_APEX: u64 = 0x4b73ff0 + 0x540;
 /// Lines of `sensor exposure:` before the log goes quiet.
 const EXPOSURE_LOG_LIMIT: u32 = 200;
 
+/// X-T5 4.32 live-view shutdown writes zero to sensor unit control
+/// (`0xff948400`) after its sensor command finishes, then polls bit 0.
+/// A zero write stops the unit and sets its acknowledgement bit. The model
+/// completes the stop in the write because the unit has no deferred stop work.
+const UNIT_CONTROL: u64 = 0x400;
+const UNIT_STOPPED: u32 = 1;
+// X-S10 3.11 writes 1 to +0x424 and +0x404 during sensor cleaning. A
+// completion on GIC 104 runs its handler, which acknowledges with +0x428 = 1
+// and restores +0x424 = 1 before shutdown continues. Use the declared command
+// latency for completion. The sensor unit's physical work is unmeasured.
+const UNIT_START: u64 = 0x404;
+const UNIT_IRQ_ENABLE: u64 = 0x424;
+const UNIT_IRQ_STATUS: u64 = 0x428;
+const UNIT_COMPLETION: u32 = 1;
+const UNIT_TOKEN: u64 = CHANNEL_TOKEN | UNIT_CONTROL;
+
 /// Sensor unit configuration block (XP5). X-H2S 7.30 programs a config block
-/// at 0x400..0x42c (writer 0x1678a00); the words are latched: a read returns
-/// the last write, and what they drive on the sensor is unknown. The same
+/// at 0x400..0x42c (writer 0x1678a00). The configuration words latch. The same
 /// firmware's table blocks at 0x440..0x47c (set 0x1675eac, reset 0x1676370)
 /// and per-unit control words at 0x480 (unit 2) and 0x4c0 (unit 3; bit 0
 /// enable, bits 16..26 a count of at most 0x400, read-modify-written by
@@ -1119,6 +1136,7 @@ pub struct Command {
     latency_ticks: u64,
     retain_unmodeled: bool,
     single_read_descriptor: bool,
+    unit_irq: Option<u32>,
     /// End (exclusive) of the window offsets that retain words when `retain_unmodeled` is set.
     retain_limit: u64,
     /// The last `sensor exposure:` line's content and the lines logged so far.
@@ -1136,6 +1154,7 @@ impl Command {
             latency_ticks,
             retain_unmodeled: false,
             single_read_descriptor: false,
+            unit_irq: None,
             retain_limit: 0x244,
             exposure_log: (String::new(), 0),
         })
@@ -1219,6 +1238,10 @@ impl Command {
         self.single_read_descriptor = true;
         self
     }
+    pub fn with_unit_irq(mut self, line: u32) -> Self {
+        self.unit_irq = Some(line);
+        self
+    }
     fn checkpoint_kind(&self) -> &'static str {
         if self.single_read_descriptor {
             "imaging-sensor-single-read"
@@ -1285,7 +1308,17 @@ impl Command {
             .deadline
             .into_iter()
             .chain(self.state.channels.values().copied())
+            .chain(self.state.unit_deadline)
             .min()
+    }
+
+    fn drive_unit_irq(&self, cx: &mut Cx<'_>) {
+        if let Some(line) = self.unit_irq {
+            cx.set_irq(
+                line,
+                self.reg(UNIT_IRQ_ENABLE) & self.reg(UNIT_IRQ_STATUS) & UNIT_COMPLETION != 0,
+            );
+        }
     }
 }
 impl Device for Command {
@@ -1435,6 +1468,35 @@ impl Device for Command {
                     self.state.registers.insert(o, value);
                 }
             }
+            UNIT_CONTROL if value == 0 => {
+                self.state.registers.insert(o, UNIT_STOPPED);
+                if self.unit_irq.is_some() {
+                    self.state.unit_deadline = None;
+                    self.state.registers.remove(&UNIT_IRQ_STATUS);
+                    self.drive_unit_irq(cx);
+                }
+            }
+            UNIT_START if self.unit_irq.is_some() && value <= 1 => {
+                if value == 1 {
+                    let Some(at) = cx.now().checked_add(self.latency_ticks) else {
+                        cx.fail("sensor unit deadline overflow");
+                        return;
+                    };
+                    self.state.unit_deadline = Some(at);
+                    cx.schedule(at, UNIT_TOKEN);
+                } else {
+                    self.state.unit_deadline = None;
+                }
+                self.state.registers.insert(o, value);
+            }
+            UNIT_IRQ_ENABLE if self.unit_irq.is_some() => {
+                self.state.registers.insert(o, value);
+                self.drive_unit_irq(cx);
+            }
+            UNIT_IRQ_STATUS if self.unit_irq.is_some() => {
+                self.state.registers.insert(o, self.reg(o) & !value);
+                self.drive_unit_irq(cx);
+            }
             _ if unit_latch(o) => {
                 self.state.registers.insert(o, value);
             }
@@ -1455,6 +1517,13 @@ impl Device for Command {
     fn advance(&mut self, cx: &mut Cx<'_>) {
         let now = cx.now();
         self.state.channels.retain(|_, at| *at > now);
+        if self.state.unit_deadline.is_some_and(|at| at <= now) {
+            self.state.unit_deadline = None;
+            self.state
+                .registers
+                .insert(UNIT_IRQ_STATUS, UNIT_COMPLETION);
+            self.drive_unit_irq(cx);
+        }
         if !self.state.deadline.is_some_and(|at| at <= cx.now()) {
             return;
         }
@@ -1509,6 +1578,9 @@ impl Device for Command {
         if state.pending.is_some() != state.deadline.is_some() {
             return Err("sensor pending/deadline disagree".into());
         }
+        if state.unit_deadline.is_some() && self.unit_irq.is_none() {
+            return Err("sensor unit completion has no interrupt line".into());
+        }
         Ok(())
     }
     fn restore_checkpoint(&mut self, saved: &Checkpoint) -> Result<(), String> {
@@ -1547,6 +1619,9 @@ impl Device for Command {
         if state.pending.is_some() != state.deadline.is_some() {
             return Err("sensor pending/deadline disagree".into());
         }
+        if state.unit_deadline.is_some() && self.unit_irq.is_none() {
+            return Err("sensor unit completion has no interrupt line".into());
+        }
         self.state = state;
         let mut sensor: SensorState = sensor;
         self.sensor.program_exposure(&mut sensor, false);
@@ -1560,6 +1635,57 @@ impl Device for Command {
 mod tests {
     use super::*;
     use fujimod_emulator_devices::test_host::recording::RecordingHost;
+
+    #[test]
+    fn a_sensor_unit_completion_waits_for_its_deadline_and_acknowledgement() {
+        let base = 0xfff6c000;
+        let build = || {
+            Command::new(base, Sensor::new(None, gates((0x59, 4))), 10)
+                .unwrap()
+                .with_unit_irq(104)
+        };
+        let mut unit = build();
+        let mut host = RecordingHost::default();
+        unit.write(
+            &mut Cx::new(&mut host, 0, 0, 0),
+            base + UNIT_IRQ_ENABLE,
+            4,
+            1,
+        );
+        unit.write(&mut Cx::new(&mut host, 0, 0, 0), base + UNIT_START, 4, 1);
+
+        let mut restored = build();
+        restored
+            .restore_checkpoint(&unit.checkpoint().unwrap())
+            .unwrap();
+        host.now = 9;
+        restored.event(&mut Cx::new(&mut host, 0, 0, 0), UNIT_TOKEN);
+        assert_eq!(
+            restored.read(&mut Cx::new(&mut host, 0, 0, 0), base + UNIT_IRQ_STATUS, 4),
+            0
+        );
+        assert!(!host.irqs.contains(&(104, true)));
+
+        host.now = 10;
+        restored.event(&mut Cx::new(&mut host, 0, 0, 0), UNIT_TOKEN);
+        assert_eq!(
+            restored.read(&mut Cx::new(&mut host, 0, 0, 0), base + UNIT_IRQ_STATUS, 4),
+            1
+        );
+        assert_eq!(host.irqs.last(), Some(&(104, true)));
+        restored.write(
+            &mut Cx::new(&mut host, 0, 0, 0),
+            base + UNIT_IRQ_STATUS,
+            4,
+            1,
+        );
+        assert_eq!(
+            restored.read(&mut Cx::new(&mut host, 0, 0, 0), base + UNIT_IRQ_STATUS, 4),
+            0
+        );
+        assert_eq!(host.irqs.last(), Some(&(104, false)));
+    }
+
     /// The register-0 bit-0 standby gate and a read gate on `read`.
     fn gates(read: (u16, u8)) -> super::super::sensor::Gates {
         super::super::sensor::Gates {
@@ -2746,6 +2872,21 @@ mod tests {
             command.write(&mut cx, 0xff948000 + o, 4, 1);
             assert!(cx.is_unmodeled(), "{o:#x} write");
         }
+    }
+
+    #[test]
+    fn stopping_the_sensor_unit_acknowledges_before_it_can_be_reconfigured() {
+        let sensor = Sensor::new(None, gates((0x51, 8)));
+        let mut command = Command::new(0xff948000, sensor, 17).unwrap();
+        let mut host = RecordingHost::default();
+        let address = 0xff948400;
+        let mut cx = Cx::new(&mut host, 1, 0, 0);
+        command.write(&mut cx, address, 4, 0);
+        assert!(cx.refusal().is_none());
+        assert_eq!(command.read(&mut cx, address, 4), 1);
+        command.write(&mut cx, address, 4, 0x10);
+        assert!(cx.refusal().is_none());
+        assert_eq!(command.read(&mut cx, address, 4), 0x10);
     }
 }
 

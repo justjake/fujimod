@@ -10,11 +10,13 @@ inputs:
   build:
     description: Set up compile caches and JavaScript and Python packages; test shards that only run built tests skip it
     default: 'true'
+outputs:
+  compiler-cache-save-key:
+    description: Archive key to populate when the Linux x64 compiler cache lacks an exact hit
+    value: ${{ steps.compiler-cache.outputs.cache-hit != 'true' && steps.compiler-cache.outputs.cache-primary-key || '' }}
 runs:
   using: composite
   steps:
-    # Every run restores and saves caches. GitHub keeps them within the
-    # repository's 10 GB, evicting the least recently used.
     # Tools come from GitHub release assets, which throttle busy runners and
     # sometimes cut a download short (a ninja "checksum mismatch"). The cache
     # restore itself can be rate limited (HTTP 429), which sends every tool back
@@ -54,19 +56,27 @@ runs:
         fi
         sudo apt-get -o Acquire::Retries=3 update
         sudo apt-get -o Acquire::Retries=3 install -y "${packages[@]}"
-    # Rust compiles go through sccache's GitHub cache backend: each entry is
-    # keyed by what that compile reads, so a change recompiles only the crates
-    # it touches, in any job. rust-cache keeps the downloaded crates.
+    # Keep individual compiler reads and writes local. Only the main Rust
+    # test build saves a bundle, shared by Linux x64 builds across runs.
     - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       if: inputs.build == 'true'
     - shell: bash
       if: inputs.build == 'true'
       run: |
         {
-          echo SCCACHE_GHA_ENABLED=true
+          echo "SCCACHE_DIR=$HOME/.cache/fujimod-sccache"
+          echo SCCACHE_CACHE_SIZE=1G
           echo RUSTC_WRAPPER=sccache
           echo CARGO_INCREMENTAL=0
         } >> "$GITHUB_ENV"
+    - name: Restore compiler cache bundle
+      id: compiler-cache
+      if: inputs.build == 'true' && runner.os == 'Linux' && runner.arch == 'X64'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ env.SCCACHE_DIR }}
+        key: sccache-disk-v1-linux-x64-${{ hashFiles('Cargo.lock', 'mise.toml') }}
+        restore-keys: sccache-disk-v1-linux-x64-
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       if: inputs.build == 'true'
       with:

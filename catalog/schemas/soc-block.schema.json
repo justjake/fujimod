@@ -1693,6 +1693,41 @@
         },
         {
           "additionalProperties": false,
+          "description": "Imaging engine whose block carries the `KB_` trace tags.",
+          "properties": {
+            "basis": {
+              "description": "Declared basis.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "evidence": {
+              "description": "Evidence for the declared timing, when it is a stand-in.",
+              "items": {
+                "$ref": "#/$defs/Evidence"
+              },
+              "type": "array"
+            },
+            "model": {
+              "const": "kb_engine",
+              "type": "string"
+            },
+            "run_ticks": {
+              "description": "Ticks for one run.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "model",
+            "run_ticks"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "Still DSP host interface.",
           "properties": {
             "basis": {
@@ -3883,6 +3918,13 @@
       "additionalProperties": false,
       "description": "One interrupt output raised by a SoC block.",
       "properties": {
+        "asserted_level": {
+          "description": "Pad level that asserts a pin output's line; absent when the line follows the active\nlevel of the body signal wired to the pad.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "core": {
           "description": "Processor core receiving a fixed route; absent when the controller selects it.",
           "type": [

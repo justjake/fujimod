@@ -1,8 +1,8 @@
 //! Read-only NOR flash-storage aperture and sparse session NOR storage. Evidence and
 //! erased-tail behavior is an explicit storage assumption.
-use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::storage_reads::StorageReads;
 use fujimod_emulator_devices::{Cx, Device};
+use fujimod_emulator_devices::{capability::FlashStore, checkpoint::Checkpoint};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -68,6 +68,16 @@ enum Stored {
     Nor(Session),
     Nand(crate::nand_storage::NandSession),
 }
+#[derive(Serialize, Deserialize)]
+enum CommittedFlash {
+    Nor {
+        base: Value,
+        pages: BTreeMap<u64, Vec<u8>>,
+    },
+    Nand(fujimod_emulator_devices::parts::nand::Changes),
+}
+const COMMITTED_FLASH: &str = "serial-flash-committed";
+
 pub struct Storage {
     image: Vec<u8>,
     pub session: Session,
@@ -310,6 +320,12 @@ impl Device for Aperture {
     fn name(&self) -> &'static str {
         "firmware-flash-storage"
     }
+    fn flash_store(&self) -> Option<&(dyn FlashStore + 'static)> {
+        Some(&self.0)
+    }
+    fn flash_store_mut(&mut self) -> Option<&mut (dyn FlashStore + 'static)> {
+        Some(&mut self.0)
+    }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, n: u8) -> u64 {
         let o = address.wrapping_sub(BASE);
         match self.0.read_device(o, n as usize) {
@@ -405,6 +421,77 @@ impl Device for Aperture {
         })
     }
 }
+
+impl FlashStore for Medium {
+    fn committed(&self) -> Result<Checkpoint, String> {
+        let data = match self {
+            Self::Nor(storage) => {
+                let storage = storage.lock().map_err(|_| "NOR storage poisoned")?;
+                let pages = storage
+                    .session
+                    .pages
+                    .keys()
+                    .map(|&page| Ok((page, storage.read(page * PAGE as u64, PAGE)?)))
+                    .collect::<Result<_, String>>()?;
+                CommittedFlash::Nor {
+                    base: fujimod_emulator_devices::state::bytes(&storage.image),
+                    pages,
+                }
+            }
+            Self::Nand(storage) => CommittedFlash::Nand(
+                storage
+                    .lock()
+                    .map_err(|_| "NAND storage poisoned")?
+                    .changes(),
+            ),
+        };
+        Checkpoint::encode(COMMITTED_FLASH, &data)
+    }
+
+    fn validate_committed(&self, saved: &Checkpoint) -> Result<(), String> {
+        self.checked_committed(saved).map(|_| ())
+    }
+
+    fn retain_committed(&mut self, saved: &Checkpoint) -> Result<(), String> {
+        match (&*self, self.checked_committed(saved)?) {
+            (Self::Nor(storage), CommittedFlash::Nor { pages, .. }) => {
+                let mut storage = storage.lock().map_err(|_| "NOR storage poisoned")?;
+                let old_pages = std::mem::replace(&mut storage.session.pages, pages);
+                let Storage { session, dirty, .. } = &mut *storage;
+                dirty.extend(old_pages.into_keys().chain(session.pages.keys().copied()));
+                Ok(())
+            }
+            (Self::Nand(storage), CommittedFlash::Nand(changes)) => storage
+                .lock()
+                .map_err(|_| "NAND storage poisoned")?
+                .retain_changes(&changes),
+            _ => Err("committed flash medium differs from the device".into()),
+        }
+    }
+}
+
+impl Medium {
+    fn checked_committed(&self, saved: &Checkpoint) -> Result<CommittedFlash, String> {
+        let data = saved.decode(COMMITTED_FLASH)?;
+        match (self, &data) {
+            (Self::Nor(storage), CommittedFlash::Nor { base, pages }) => {
+                let storage = storage.lock().map_err(|_| "NOR storage poisoned")?;
+                if *base != fujimod_emulator_devices::state::bytes(&storage.image)
+                    || pages.keys().any(|&index| index >= SIZE / PAGE as u64)
+                    || pages.values().any(|page| page.len() != PAGE)
+                {
+                    return Err("committed NOR image or page extent differs".into());
+                }
+            }
+            (Self::Nand(storage), CommittedFlash::Nand(changes)) => storage
+                .lock()
+                .map_err(|_| "NAND storage poisoned")?
+                .validate_changes(changes)?,
+            _ => return Err("committed flash medium differs from the device".into()),
+        }
+        Ok(data)
+    }
+}
 impl Aperture {
     fn validate_stored(&self, stored: &Stored) -> Result<(), String> {
         match (&self.0, stored) {
@@ -417,6 +504,28 @@ impl Aperture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cold_restore_keeps_committed_pages_and_resets_flash_commands() {
+        let mut old_storage = Storage::new(vec![0xff; 2 * PAGE]).unwrap();
+        old_storage.session.write_enable = true;
+        old_storage.program(PAGE as u64, &[0x4a, 0x5a]).unwrap();
+        old_storage.session.write_enable = true;
+        old_storage.session.program_mode = true;
+        let old = Medium::Nor(Arc::new(Mutex::new(old_storage)));
+        let saved = old.committed().unwrap();
+
+        let new_storage = Arc::new(Mutex::new(Storage::new(vec![0xff; 2 * PAGE]).unwrap()));
+        let mut fresh = Medium::Nor(new_storage.clone());
+        fresh.retain_committed(&saved).unwrap();
+        let mut flash = new_storage.lock().unwrap();
+        assert_eq!(flash.read(PAGE as u64, 2).unwrap(), [0x4a, 0x5a]);
+        assert!(!flash.session.write_enable);
+        assert!(!flash.session.program_mode);
+        assert!(flash.session.writes.is_empty());
+        assert_eq!(flash.take_dirty_pages(), vec![1]);
+    }
+
     #[test]
     fn journal_records_only_successful_guest_writes_and_survives_checkpoints() {
         let storage = Arc::new(Mutex::new(Storage::new(vec![]).unwrap()));

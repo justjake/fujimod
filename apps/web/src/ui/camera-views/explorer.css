@@ -1,0 +1,44 @@
+.camera-views {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 16px 40px;
+}
+.camera-views .camera-elevation:only-child {
+  width: min(100%, 500px);
+  margin-inline: auto;
+}
+.camera-toolbar {
+  display: flex;
+  padding: 0 0 20px;
+}
+.camera-toolbar nav {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--key);
+  border-radius: 8px;
+}
+.camera-toolbar button {
+  font: inherit;
+  cursor: pointer;
+  padding: 5px 11px;
+  background: transparent;
+  border: 0;
+  color: #c7c7cc;
+  border-radius: 6px;
+  font-size: 13px;
+}
+.camera-toolbar button[aria-pressed='true'] {
+  background: #3a3a3c;
+  color: #fff;
+  font-weight: 600;
+}
+@media (max-width: 515px) {
+  .camera-toolbar nav {
+    width: 100%;
+  }
+  .camera-toolbar nav button {
+    flex: auto;
+    padding-inline: 4px;
+  }
+}

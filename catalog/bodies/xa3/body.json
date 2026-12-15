@@ -9,5 +9,11 @@
       "id": "sd_card",
       "basis": "X-A3 specifications: one SD card slot (UHS-I)."
     }
+  ],
+  "durable_media": [
+    {
+      "kind": "card",
+      "resource": "sd"
+    }
   ]
 }

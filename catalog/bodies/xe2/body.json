@@ -781,10 +781,6 @@
               {
                 "base": 4294246444,
                 "size": 2
-              },
-              {
-                "base": 4294250540,
-                "size": 2
               }
             ],
             "model": {
@@ -793,12 +789,49 @@
                 [
                   4294246444,
                   2
-                ],
-                [
-                  4294250540,
-                  2
                 ]
               ]
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "dependencies": [],
+            "name": "sdio",
+            "windows": [
+              {
+                "base": 4294250496,
+                "size": 64
+              },
+              {
+                "base": 4294250752,
+                "size": 8
+              }
+            ],
+            "model": {
+              "kind": "sdio-host",
+              "irq": {
+                "Core": {
+                  "core": 0,
+                  "line": 79
+                }
+              },
+              "module": {
+                "firmware_bytes": 136640,
+                "mt5931": {
+                  "mac_address": [
+                    2,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
+                },
+                "protocol": "mt5931"
+              }
             }
           },
           {
@@ -911,6 +944,28 @@
             ],
             "model": {
               "kind": "face-detector",
+              "routes": "imaging_routes"
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "dependencies": [],
+            "name": "phase_detection",
+            "windows": [
+              {
+                "base": 4294066176,
+                "size": 208
+              },
+              {
+                "base": 4294070276,
+                "size": 164
+              }
+            ],
+            "model": {
+              "kind": "phase-detection",
               "routes": "imaging_routes"
             }
           },
@@ -2519,6 +2574,12 @@
           "completion_ticks": 1000,
           "reset_ticks": 2
         },
+        "phase_detection": {
+          "kind": "phase-detection",
+          "arithmetic": "aperture_sad",
+          "data_ticks": 1800,
+          "stop_ticks": 2
+        },
         "power_peripherals": {
           "kind": "power",
           "transfer_ticks": 4,
@@ -2586,6 +2647,13 @@
         },
         "sd_clocks": {
           "kind": "sdhci-clocks"
+        },
+        "sdio": {
+          "kind": "sdio-host",
+          "transfer_ticks": 100,
+          "clock_ticks": 2,
+          "rca": 4660,
+          "ram_bytes": 536870912
         },
         "serial_audio_transmitter": {
           "kind": "serial-audio-transmitter",
@@ -3612,6 +3680,16 @@
     {
       "id": "sd_card",
       "basis": "X-E2 specifications: one SD card slot (UHS-I)."
+    }
+  ],
+  "durable_media": [
+    {
+      "kind": "card",
+      "resource": "sd"
+    },
+    {
+      "kind": "nand",
+      "resource": "nand"
     }
   ],
   "control_bus_chips": [

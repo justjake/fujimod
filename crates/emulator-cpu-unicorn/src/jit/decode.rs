@@ -9,6 +9,8 @@ enum Opcode {
     Compare,
     CompareDouble,
     Branch,
+    Debit,
+    Retire,
     BranchIf,
     BranchIfDouble,
     Deposit,
@@ -46,12 +48,17 @@ impl Opcode {
             "movi_i32" => Self::Constant,
             "ld_i32" => Self::HostMemory(HostMemory::Load32),
             "ld8u_i32" => Self::HostMemory(HostMemory::Load8Unsigned),
+            "ld8s_i32" => Self::HostMemory(HostMemory::Load8Signed),
+            "ld16u_i32" => Self::HostMemory(HostMemory::Load16Unsigned),
+            "ld16s_i32" => Self::HostMemory(HostMemory::Load16Signed),
             "st_i32" => Self::HostMemory(HostMemory::Store32),
             "st16_i32" => Self::HostMemory(HostMemory::Store16),
             "st8_i32" => Self::HostMemory(HostMemory::Store8),
             "setcond_i32" => Self::Compare,
             "setcond2_i32" => Self::CompareDouble,
             "br" => Self::Branch,
+            "embedder_debit" => Self::Debit,
+            "embedder_retire" => Self::Retire,
             "brcond_i32" => Self::BranchIf,
             "brcond2_i32" => Self::BranchIfDouble,
             "deposit_i32" => Self::Deposit,
@@ -86,14 +93,16 @@ impl Opcode {
 /// The opcode-name table belongs to one target engine. Resolve it once rather
 /// than matching strings for each operation offered for compilation.
 pub struct Compiler {
+    pub(super) guest: Guest,
     opcodes: Vec<(String, Option<Opcode>)>,
 }
 impl Compiler {
-    pub fn new(names: &[impl AsRef<str>]) -> Result<Self, String> {
+    pub fn new(guest: Guest, names: &[impl AsRef<str>]) -> Result<Self, String> {
         if names.len() > 256 {
             return Err("TCG opcode table exceeds byte index".into());
         }
         Ok(Self {
+            guest,
             opcodes: names
                 .iter()
                 .map(|n| (n.as_ref().to_owned(), Opcode::named(n.as_ref())))
@@ -126,7 +135,7 @@ impl Compiler {
                 end,
                 start,
             };
-            let operation = cursor.operation(opcode)?;
+            let operation = cursor.operation(opcode, self.guest)?;
             if cursor.at != end {
                 return Err(format!("TCG operation size differs: {name}"));
             }
@@ -183,7 +192,7 @@ impl Cursor<'_> {
     fn condition(&mut self) -> Result<Condition, String> {
         Condition::from_tcg(self.byte()?)
     }
-    fn operation(&mut self, opcode: Opcode) -> Result<Operation, String> {
+    fn operation(&mut self, opcode: Opcode, guest: Guest) -> Result<Operation, String> {
         Ok(match opcode {
             Opcode::Binary(op) => Operation::Binary {
                 op,
@@ -219,6 +228,21 @@ impl Cursor<'_> {
                 condition: self.condition()?,
             },
             Opcode::Branch => Operation::Branch {
+                target: self.word()?,
+            },
+            Opcode::Retire => Operation::Retire {
+                base: self.register()?,
+                count: self.word()?,
+                offset: self.word()? as i32,
+            },
+            Opcode::Debit => Operation::Debit {
+                base: self.register()?,
+                count: self.word()?,
+                local: match self.byte()? {
+                    0 => false,
+                    1 if guest == Guest::Aarch64 => true,
+                    _ => return Err("invalid TCI private block flag".into()),
+                },
                 target: self.word()?,
             },
             Opcode::BranchIf => Operation::BranchIf {
@@ -276,7 +300,10 @@ impl Cursor<'_> {
                 } else {
                     Data::Word(self.register()?)
                 },
-                address: self.register()?,
+                address: match guest {
+                    Guest::Arm => Data::Word(self.register()?),
+                    Guest::Aarch64 => Data::Double(self.pair()?),
+                },
                 memop: self.word()?,
             },
             Opcode::Exit => {
@@ -308,8 +335,66 @@ mod tests {
     fn instruction(name: &str, payload: &[u8], start: u32) -> Result<Instruction, String> {
         let mut code = vec![0, (payload.len() + 2) as u8];
         code.extend(payload);
-        let mut decoded = Compiler::new(&[name])?.decode(&code, start)?;
+        let mut decoded = Compiler::new(Guest::Arm, &[name])?.decode(&code, start)?;
         Ok(decoded.remove(0))
+    }
+    #[test]
+    fn aarch64_memory_addresses_are_register_pairs_even_for_word_loads() {
+        let names = ["qemu_ld_i32"];
+        let arm = Compiler::new(Guest::Arm, &names).unwrap();
+        let a64 = Compiler::new(Guest::Aarch64, &names).unwrap();
+        let bytes = [0, 9, 1, 2, 3, 0x21, 0, 0, 0];
+        assert!(arm.decode(&bytes, 0).is_err());
+        let ops = a64.decode(&bytes, 0).unwrap();
+        assert_eq!(
+            ops[0].operation,
+            Operation::GuestMemory {
+                store: false,
+                data: Data::Word(r(1)),
+                address: Data::Double([r(2), r(3)]),
+                memop: 0x21,
+            }
+        );
+        assert!(a64.decode(&[0, 8, 1, 2, 0x21, 0, 0, 0], 0).is_err());
+    }
+    #[test]
+    fn retirement_count_and_signed_offset_are_independent_words() {
+        let bytes = [0, 11, 14, 4, 3, 2, 1, 0xf0, 0xff, 0xff, 0xff];
+        for guest in [Guest::Arm, Guest::Aarch64] {
+            let compiler = Compiler::new(guest, &["embedder_retire"]).unwrap();
+            let ops = compiler.decode(&bytes, 0x5000).unwrap();
+            assert_eq!(
+                ops[0].operation,
+                Operation::Retire {
+                    base: r(14),
+                    count: 0x01020304,
+                    offset: -16,
+                }
+            );
+            assert!(compiler.decode(&bytes[..10], 0x5000).is_err());
+        }
+    }
+    #[test]
+    fn budget_bytecode_limits_private_blocks_to_aarch64() {
+        let names = ["embedder_debit"];
+        let arm = Compiler::new(Guest::Arm, &names).unwrap();
+        let a64 = Compiler::new(Guest::Aarch64, &names).unwrap();
+        let mut bytes = [0, 12, 3, 4, 3, 2, 1, 1, 0x10, 0x50, 0, 0];
+        assert_eq!(
+            a64.decode(&bytes, 0x5000).unwrap()[0].operation,
+            Operation::Debit {
+                base: r(3),
+                count: 0x01020304,
+                local: true,
+                target: 0x5010
+            }
+        );
+        assert!(arm.decode(&bytes, 0x5000).is_err());
+        bytes[7] = 2;
+        assert!(a64.decode(&bytes, 0x5000).is_err());
+        bytes[7] = 0;
+        assert!(arm.decode(&bytes, 0x5000).is_ok());
+        assert!(arm.decode(&bytes[..11], 0x5000).is_err());
     }
     #[test]
     fn byte_stream_keeps_immediate_tags_and_exact_extents() {
@@ -317,7 +402,7 @@ mod tests {
             0, 7, 0, 0x78, 0x56, 0x34, 0x12, 1, 9, 1, 0, 255, 4, 3, 2, 1, 2, 10, 0, 0, 0, 0, 0, 0,
             0, 0,
         ];
-        let compiler = Compiler::new(&["movi_i32", "add_i32", "exit_tb"]).unwrap();
+        let compiler = Compiler::new(Guest::Arm, &["movi_i32", "add_i32", "exit_tb"]).unwrap();
         let ops = compiler.decode(&code, 0x2000).unwrap();
         assert_eq!(
             ops[0].operation,
@@ -360,7 +445,7 @@ mod tests {
             Operation::GuestMemory {
                 store: false,
                 data: Data::Double([r(15), r(14)]),
-                address: r(13),
+                address: Data::Word(r(13)),
                 memop: 0x12345678
             }
         );
@@ -441,6 +526,9 @@ mod tests {
         for (name, op) in [
             ("ld_i32", HostMemory::Load32),
             ("ld8u_i32", HostMemory::Load8Unsigned),
+            ("ld8s_i32", HostMemory::Load8Signed),
+            ("ld16u_i32", HostMemory::Load16Unsigned),
+            ("ld16s_i32", HostMemory::Load16Signed),
             ("st_i32", HostMemory::Store32),
             ("st16_i32", HostMemory::Store16),
             ("st8_i32", HostMemory::Store8),
@@ -525,11 +613,11 @@ mod tests {
             instruction("mb", &[], 0).unwrap().operation,
             Operation::Barrier
         );
-        assert!(Compiler::new(&vec!["mb"; 257]).is_err());
+        assert!(Compiler::new(Guest::Arm, &vec!["mb"; 257]).is_err());
     }
     #[test]
     fn refuses_unknown_extents_conditions_and_deposits() {
-        let c = Compiler::new(&["mb"]).unwrap();
+        let c = Compiler::new(Guest::Arm, &["mb"]).unwrap();
         for code in [
             &[][..],
             &[0],
@@ -544,7 +632,7 @@ mod tests {
         assert!(c.decode(&vec![0; 65537], 0).is_err());
         assert!(c.decode(&[0, 2], u32::MAX).is_err());
         assert!(
-            Compiler::new(&["unsupported"])
+            Compiler::new(Guest::Arm, &["unsupported"])
                 .unwrap()
                 .decode(&[0, 2], 0)
                 .unwrap_err()

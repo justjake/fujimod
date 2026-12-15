@@ -2,7 +2,7 @@
 //! X100VI 1.31 in USB RAW CONV./BACKUP RESTORE mode: save the slot, write the
 //! chart's image settings into it, and restore it afterward. ISO, shutter,
 //! aperture, focus mode and the self-timer are not part of a slot.
-use crate::ptp::{self, DeviceInfo, Pipe, Reader, Session};
+use fujimod_ptp::{self as ptp, DeviceInfo, Reader, Session, Transport};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -118,7 +118,7 @@ fn monochrome(film: u64) -> bool {
     matches!(film, 0x06..=0x09 | 0x0c..=0x0f)
 }
 
-async fn get<P: Pipe>(s: &mut Session<P>, code: u16) -> Result<Vec<u8>, String> {
+async fn get<T: Transport>(s: &mut Session<T>, code: u16) -> Result<Vec<u8>, String> {
     let reply = s
         .call(ptp::GET_DEVICE_PROP_VALUE, &[code.into()], None)
         .await
@@ -127,7 +127,7 @@ async fn get<P: Pipe>(s: &mut Session<P>, code: u16) -> Result<Vec<u8>, String> 
 }
 
 /// Sends `bytes` and reads them back.
-async fn put<P: Pipe>(s: &mut Session<P>, code: u16, bytes: &[u8]) -> Result<(), String> {
+async fn put<T: Transport>(s: &mut Session<T>, code: u16, bytes: &[u8]) -> Result<(), String> {
     s.call(ptp::SET_DEVICE_PROP_VALUE, &[code.into()], Some(bytes))
         .await
         .map_err(|e| format!("writing {} ({code:#06x}): {e}", name(code)))?;
@@ -142,7 +142,7 @@ async fn put<P: Pipe>(s: &mut Session<P>, code: u16, bytes: &[u8]) -> Result<(),
 }
 
 /// Writes `value` at the width the camera uses for the property.
-async fn set<P: Pipe>(s: &mut Session<P>, code: u16, value: u32) -> Result<(), String> {
+async fn set<T: Transport>(s: &mut Session<T>, code: u16, value: u32) -> Result<(), String> {
     let width = get(s, code).await?.len();
     if !matches!(width, 1 | 2 | 4) || (width < 4 && value >> (8 * width) != 0) {
         return Err(format!(
@@ -154,7 +154,7 @@ async fn set<P: Pipe>(s: &mut Session<P>, code: u16, value: u32) -> Result<(), S
 }
 
 /// Refuses anything but an X100VI 1.31 in USB RAW CONV./BACKUP RESTORE mode.
-pub async fn check<P: Pipe>(s: &mut Session<P>) -> Result<(String, String), String> {
+pub async fn check<T: Transport>(s: &mut Session<T>) -> Result<(String, String), String> {
     let reply = s
         .call(ptp::GET_DEVICE_INFO, &[], None)
         .await
@@ -175,27 +175,27 @@ pub async fn check<P: Pipe>(s: &mut Session<P>) -> Result<(String, String), Stri
     Ok((info.model, info.device_version))
 }
 
-async fn select<P: Pipe>(s: &mut Session<P>, slot: u8) -> Result<(), String> {
+async fn select<T: Transport>(s: &mut Session<T>, slot: u8) -> Result<(), String> {
     if !(1..=7).contains(&slot) {
         return Err(format!("slot C{slot}: the X100VI has C1 to C7"));
     }
     set(s, SLOT, slot.into()).await
 }
 
-async fn slot_name<P: Pipe>(s: &mut Session<P>) -> Result<String, String> {
+async fn slot_name<T: Transport>(s: &mut Session<T>) -> Result<String, String> {
     Reader::new(&get(s, NAME).await?)
         .string()
         .map_err(|e| e.to_string())
 }
 
-async fn put_name<P: Pipe>(s: &mut Session<P>, text: &str) -> Result<(), String> {
+async fn put_name<T: Transport>(s: &mut Session<T>, text: &str) -> Result<(), String> {
     let mut bytes = Vec::new();
     ptp::write_string(&mut bytes, text);
     put(s, NAME, &bytes).await
 }
 
 /// Reads slot C`slot`.
-pub async fn save<P: Pipe>(s: &mut Session<P>, slot: u8) -> Result<Saved, String> {
+pub async fn save<T: Transport>(s: &mut Session<T>, slot: u8) -> Result<Saved, String> {
     let (model, firmware) = check(s).await?;
     select(s, slot).await?;
     let mut values = BTreeMap::new();
@@ -218,8 +218,8 @@ pub async fn save<P: Pipe>(s: &mut Session<P>, slot: u8) -> Result<Saved, String
 }
 
 /// Writes the chart's settings into the slot `saved` was read from.
-pub async fn write<P: Pipe>(
-    s: &mut Session<P>,
+pub async fn write<T: Transport>(
+    s: &mut Session<T>,
     saved: &Saved,
     mut log: impl FnMut(&str),
 ) -> Result<(), String> {
@@ -238,8 +238,8 @@ pub async fn write<P: Pipe>(
 /// white balance or D range priority makes inapplicable, so COLOR and the
 /// color temperature go back while the slot still allows them, before the
 /// film and white balance; D range priority goes back last.
-pub async fn restore<P: Pipe>(
-    s: &mut Session<P>,
+pub async fn restore<T: Transport>(
+    s: &mut Session<T>,
     saved: &Saved,
     mut log: impl FnMut(&str),
 ) -> Result<(), String> {
@@ -294,6 +294,7 @@ pub fn plan(slot: u8) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::fake_camera::FakeCamera;
+    use fujimod_ptp::UsbTransport;
     use futures_lite::future::block_on;
 
     fn x100vi() -> FakeCamera {
@@ -303,8 +304,8 @@ mod tests {
         c
     }
 
-    fn session(camera: FakeCamera) -> Session<FakeCamera> {
-        block_on(Session::open(camera)).unwrap()
+    fn session(camera: FakeCamera) -> Session<UsbTransport<FakeCamera>> {
+        block_on(Session::open(UsbTransport::new(camera))).unwrap()
     }
 
     #[test]
@@ -323,7 +324,7 @@ mod tests {
         let mut log = Vec::new();
         block_on(write(&mut s, &saved, |l| log.push(l.to_owned()))).unwrap();
         assert_eq!(log.len(), CHART.len() + 1);
-        let camera = block_on(s.close()).unwrap();
+        let camera = block_on(s.close()).unwrap().into_inner();
         for (code, value, _) in CHART {
             assert_eq!(
                 unsigned(&camera.slots[4][&code]),
@@ -335,7 +336,7 @@ mod tests {
         assert_eq!(camera.slots[4][&COLOR_TEMPERATURE].len(), 4);
         let mut s = session(camera);
         block_on(restore(&mut s, &saved, |_| ())).unwrap();
-        let camera = block_on(s.close()).unwrap();
+        let camera = block_on(s.close()).unwrap().into_inner();
         assert_eq!(camera.slots[4], before);
         assert!(camera.slots[3] == FakeCamera::new(512).slots[3]);
     }

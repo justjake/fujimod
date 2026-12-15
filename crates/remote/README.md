@@ -27,8 +27,14 @@ option identities come from the installed build's menu manifest.
 
 `BoardRemote::new(session, facts, options)` borrows or owns an in-process
 `Session`. Its checked physical panel and contact acknowledgment driver must
-already be connected. Continuations use exact store/device watches and yield
-between bounded instruction windows. Checkpoints, restoring, scene input and
+already be connected. If every core supports stopping after a completed store,
+waits watch the predicate's stores and devices exactly. Otherwise (including
+Dynarmic), waits run without hooks and sample the same predicates at the
+contact driver's guest-time polling interval. The instruction window and
+absolute deadline can end either kind of wait earlier. A sampled wait can miss
+a value that changes back between samples. A button stays in its requested
+pose until the scanner acknowledges it or the operation fails. Both paths
+yield between windows. Checkpoints, restoring, scene input and
 explicit clock advancement are board-only methods. A press of a dial or ring
 whose motion has its own contacts drives its `{id}.press` actuator. A turn of
 an encoder rotates it; a turn of a control whose motion is two contacts presses

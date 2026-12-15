@@ -256,7 +256,7 @@
           "level": "low",
           "power_registers": {
             "ambient_celsius": 25,
-            "basis": "Declared virtual startup inputs for a bounded application-boot scenario. Selector 24 declares a virtual accessory status word: 0x00a5 is the retained word observed on a stock X-T30. Bits 2-4 read 0b001, so the headphone callback's predicate (status & 0x1c) == 0x0c is false (headphones absent), and bits 0-1 read 1, a class the power-source consumer accepts; the physical meaning of that class is unmeasured. Selector 27 declares the battery monitor's raw sample word as zero: the firmware reads it once per five-phase poll at 0109ad3c and stores it at 0150b692, which no main-image function reads, so any word is inert and no measured value exists. Selector 21 is the USB port detection result: the usbcont cable action 0x01ea3af4 reaches 0x01ea3954, which writes register 20 = 0xb00, reads register 21 and accepts (v & 0xfd) == 1 before it installs the FF80 command window, so the debug USB attach needs it (the X-T3 xt3-discovery profile already declares 21: 1, justjake/fujimod#357). The value is declared from the code path, not read from a controller.",
+            "basis": "Declared virtual startup inputs for a bounded application-boot scenario. Selector 24 declares a virtual accessory status word: 0x00a5 is the retained word observed on a stock X-T30. Bits 2-4 read 0b001, so the headphone callback's predicate (status & 0x1c) == 0x0c is false (headphones absent), and bits 0-1 read 1, a class the power-source consumer accepts; the physical meaning of that class is unmeasured. Selector 27 declares the battery monitor's raw sample word as zero: the firmware reads it once per five-phase poll at 0109ad3c and stores it at 0150b692, which no main-image function reads, so any word is inert and no measured value exists. Selector 21 is the USB port detection result: the usbcont cable action 0x01ea3af4 reaches 0x01ea3954, which writes register 20 = 0xb00, reads register 21 and accepts (v & 0xfd) == 1 before it installs the FF80 command window, so the debug USB attach needs it (the X-T3 xt3-discovery profile already declares 21: 1, justjake/fujimod#357). The value is declared from the code path, not read from a controller. Selector 4 declares 695, matching the X-T3 sibling (fujimod/catalog/bodies/xt3/body.json:256): above the 0xc8 = 200 threshold in FUN_0109aa4c, so UI_EVT_TO_BATTERY_END 0xA00B does not fire.",
             "chip_select": {
               "active_high": true,
               "pin": 5,
@@ -274,7 +274,7 @@
               "32": 0,
               "34": 0,
               "35": 0,
-              "4": 0,
+              "4": 695,
               "5": 0,
               "6": 0
             },

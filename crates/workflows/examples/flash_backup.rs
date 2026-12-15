@@ -132,6 +132,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     futures_lite::future::block_on(run())
 }
 
+/// Transfer bounds for one firmware: 256 bytes, or fewer where its located
+/// service setup answers shorter memory reads.
+fn firmware_limits(
+    firmware_id: &str,
+    write: NonZeroU32,
+) -> Result<Limits, Box<dyn std::error::Error>> {
+    let bytes = NonZeroU32::new(256).unwrap();
+    Ok(Limits {
+        memory: DebugMemoryLimits { read: bytes, write },
+        configuration: bytes,
+    }
+    .for_firmware(ReferenceCatalog::bundled()?.workflow(firmware_id))?)
+}
+
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let mut spare = None;
@@ -283,13 +297,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             .ok_or("FUJIMOD_FF80_MEMORY_WRITE must be 1..=256")?,
         Err(_) => NonZeroU32::new(256).unwrap(),
     };
-    let limits = Limits {
-        memory: DebugMemoryLimits {
-            read: NonZeroU32::new(256).unwrap(),
-            write,
-        },
-        configuration: NonZeroU32::new(256).unwrap(),
-    };
+    let limits = firmware_limits(&flash.firmware_id, write)?;
     let mut last = 0;
     let started = Instant::now();
     let mut progress_seconds = Vec::new();
@@ -393,6 +401,7 @@ async fn read_spare(
     request: &SpareRequest,
     output: &std::path::Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let limits = firmware_limits(&flash.firmware_id, NonZeroU32::new(256).unwrap())?;
     let connection = Connection::open(
         device,
         interface,
@@ -410,13 +419,7 @@ async fn read_spare(
         flash,
         &artifact.payload,
         image,
-        Limits {
-            memory: DebugMemoryLimits {
-                read: NonZeroU32::new(256).unwrap(),
-                write: NonZeroU32::new(256).unwrap(),
-            },
-            configuration: NonZeroU32::new(256).unwrap(),
-        },
+        limits,
         &request.reader,
         &request.offsets,
     )
@@ -462,6 +465,7 @@ async fn read_pages(
     request: &PagesRequest,
     output: &std::path::Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let limits = firmware_limits(&flash.firmware_id, NonZeroU32::new(256).unwrap())?;
     let connection = Connection::open(
         device,
         interface,
@@ -479,13 +483,7 @@ async fn read_pages(
         flash,
         &artifact.payload,
         image,
-        Limits {
-            memory: DebugMemoryLimits {
-                read: NonZeroU32::new(256).unwrap(),
-                write: NonZeroU32::new(256).unwrap(),
-            },
-            configuration: NonZeroU32::new(256).unwrap(),
-        },
+        limits,
         &request.offsets,
     )
     .await;
@@ -548,5 +546,13 @@ mod tests {
         );
         drop(sink);
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn reads_fit_the_firmware_reply() {
+        let bytes = NonZeroU32::new(256).unwrap();
+        let read = |id| firmware_limits(id, bytes).unwrap().memory.read.get();
+        assert_eq!(read("xt1-552"), 248);
+        assert_eq!(read("x70-110"), 256);
     }
 }

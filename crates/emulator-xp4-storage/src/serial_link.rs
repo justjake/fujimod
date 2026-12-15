@@ -43,6 +43,10 @@ pub trait SerialPeer: Send + Sync {
     fn timed(&self) -> Result<bool, String> {
         Ok(false)
     }
+    /// A timed word may release the external supply on its last clock edge.
+    fn supply_is_off(&self) -> Result<bool, String> {
+        Ok(false)
+    }
     /// Refuse a disagreement before reading memory or shifting the next word.
     fn verify(&self, _progress: TransferProgress) -> Result<(), String> {
         Err("timed peer verification unavailable".into())

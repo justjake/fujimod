@@ -17,6 +17,7 @@ test('development routes serve the configured release, observe edits, and refuse
   const server = createServer((request, response) =>
     middleware(request, response, () => {
       response.statusCode = 404;
+      response.setHeader('X-Next', 'yes');
       response.end();
     }),
   );
@@ -53,6 +54,14 @@ test('development routes serve the configured release, observe edits, and refuse
     const address = server.address();
     if (!address || typeof address === 'string') throw Error('Missing test server address');
     const base = `http://127.0.0.1:${address.port}`;
+    for (const path of [
+      '/releases/latest',
+      '/releases/latest/',
+      '/releases/0.2.5/',
+      '/releases/0.2.5',
+    ]) {
+      expect((await fetch(base + path + '?body=x70&body=xe2s')).headers.get('X-Next')).toBe('yes');
+    }
     const current = await fetch(`${base}/releases/current`);
     expect(current.headers.get('cache-control')).toBe('no-store');
     expect(await current.json()).toEqual({

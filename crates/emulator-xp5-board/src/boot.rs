@@ -1642,8 +1642,9 @@ fn block_window(
                     ]),
                 );
             }
-            // A pin's interrupt is wired when the body connects something to that pin; the
-            // companion core (core4) takes its pins on its own controller.
+            // A pin's interrupt is wired when the body connects something to that pin; the line
+            // is asserted at the block's declared pad level, otherwise at the signal's active
+            // level. The companion core (core4) takes its pins on its own controller.
             let mut irqs = [
                 ("input_irqs", Vec::new()),
                 ("companion_input_irqs", Vec::new()),
@@ -1683,7 +1684,10 @@ fn block_window(
                     ("port", integer(u64::from(port))),
                     ("pin", integer(u64::from(pin))),
                     ("line", integer(u64::from(interrupt.line))),
-                    ("active_high", toml::Value::Boolean(active)),
+                    (
+                        "active_high",
+                        toml::Value::Boolean(interrupt.asserted_level.unwrap_or(active)),
+                    ),
                 ]));
             }
             for (key, rows) in irqs {
@@ -2076,9 +2080,12 @@ fn block_window(
         }
         BlockDevice::Pl011 { .. } => {
             options.insert("irq".into(), integer(u64::from(irq("irq").unwrap_or(0))));
-            let mut rl78 = toml::Table::new();
-            rl78.insert("flash_bytes".into(), integer(49152));
-            options.insert("rl78".into(), toml::Value::Table(rl78));
+            // Only port 0 is wired to the RL78 programming target.
+            if block.id == "uart" {
+                let mut rl78 = toml::Table::new();
+                rl78.insert("flash_bytes".into(), integer(49152));
+                options.insert("rl78".into(), toml::Value::Table(rl78));
+            }
             "pl011"
         }
         BlockDevice::Pl022 { source_hz, .. } if panel_select(selection, block)?.is_some() => {
@@ -3048,6 +3055,11 @@ pub fn open(
     }
     validate_images(&options.processors, &options.images)?;
     options.processors.validate()?;
+    let supply = options
+        .resources
+        .power_resource
+        .clone()
+        .zip(options.resources.power.as_ref().map(|rail| rail.supply()));
     let assembly = assemble_devices_with_domains(
         options.windows,
         options.dials,
@@ -3102,7 +3114,7 @@ pub fn open(
     if let Some(scene) = options.scene.as_ref() {
         board.set_scene(scene)?;
     }
-    let session = fujimod_emulator_session::Session {
+    let mut session = fujimod_emulator_session::Session {
         definition: options.definition,
         board,
         controls: None,
@@ -3115,6 +3127,9 @@ pub fn open(
         window_action: None,
         recording_frames: Default::default(),
     };
+    if let Some((name, supply)) = supply {
+        session.resources.register_power_supply(name, supply)?;
+    }
     Ok((session, inputs))
 }
 
@@ -3150,6 +3165,9 @@ mod domain_selection_tests {
                 channel: Default::default(),
             }),
             storage: None,
+            serial_hold: None,
+            alarm_controller: None,
+            power_resource: None,
             displays: Default::default(),
             pwm: Default::default(),
             power: None,
@@ -3202,6 +3220,30 @@ mod domain_selection_tests {
             super::a53_el1_only(RunEngine::Unicorn, Mode::Strict, Interactive, true),
             super::dynarmic_a64_selected(RunEngine::Unicorn)
         );
+    }
+
+    #[test]
+    fn the_lens_detect_interrupt_is_asserted_while_no_lens_is_fitted() {
+        // The body declares the contact active low (a fitted lens pulls it down); the block
+        // asserts INTID 111 at the high level, so the removal handler sees an empty mount.
+        let resolved = ResolvedConfiguration::bundled("xm5-130").unwrap();
+        let windows = device_windows(&resolved, &super::catalog_dram(&resolved)).unwrap();
+        let gpio = windows
+            .iter()
+            .find(|window| window.kind == "gpio" && window.base == 0xff90_7000)
+            .unwrap();
+        let irqs = gpio.options["input_irqs"].as_array().unwrap();
+        let route = |port: i64, pin: i64| {
+            irqs.iter()
+                .find(|irq| {
+                    irq["port"].as_integer() == Some(port) && irq["pin"].as_integer() == Some(pin)
+                })
+                .unwrap()
+        };
+        let detect = route(0, 11);
+        assert_eq!(detect["line"].as_integer(), Some(111));
+        assert_eq!(detect["active_high"].as_bool(), Some(true));
+        assert_eq!(route(0, 0)["line"].as_integer(), Some(116));
     }
 
     #[test]

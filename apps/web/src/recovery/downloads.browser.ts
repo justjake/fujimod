@@ -5,7 +5,7 @@ import { unzipSync } from 'fflate';
 import { chromium, webkit } from 'playwright';
 import { createHash } from 'node:crypto';
 import { catalog, initialize, sdCardTools } from 'fujimod';
-import { firmwareMirrors } from '../cameras/firmware-mirrors.ts';
+import { firmwareDownloads } from '../cameras/firmware-downloads.ts';
 
 const cases: { firmwareId: string; dat: string; mirror?: boolean }[] = JSON.parse(
   process.env.FUJIMOD_RECOVERY_CASES ?? '[]',
@@ -47,7 +47,7 @@ for (const engine of engines) {
       console.log(`${engine.name()}: page loaded`);
       console.log(`${engine.name()}: selecting ${test.firmwareId}`);
       if (test.mirror) {
-        const mirror = firmwareMirrors[test.firmwareId];
+        const mirror = firmwareDownloads[test.firmwareId];
         assert.ok(mirror, `No mirror for ${test.firmwareId}`);
         await page.route('**/proxy?*', (route) => {
           assert.equal(new URL(route.request().url()).searchParams.get('url'), mirror);

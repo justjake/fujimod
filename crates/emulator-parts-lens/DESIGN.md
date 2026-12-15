@@ -7,10 +7,9 @@ XP5 PL022.
 
 ## The part
 
-`x_mount` holds the single lens model. It replaces the EXR II bounded link
-(`x_mount_link`, `x_mount_lens`) and the XP4/XP5 model (`x_mount_model`).
+`x_mount` holds the shared lens model.
 
-- Framing: the X-mount link both used: 4-byte header and acknowledgment
+- Framing: 4-byte header and acknowledgment
   frames with the 5-bit check, replies queued for the next exchange, and a
   128-byte bulk read after an identification (0x14) or extended record (0x96)
   reply.
@@ -37,6 +36,8 @@ XP5 PL022.
   X-mount third-stop scale, 1 to 22. The control sends the f-number and the
   mounted lens turns it into its stop. A stop the lens does not have refuses.
 - The ring is reachable from whichever session node hosts the lens.
+
+## Planned ring controls
 
 The focus ring joins the same path later. The zoom ring is out of scope.
 
@@ -95,12 +96,19 @@ invented lens (`"source": "invented"`) adds `identity` (model code, class
 code, serial) and its record files are generated from `identity` and
 `optics` as `*.generated.bin.zst`. One schema in `catalog/schemas` covers both.
 
-## Choosing and changing lenses
+## Choosing a lens
 
-A body's catalog names its default lens part.
+A body's catalog can name its default lens part. For an EXR II body, the
+camera description's `lens` field accepts a path to a lens part directory or
+to its description file, relative to the camera description.
+
+Python's `Board.open_camera(..., lens=...)` uses the same lens path.
+
+## Planned lens selection and changes
 
 - Python: `Board.open_camera(..., lens=...)` takes a lens part name, a path
   to a lens folder, or `None` for an empty mount; omitted, the body's default.
+
 - CLI: `--lens NAME`, `--lens PATH` or `--lens none`; omitted, the default.
   `fujimod-emulator lenses` lists the catalog's lenses.
 - While running: `board.detach_lens()` drops the detect contacts and lens
@@ -111,6 +119,10 @@ A body's catalog names its default lens part.
 
 ## Controls
 
-FujiMod builds the physical-controls panel for every run, including runs that
-start at the loader. The aperture ring is in it when a lens with a ring is
-mounted, and attaching another lens updates its stops.
+FujiMod connects the physical-controls panel at the loader and again at REC
+when the firmware's control configuration is available. The mounted lens's
+capability supplies the aperture ring positions.
+
+### Planned control updates
+
+Attaching another lens updates its stops.

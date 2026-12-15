@@ -19,7 +19,9 @@ use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::parts::pins::Pin;
 use fujimod_emulator_devices::xp5::pins::{Pins, SharedPins};
 use fujimod_emulator_devices::{Cx, Device};
-use fujimod_emulator_parts_lens::x_mount::{FixedReply, PinLevels, Port, Spec, Timing};
+use fujimod_emulator_parts_lens::x_mount::{
+    ApertureStateLayout, FixedReply, PinLevels, Port, Spec, Timing,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -144,7 +146,13 @@ pub fn build_lens(
         busy_ticks: ticks(busy_us)?,
         operation_ticks: ticks(options.operation_us)?,
     };
-    Ok(Some(Port::with_timing(spec, timing, ticks_per_second)?))
+    // X-M5 1.30 0x01685c48 and X-T5 4.31 read the stop from the reply's high byte.
+    Ok(Some(Port::with_timing(
+        spec,
+        timing,
+        ApertureStateLayout::StopByte,
+        ticks_per_second,
+    )?))
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -154,6 +162,8 @@ struct Saved {
     choice: String,
     /// Ready-low and ready-high interrupt line levels.
     asserted: [bool; 2],
+    /// Whether the lens is on the mount; a host removes and fits lenses at run time.
+    attached: bool,
 }
 
 /// The connector owns the lens-bus controller's window and drives the pads.
@@ -164,6 +174,7 @@ pub struct Connector {
     pins: SharedPins,
     transport: Box<dyn Device>,
     asserted: [bool; 2],
+    attached: bool,
 }
 struct Outputs {
     detect: bool,
@@ -188,6 +199,7 @@ impl Connector {
             pins,
             transport,
             asserted: [false; 2],
+            attached: true,
         };
         // Attached pads hold their levels from construction on, before any guest read.
         if let Some(lens) = &connector.lens {
@@ -247,9 +259,23 @@ impl Connector {
             }
         }
     }
+    /// The empty mount: detect reads high and the ready lines rest.
+    fn empty() -> Outputs {
+        Outputs {
+            detect: true,
+            sense: None,
+            ready: true,
+            lines: [false, false],
+        }
+    }
     fn connector_deadline(&self, now: u64) -> Option<u64> {
         let lens = self.lens.as_ref()?;
         let pins = self.pins.lock().unwrap();
+        if !self.attached {
+            let outputs = Self::empty();
+            return (self.pads_differ(&pins, &outputs) || outputs.lines != self.asserted)
+                .then_some(now);
+        }
         let (levels, deadline) = lens.pin_levels_and_deadline(now, self.supplies_on(&pins));
         let outputs = self.outputs(&pins, levels);
         if self.pads_differ(&pins, &outputs) || outputs.lines != self.asserted {
@@ -263,8 +289,12 @@ impl Connector {
         };
         let outputs = {
             let mut pins = self.pins.lock().unwrap();
-            let levels = lens.advance_pin_levels(cx.now(), self.supplies_on(&pins));
-            let outputs = self.outputs(&pins, levels);
+            let outputs = if self.attached {
+                let levels = lens.advance_pin_levels(cx.now(), self.supplies_on(&pins));
+                self.outputs(&pins, levels)
+            } else {
+                Self::empty()
+            };
             if self.pads_differ(&pins, &outputs) {
                 self.apply_pads(&mut pins, &outputs);
             }
@@ -291,6 +321,7 @@ impl Connector {
             options: self.options.clone(),
             choice: self.choice.clone(),
             asserted: self.asserted,
+            attached: self.attached,
         }
     }
 }
@@ -306,6 +337,16 @@ impl Device for Connector {
     fn lens_aperture_ring_mut(
         &mut self,
     ) -> Option<&mut (dyn fujimod_emulator_devices::capability::LensApertureRing + 'static)> {
+        Some(self)
+    }
+    fn lens_mount(
+        &self,
+    ) -> Option<&(dyn fujimod_emulator_devices::capability::LensMount + 'static)> {
+        Some(self)
+    }
+    fn lens_mount_mut(
+        &mut self,
+    ) -> Option<&mut (dyn fujimod_emulator_devices::capability::LensMount + 'static)> {
         Some(self)
     }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
@@ -367,7 +408,9 @@ impl Device for Connector {
     fn restore_checkpoint(&mut self, saved: &Checkpoint) -> Result<(), String> {
         self.validate_checkpoint(saved)?;
         self.transport.restore_checkpoint(&saved.children()[0])?;
-        self.asserted = saved.decode::<Saved>(self.name())?.asserted;
+        let saved = saved.decode::<Saved>(self.name())?;
+        self.asserted = saved.asserted;
+        self.attached = saved.attached;
         Ok(())
     }
     fn save(&self) -> Value {
@@ -381,6 +424,7 @@ impl Device for Connector {
                 "serving": lens.serving(),
                 "ready_high": lens.ready_high(),
                 "identification_reads": lens.identification_reads(),
+                "aperture_ring": lens.aperture_ring(),
             })
         });
         json!({"connector": self.saved(), "lens": lens, "transport": self.transport.save()})
@@ -401,6 +445,36 @@ impl fujimod_emulator_devices::capability::LensApertureRing for Connector {
             Some(lens) => lens.set_aperture_ring(f_tenths),
             None => Ok(()),
         }
+    }
+}
+
+impl fujimod_emulator_devices::capability::LensMount for Connector {
+    fn detach_lens(&mut self) -> Result<(), String> {
+        let Some(lens) = &self.lens else {
+            return Err("this run's X-mount has no lens to remove".into());
+        };
+        if !self.attached {
+            return Err("the X-mount is already empty".into());
+        }
+        // A removed lens loses its supplies and answers nothing.
+        lens.detach()?;
+        self.attached = false;
+        Ok(())
+    }
+    fn attach_lens(&mut self, part: &serde_json::Value) -> Result<(), String> {
+        let Some(lens) = &self.lens else {
+            return Err("this run's X-mount has no lens port to fit a lens on".into());
+        };
+        if self.attached {
+            return Err("remove the mounted lens before fitting another".into());
+        }
+        let description =
+            fujimod_emulator_parts_lens::x_mount::description_from_document(part.clone())?;
+        let id = description.id.clone();
+        lens.replace(Spec::invented(&description)?)?;
+        self.choice = id;
+        self.attached = true;
+        Ok(())
     }
 }
 

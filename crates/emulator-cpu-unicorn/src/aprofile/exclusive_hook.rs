@@ -72,7 +72,7 @@ unsafe extern "C" fn exclusive(data: *mut c_void, address: u64, size: usize, op:
         }
         if op == CHECK && allowed && e.exclusive_yield.get() {
             // The store completes with its block; the run ends at the next.
-            e.yield_pending.set(true);
+            e.yield_after_block();
         }
         Ok(())
     });
@@ -279,5 +279,79 @@ mod tests {
         .unwrap();
         assert_eq!(cpu.instruction_progress(), Some(7));
         assert_eq!(cpu.execution.scalar(Register::Pc).unwrap(), 0x101c);
+    }
+
+    /// Coarse block guards admit most blocks in translated code, with no
+    /// callback. A lock holder that goes on into plain code still yields at
+    /// the end of its store-exclusive's block, not at the end of its budget,
+    /// and at the same entry on the first pass over the code and on later
+    /// ones.
+    #[test]
+    fn exclusive_store_yield_ends_an_interactive_run_at_the_next_block() {
+        let memory = Memory::default();
+        let backing = Backing::aligned_zeros(4096, 4096).unwrap();
+        let raw = test_support::library()
+            .open(Model::ArmV8A, 1 << 20)
+            .unwrap();
+        let cpu = Core::new(raw, memory)
+            .unwrap()
+            .with_board_exclusives(true)
+            .unwrap();
+        cpu.map_zeroed(0x1000, 4096, 7).unwrap();
+        unsafe {
+            cpu.map_physical(
+                0x4000,
+                0x4000,
+                4096,
+                3,
+                NonNull::new(backing.as_ptr()).unwrap(),
+            )
+            .unwrap();
+        }
+        let words: [u32; 8] = [
+            0x1400_0001, // b . + 4
+            0x885f_7c20, // ldxr w0, [x1]
+            0x8802_7c23, // stxr w2, w3, [x1]: succeeds
+            0x9100_0400, // add x0, x0, #1
+            0x9100_0400, // add x0, x0, #1
+            0x1400_0001, // b . + 4: ends the store-exclusive's block
+            0x9100_0484, // count: add x4, x4, #1
+            0x17ff_ffff, // b count
+        ];
+        for (i, word) in words.iter().enumerate() {
+            cpu.write_memory(0x1000 + 4 * i as u64, &word.to_le_bytes())
+                .unwrap();
+        }
+        cpu.write_register(Register::Pstate, &0x3cdu64.to_le_bytes())
+            .unwrap();
+        cpu.write_register(Register::X(1), &0x4000u64.to_le_bytes())
+            .unwrap();
+        cpu.write_register(Register::X(3), &7u64.to_le_bytes())
+            .unwrap();
+        cpu.set_execution_policy(ExecutionPolicy::Interactive)
+            .unwrap();
+        cpu.set_exclusive_store_yield(true).unwrap();
+        for pass in ["first", "second"] {
+            cpu.write_register(Register::X(4), &0u64.to_le_bytes())
+                .unwrap();
+            cpu.run(Run {
+                begin: 0x1000,
+                until: None,
+                instructions: Some(100),
+                watchdog_us: 0,
+            })
+            .unwrap();
+            assert_eq!(cpu.instruction_progress(), Some(6), "{pass} pass");
+            assert_eq!(
+                cpu.execution.scalar(Register::Pc).unwrap(),
+                0x1018,
+                "{pass} pass"
+            );
+            assert_eq!(
+                cpu.execution.scalar(Register::X(4)).unwrap(),
+                0,
+                "{pass} pass"
+            );
+        }
     }
 }

@@ -11,6 +11,7 @@ fn durable_media_can_be_installed_before_a_continuing_epoch_runs() {
     let spec = crate::durable::Spec {
         cards: vec!["sd".into()],
         nands: vec![],
+        flash: vec![],
     };
     let saved = crate::durable::Media::capture(&source, &spec).unwrap();
     let mut cold = card_session_with_epoch(Some((9000, vec![321])));
@@ -33,6 +34,7 @@ fn durable_card_uses_the_new_hosts_allocation_limit_without_changing_saved_files
     let spec = crate::durable::Spec {
         cards: vec!["sd".into()],
         nands: vec![],
+        flash: vec![],
     };
     let saved = crate::durable::Media::capture(&source, &spec).unwrap();
     let mut cold = card_session();
@@ -103,6 +105,7 @@ fn session() -> Session {
                 unavailable: None,
                 positions: None,
                 initial: None,
+                power_on_position: None,
                 relative: None,
                 width: None,
                 height: None,
@@ -345,6 +348,7 @@ fn power_cycle_retains_card_and_packet_and_runs_no_instructions_while_off() {
                 crate::durable::Spec {
                     cards: vec!["sd".into()],
                     nands: vec![],
+                    flash: vec![],
                 },
                 Box::new(Builder),
             )

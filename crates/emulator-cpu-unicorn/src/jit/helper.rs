@@ -2,6 +2,56 @@ use super::super::{Environment, HelperKind, HelperLayout, ir::*};
 use super::{ADDRESS, ARGUMENTS, Body, DESCRIPTOR, ENTRY, WIDE};
 
 impl Body {
+    // Leave a branch condition on the stack. A missed guard enters the
+    // existing block hook with its entire budget intact. The stop check and
+    // the Thumb page and ring checks are separate translator operations.
+    pub(super) fn budget_miss(
+        &mut self,
+        base: Register,
+        count: u32,
+        local: bool,
+        layout: &HelperLayout,
+    ) {
+        self.emit(&[0x02, 0x7f]); // block (result i32)
+        self.constant(1);
+        self.reg(base);
+        self.mem(0x28, 0, layout.pause);
+        self.set(ADDRESS);
+        self.get(ADDRESS);
+        self.emit(&[0x04, 0x7f]);
+        self.get(ADDRESS);
+        self.mem(0x28, 0, 0);
+        self.emit(&[0x05]);
+        self.constant(0);
+        self.emit(&[0x0b, 0x0d, 0]); // br_if paused
+
+        self.reg(base);
+        self.mem(0x29, 0, layout.mode);
+        self.set(WIDE);
+        self.get(WIDE);
+        self.wide(2);
+        self.emit(&[0x52]); // mode != 2
+        if local {
+            self.get(WIDE);
+            self.wide(5);
+            self.emit(&[0x52, 0x71]); // && mode != 5
+        }
+        self.emit(&[0x0d, 0]);
+
+        self.reg(base);
+        self.mem(0x29, 0, layout.budget);
+        self.wide(u64::from(count));
+        self.emit(&[0x7d]); // wrapping i64.sub
+        self.set(WIDE);
+        self.get(WIDE);
+        self.wide(0);
+        self.emit(&[0x53, 0x0d, 0, 0x1a]); // br_if negative, drop miss result
+        self.reg(base);
+        self.get(WIDE);
+        self.mem(0x37, 0, layout.budget);
+        self.constant(0);
+        self.emit(&[0x0b]);
+    }
     fn typed_call(
         &mut self,
         function: u32,

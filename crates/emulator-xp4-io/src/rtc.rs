@@ -131,7 +131,32 @@ pub struct StagedClock {
     committed: bool,
     control_written: u16,
 }
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BackedClock {
+    counter: Counter,
+    control: u16,
+}
+
 impl StagedClock {
+    pub(crate) fn backed(&self) -> BackedClock {
+        BackedClock {
+            counter: self.counter.clone(),
+            control: self.control_written,
+        }
+    }
+
+    pub(crate) fn restore_backed(&mut self, backed: BackedClock) -> Result<(), String> {
+        let mut clock = Self::new(self.config.clone())?;
+        clock.committed = backed.counter.running;
+        clock.counter = backed.counter;
+        clock.control_written = backed.control;
+        clock.validate_restore(self)?;
+        *self = clock;
+        Ok(())
+    }
+
     pub fn new(config: StagedConfig) -> Result<Self, String> {
         config.validate()?;
         let control_written = config.initial_control;

@@ -232,16 +232,16 @@ test('power listeners reflect supply loss even while the physical switch remains
   const changes: boolean[] = [],
     late: boolean[] = [];
   f.engine.powerChanges((on) => changes.push(on));
-  f.reply({ type: 'state', state, supplyOn: true });
-  f.reply({ type: 'state', state, supplyOn: false });
-  f.reply({ type: 'state', state, supplyOn: false });
+  f.reply({ type: 'state', state });
+  f.reply({ type: 'state', state: { ...state, poweredOff: true } });
+  f.reply({ type: 'state', state: { ...state, poweredOff: true } });
   f.engine.powerChanges((on) => late.push(on));
   assert.deepEqual(changes, [true, false]);
   assert.deepEqual(late, [false]);
   assert.equal(state.poweredOn, true);
-  f.reply({ type: 'state', state: { ...state, poweredOn: false }, supplyOn: true });
+  f.reply({ type: 'state', state: { ...state, poweredOn: false } });
   assert.deepEqual(changes, [true, false]);
-  f.reply({ type: 'state', state, supplyOn: true });
+  f.reply({ type: 'state', state });
   assert.deepEqual(changes, [true, false, true]);
   assert.deepEqual(late, [false, true]);
   f.engine.dispose();

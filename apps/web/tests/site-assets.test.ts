@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { test } from 'vite-plus/test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { stageSite, runtimeBundleFiles } from '../scripts/stage-site.ts';
+import { stageSite, runtimeBundleFiles, flashReaderImage } from '../scripts/stage-site.ts';
 import { parseSdkDocs, sdkDocsFiles, sdkDocsPath } from '../scripts/sdk-docs.ts';
 import type { Catalog } from '../src/catalog';
 import { cameraApi, validateRuntimeApi } from '../scripts/runtime-api';
@@ -25,6 +26,15 @@ test('runtime API validation distinguishes static methods and rejects missing bo
     'function factory() { const Camera = class Camera { static fromPrepared() {} releaseBootInputs() {} }; }',
     declarations,
   );
+});
+
+test('flash reader image names are validated and metadata-only readers have none', () => {
+  assert.equal(flashReaderImage({ image: 'flash-reader.bin' }), 'flash-reader.bin');
+  assert.equal(flashReaderImage({ payload: {} }), null);
+  assert.equal(flashReaderImage({ image: null }), null);
+  assert.throws(() => flashReaderImage({ image: '../escape.bin' }), /invalid image filename/);
+  assert.throws(() => flashReaderImage({ image: 4 }), /invalid image filename/);
+  assert.throws(() => flashReaderImage(null), /not an object/);
 });
 
 test('local preparation gates qualification and stages complete runtime bundles', async () => {
@@ -97,9 +107,21 @@ test('local preparation gates qualification and stages complete runtime bundles'
     await mkdir(join(runtime, 'test-100/licenses'));
     await writeFile(join(runtime, 'test-100/licenses/COPYING.txt'), 'license');
     catalog.firmwares[0].service_workflow = 'runtime/test-100/service-workflow.generated.json';
+    catalog.firmwares[0].flash_reader = 'runtime/test-100/flash-reader.json';
     await writeFile(join(runtime, 'catalog.json'), JSON.stringify(catalog));
     await assert.rejects(stageSite(inputs, destination), /service-workflow.generated.json/);
     await writeFile(join(runtime, 'test-100/service-workflow.generated.json'), '{"schema":1}');
+    await assert.rejects(stageSite(inputs, destination), /flash-reader.json/);
+    const readerBytes = 'reader';
+    const readerMetadata = JSON.stringify({
+      payload: { sha256: createHash('sha256').update(readerBytes).digest('hex') },
+      image: 'flash-reader.bin',
+    });
+    await writeFile(join(runtime, 'test-100/flash-reader.json'), readerMetadata);
+    await assert.rejects(stageSite(inputs, destination), /flash-reader.bin/);
+    await writeFile(join(runtime, 'test-100/flash-reader.bin'), 'wrong');
+    await assert.rejects(stageSite(inputs, destination), /differs from its declared hash/);
+    await writeFile(join(runtime, 'test-100/flash-reader.bin'), readerBytes);
     await assert.rejects(stageSite(inputs, destination), /media.json/);
     catalog.firmwares.push({
       id: 'physical-100',
@@ -111,12 +133,14 @@ test('local preparation gates qualification and stages complete runtime bundles'
       release_date: '',
       download_url: 'https://example.org/physical',
       service_workflow: 'runtime/physical-100/service-workflow.generated.json',
+      flash_reader: 'runtime/physical-100/flash-reader.json',
     });
     await mkdir(join(runtime, 'physical-100'));
     await writeFile(
       join(runtime, 'physical-100/service-workflow.generated.json'),
       '{"schema":1,"physical":true}',
     );
+    await writeFile(join(runtime, 'physical-100/flash-reader.json'), '{"payload":{"schema":1}}');
     await writeFile(join(runtime, 'catalog.json'), JSON.stringify(catalog));
     const prepared = {
       document: 'document.json',
@@ -184,7 +208,10 @@ test('local preparation gates qualification and stages complete runtime bundles'
       [`${sdkDocsPath}/group/rows/preview-aurora-dark.webp`, 'group/rows/preview-aurora-dark.webp'],
       ['runtime/sbom-components.json', '[]'],
       ['runtime/test-100/service-workflow.generated.json', '{"schema":1}'],
+      ['runtime/test-100/flash-reader.json', readerMetadata],
+      ['runtime/test-100/flash-reader.bin', readerBytes],
       ['runtime/physical-100/service-workflow.generated.json', '{"schema":1,"physical":true}'],
+      ['runtime/physical-100/flash-reader.json', '{"payload":{"schema":1}}'],
       ['runtime/test-100/licenses/COPYING.txt', 'license'],
       ['runtime/test-100-usb/licenses/COPYING.txt', 'usb licenses/COPYING.txt'],
     ])
@@ -205,6 +232,11 @@ test('local preparation gates qualification and stages complete runtime bundles'
     const manifest = JSON.parse(await readFile(join(destination, 'site-assets.json'), 'utf8')) as {
       files: { path: string }[];
     };
+    assert.ok(manifest.files.some((file) => file.path === 'runtime/test-100/flash-reader.json'));
+    assert.ok(manifest.files.some((file) => file.path === 'runtime/test-100/flash-reader.bin'));
+    assert.ok(
+      manifest.files.some((file) => file.path === 'runtime/physical-100/flash-reader.json'),
+    );
     assert.ok(
       manifest.files.some(
         (file) => file.path === 'runtime/test-100/service-workflow.generated.json',

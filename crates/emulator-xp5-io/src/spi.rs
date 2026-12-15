@@ -3,6 +3,7 @@
 use fujimod_emulator_devices::bus::FastReadWord;
 use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::xp5::pins::SharedPins;
+use fujimod_emulator_devices::xp5::power_rail::PowerRail;
 use fujimod_emulator_devices::{Cx, Device};
 use fujimod_emulator_parts_io::serial::{Endpoint, Frame};
 use serde::{Deserialize, Serialize};
@@ -271,6 +272,7 @@ pub struct Spi {
     pins: SharedPins,
     source_hz: u64,
     attachments: Vec<Attachment>,
+    power: Option<PowerRail>,
     /// Guest tick of the shifting word's last clock edge, 0 when idle. It
     /// publishes the status register's busy interval: until that edge the
     /// status reads busy whatever the guest does, so an interactive CPU may
@@ -329,8 +331,14 @@ impl Spi {
             pins,
             source_hz,
             attachments,
+            power: None,
             shifting_until: Arc::new(AtomicU64::new(0)),
         })
+    }
+
+    pub fn with_power_rail(mut self, power: PowerRail) -> Self {
+        self.power = Some(power);
+        self
     }
     /// Drive external input bits of the one attached part named `part` (an
     /// external line into that part, not a serial transfer).
@@ -605,6 +613,17 @@ impl Device for Spi {
         self.state.pending = None;
         self.state.rx = Some(reply);
         self.publish();
+        if let Some(power) = &self.power {
+            match power.finish_serial_transfer(p.at) {
+                Ok(false) => {}
+                Ok(true) => {
+                    if let Err(error) = cx.power_off() {
+                        cx.fail(error);
+                    }
+                }
+                Err(error) => cx.fail(error),
+            }
+        }
     }
     fn next_deadline(&self, _: u64) -> Option<u64> {
         self.state.pending.as_ref().map(|p| p.at)

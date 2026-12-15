@@ -8,6 +8,11 @@ declare const __FUJIMOD_RELEASE_DATA__: SiteReleaseData;
 const [releases, setReleases] = createSignal<SiteReleaseData>(__FUJIMOD_RELEASE_DATA__);
 export const releaseData = releases;
 
+export function releaseHistory() {
+  const { current, past } = releaseData();
+  return current ? [current, ...past] : past;
+}
+
 let loading: Promise<void> | undefined;
 
 /** Read `/releases/list` once per page load. Any failure keeps the releases

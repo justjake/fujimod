@@ -75,3 +75,28 @@ fn a_fresh_engine_of_each_architecture_opens_after_both_closed() {
     assert_eq!(reg32(&arm, arm::CORE[0]), 7);
     assert_eq!(reg64(&aarch64, Register::X(0)), 7);
 }
+
+#[test]
+fn aarch64_preserves_both_halves_of_guest_addresses_and_data() {
+    let library = test_support::library();
+    // str x2, [x3] then ldr x4, [x3]. On wasm32 both the guest address and
+    // the payload are lowered to register pairs. Alias the low word to code
+    // so a truncated address cannot pass via a matching truncated reload.
+    let code = [0xf900_0062, 0xf940_0064];
+    let cpu = engine(&library, Model::ArmV8A, &code);
+    let address = 0x1_0000_1000u64;
+    let value = 0x1234_5678_90ab_cdefu64;
+    cpu.map_zeroed(address, 0x1000, 7).unwrap();
+    cpu.write_register(Register::X(3), &address.to_le_bytes())
+        .unwrap();
+    cpu.write_register(Register::X(2), &value.to_le_bytes())
+        .unwrap();
+    step(&cpu, 0x1000);
+    step(&cpu, 0x1004);
+    assert_eq!(reg64(&cpu, Register::X(4)), value);
+    let mut bytes = [0; 8];
+    cpu.read_memory(address, &mut bytes).unwrap();
+    assert_eq!(bytes, value.to_le_bytes());
+    cpu.read_memory(0x1000, &mut bytes).unwrap();
+    assert_eq!(bytes.as_slice(), words(&code));
+}

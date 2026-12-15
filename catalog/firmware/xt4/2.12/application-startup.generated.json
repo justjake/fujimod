@@ -55,6 +55,27 @@
       "encoding": "method4"
     },
     {
+      "address": 14811136,
+      "size": 1024,
+      "sha256": "41ca21d9445075090441de329567b9fa459f9be4ccf54b7e51ad0637884d8d3e",
+      "dat_offset": 1311348,
+      "encoding": "raw"
+    },
+    {
+      "address": 14812160,
+      "size": 147552,
+      "sha256": "3ce0ffd3971f9aca07f7f59c7883ca36226d5e4d33894850951ce111157c1473",
+      "dat_offset": 1442420,
+      "encoding": "raw"
+    },
+    {
+      "address": 15860736,
+      "size": 147552,
+      "sha256": "e723030fed6140d01e93fed6d252610ebd83e9c1240cca70424a878b08de94cf",
+      "dat_offset": 1966708,
+      "encoding": "raw"
+    },
+    {
       "address": 60264448,
       "size": 10240000,
       "sha256": "6c8d7b8b0a37df8c2b636c504c07a80318243b313d5bf435e2c39ef3f56e9f80",
@@ -74,20 +95,6 @@
       "sha256": "748de5756e3114a56ce6baeb86fd321e3ff2a036dd882a654d53c96534f8f844",
       "dat_offset": 31064692,
       "encoding": "raw"
-    },
-    {
-      "address": 14812160,
-      "size": 147552,
-      "sha256": "3ce0ffd3971f9aca07f7f59c7883ca36226d5e4d33894850951ce111157c1473",
-      "dat_offset": 1442420,
-      "encoding": "raw"
-    },
-    {
-      "address": 15860736,
-      "size": 147552,
-      "sha256": "e723030fed6140d01e93fed6d252610ebd83e9c1240cca70424a878b08de94cf",
-      "dat_offset": 1966708,
-      "encoding": "raw"
     }
   ],
   "loader_handoff": {
@@ -97,11 +104,11 @@
     "words": [
       {
         "offset": 0,
-        "value": 30035
+        "value": 5463
       },
       {
         "offset": 4,
-        "value": 16440
+        "value": 16388
       },
       {
         "offset": 8,
@@ -121,11 +128,11 @@
       },
       {
         "offset": 28,
-        "value": 30712
+        "value": 32760
       },
       {
         "offset": 32,
-        "value": 1137
+        "value": 1136
       },
       {
         "offset": 36,
@@ -133,7 +140,7 @@
       },
       {
         "offset": 40,
-        "value": 24064
+        "value": 24320
       },
       {
         "offset": 44,
@@ -146,6 +153,10 @@
       {
         "offset": 52,
         "value": 1440
+      },
+      {
+        "offset": 56,
+        "value": 8
       },
       {
         "offset": 60,
@@ -172,7 +183,7 @@
         "value": 44
       }
     ],
-    "sha256": "04263603a816aabdacd98f76fb093c29a22dbc0760f0fb0059b2e94ee293b7c6"
+    "sha256": "f3358be36c6ff0e806d7a610e605f044be485cb2ec45485ffb1af1c9d8f2021e"
   },
   "flash": {
     "dat_offset": 628,

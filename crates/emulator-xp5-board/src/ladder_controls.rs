@@ -11,7 +11,7 @@
 //! The catalog's physical-controls schema has no field yet for contact sets
 //! (two keys on one wire, or a key with a latched position), position-dial
 //! bands, pad diagonals, command-dial wiring, push pads or switch bits. For a
-//! body whose decode establishes them, [`extension`] adds them from the
+//! body whose decode establishes them, `extension` adds them from the
 //! board's own table below.
 
 use crate::{keys::Key, ladders};
@@ -96,6 +96,7 @@ pub fn ladders(resolved: &ResolvedConfiguration) -> Result<Option<ladders::Optio
     let mut options = ladders::Options {
         ladders,
         dials: Vec::new(),
+        coded_dials: Vec::new(),
         switches: Vec::new(),
         rear_dial: None,
         front_dial: None,
@@ -233,15 +234,38 @@ tags 0x36a0..0x36cf (low at the row's lower tag, high at its upper tag), dumped 
 Labels follow the rows' UI events 12292 (AUTO), 12298 (P), 12299 (S), 12300 (A), 12302 (M), 12308 to 12310 \
 (C1 to C3), 12311 (C4), 12318 (FILTER) and 12304 (F); Vlog (event 12305) is assigned by elimination, as on the X-S20.";
 
+const XM5_FILM: &str = "X-M5 1.30 scanner rows 20 to 31 (physical keys 27 to 38, kind 5) share the callback \
+ui_sample_film_selector 0x151738c: it reads ADC channels 5, 6, 8 and 9 and compares each with factory tag 0x3834 \
+(2048) plus or minus half of tag 0x38d0 (1024), the threshold falling on the side of the channel's level at the \
+current position, so a channel reads high above 2560 and low below 1536. The twelve-entry table 0x1af5560 gives \
+each physical key's four levels (bytes +4..+7, channels 5, 6, 8, 9) in their order around the dial; a key is \
+accepted at once from a neighbor in the table and otherwise after tag 0x3805 (100) samples, and debounced over \
+tag byte 0x3804 (2) samples. Labels follow the rows' UI events 20540 + k for the k-th film of the owner's manual \
+(PROVIA/STANDARD at 20540 to C at 20551), checked on the REC screen in the emulator. The channels read 0 (low) and \
+4095 (high), the ADC's rails, outside both thresholds. The firmware's selector state starts at physical key 34 \
+(PROVIA/STANDARD, all four low), the body's power-on pose.";
+
 /// The X-M5's Q key is a push contact on a GPIO pad (its scanner row has a pin
-/// source, not an ADC channel or a callback); its mode dial is twelve bands on ADC 7.
+/// source, not an ADC channel or a callback); its mode dial is twelve bands on ADC 7 and
+/// its film simulation dial a four-channel code on ADC 5, 6, 8 and 9.
 fn xm5_extension(options: &mut ladders::Options, initial_mode: u16) -> Result<(), String> {
-    options.gpio_keys = vec![ladders::GpioKey {
-        key: Key::Quick,
-        pin: Pin { port: 0, pin: 13 },
-        active_high: false,
-        basis: XM5_GPIO.into(),
-    }];
+    options.gpio_keys = vec![
+        ladders::GpioKey {
+            key: Key::Quick,
+            pin: Pin { port: 0, pin: 13 },
+            active_high: false,
+            basis: XM5_GPIO.into(),
+        },
+        ladders::GpioKey {
+            key: Key::FrontPush,
+            pin: Pin { port: 0, pin: 14 },
+            active_high: false,
+            basis: "X-M5 1.30 scanner row 46 (physical 0x51, CMD2_PUSH, callback 0x1517354) reads \
+GPIO pin word 0x0e (0.14) while encoder record 2 is idle; a strict boot delivered physical 81 pressed \
+when 0.14 went low and released when it went high."
+                .into(),
+        },
+    ];
     let mut mode = positions(&[
         ("AUTO", &[], 100, 460, false),
         ("P", &[], 461, 767, false),
@@ -270,6 +294,71 @@ fn xm5_extension(options: &mut ladders::Options, initial_mode: u16) -> Result<()
         positions: mode,
         basis: XM5_DIAL.into(),
     });
+    let film = [
+        ("PROVIA/STANDARD", [false, false, false, false]),
+        ("C", [false, true, false, false]),
+        ("FS3", [true, true, false, true]),
+        ("FS2", [false, true, true, false]),
+        ("FS1", [false, false, true, false]),
+        ("ACROS", [true, false, true, false]),
+        ("NOSTALGIC Neg.", [false, true, false, true]),
+        ("CLASSIC Neg.", [false, false, false, true]),
+        ("REALA ACE", [false, false, true, true]),
+        ("CLASSIC CHROME", [true, true, false, false]),
+        ("ASTIA/SOFT", [true, false, false, false]),
+        ("Velvia/VIVID", [true, false, true, true]),
+    ];
+    options.coded_dials.push(ladders::CodedDial {
+        name: "film".into(),
+        aliases: vec!["film_simulation_dial".into()],
+        channels: vec![5, 6, 8, 9],
+        low: 0,
+        high: 4095,
+        positions: film
+            .iter()
+            .map(|(label, levels)| ladders::CodedPosition {
+                label: (*label).into(),
+                aliases: Vec::new(),
+                levels: levels.to_vec(),
+            })
+            .collect(),
+        basis: XM5_FILM.into(),
+    });
+    // The command dials are the encoder scanner's (FUN_0151a064, three 0x28-byte entries at
+    // 0x1e25f88, count 0x1af5840): two sample a Gray pair on GPIO pin words 9 and 10 (port 0,
+    // pins 9 and 10, sampler mode 0 of FUN_0151ac30) for physical 0x4f and 0x50 (events 71 and
+    // 70, beside CMD2_PUSH at 69): the front dial. The third reads ADC 13 in sixteen bands
+    // (100..351 up to 3686..4095, FUN_0151aec0) for physical 0x66 and 0x67 (events 38 and 39),
+    // the layout of the X-S20's ADC wheels: the rear dial.
+    options.front_dial = Some(ladders::QuadratureDial {
+        outputs: ladders::QuadratureOutputs::Gpio {
+            pins: [Pin { port: 0, pin: 9 }, Pin { port: 0, pin: 10 }],
+        },
+        rest_phase: 3,
+        edge_period_ms: 50,
+        edges_per_step: 4,
+        basis: "X-M5 1.30 encoder entries 0x1e25f88 and 0x1e25fb0 (descriptor 0x1e25d30, sampler mode \
+0): phase = level(0.9) << 1 | level(0.10) from pin words 9 and 10 at 0x1e25db8, scanned every 1.5 ms. \
+The descriptor's callback 0x151b2d8 steps a state machine (handlers at 0x1e25f60) that reports \
+through 0x15195d0 on reaching phase 0: on a strict boot, 3, 2, 0, 1, 3 at 50 ms per edge gave \
+physical 0x4f and 3, 1, 0, 2, 3 gave 0x50, once each, so a detent is one Gray cycle back to rest."
+            .into(),
+    });
+    options.rear_dial = Some(ladders::CommandDial::Quadrature(ladders::QuadratureDial {
+        outputs: ladders::QuadratureOutputs::Wheel {
+            channel: 13,
+            low: 240,
+            high: 4080,
+            detent: 240,
+        },
+        rest_phase: 3,
+        edge_period_ms: 40,
+        edges_per_step: -1,
+        basis: "X-M5 1.30 encoder record 1 (0x1e25fd8, descriptor 0x1e25dc0, mode 1): ADC 13 in \
+sixteen bands (table at 0x1e25e20: 100..351, 352..585, .. 3421..3685, 3686..4095), reporting \
+physical 0x66 and 0x67 (events 38 and 39); levels 240 + 240k fall in band k."
+            .into(),
+    }));
     Ok(())
 }
 
@@ -629,10 +718,14 @@ count, bit 3 sign, emitting CMD_RIGHT (physical 0x6b) and CMD_LEFT (0x6a)."
         },
         rest_phase: 3,
         edge_period_ms: 2,
-        edges_per_step: 1,
+        // One detent is the full cycle from rest back to rest. The firmware posts one key per
+        // cycle, on reaching phase 0: single edges posted a key only every fourth step and
+        // left the dial resting off phase 3.
+        edges_per_step: 4,
         basis:
             "Sampler 0x152835c: phase = level(0.9) << 1 | level(0.10), idle 3; transition table \
-0x1e04150 steps 3, 2, 0, 1, 3 for CMD2_R (physical 0x51) and 3, 1, 0, 2, 3 for CMD2_L (0x50)."
+0x1e04150. On a strict boot the cycle 3, 2, 0, 1, 3 reached the key handler once, as physical \
+0x50 on reaching phase 0, and 3, 1, 0, 2, 3 once as 0x51 (0x1528c30 -> 0x1526c90)."
                 .into(),
     });
     options.gpio_keys = vec![
@@ -1291,8 +1384,15 @@ fn extension_ids(
 ) {
     match body {
         "xm5" => (
-            &[(Key::Quick, "quick_menu_button", "Q (quick menu) button")],
-            &[("mode", "mode_dial")],
+            &[
+                (Key::Quick, "quick_menu_button", "Q (quick menu) button"),
+                (
+                    Key::FrontPush,
+                    "front_command_dial.push",
+                    "Front command dial press",
+                ),
+            ],
+            &[("mode", "mode_dial"), ("film", "film_simulation_dial")],
         ),
         "xs20" => (
             &[
@@ -1561,14 +1661,51 @@ pub fn panel_names(resolved: &ResolvedConfiguration) -> Result<crate::panel::Nam
         Some(names) => proximity_target(resolved)?.map(|target| (names, target)),
         None => None,
     };
+    let lens_aperture_ring = lens_ring(&controls, &positions);
     Ok(crate::panel::Names {
         keys,
         positions,
         shutter,
         eye_sensor,
+        lens_aperture_ring,
         rear_dial: dial("rear_command_dial")?,
         front_dial: dial("front_command_dial")?,
         fn_dial: dial("fn_dial")?,
+    })
+}
+
+/// The ring whose catalog positions set a mounted lens's aperture ring, unless a body dial
+/// already owns that control.
+fn lens_ring(
+    controls: &PhysicalControls,
+    dials: &std::collections::BTreeMap<String, (String, String)>,
+) -> Option<crate::panel::LensRing> {
+    use fujimod_catalog_controls::{ControlBehavior, ControlMotion, InputBinding};
+    controls.controls.iter().find_map(|(id, control)| {
+        let Some(ControlBehavior::Ring {
+            motion: ControlMotion::Positions { positions },
+            ..
+        }) = &control.behavior
+        else {
+            return None;
+        };
+        let bound: Vec<(String, u16)> = positions
+            .iter()
+            .filter_map(|position| match &position.key {
+                Some(InputBinding::LensApertureRing { value }) => {
+                    Some((position.id.clone(), *value))
+                }
+                _ => None,
+            })
+            .collect();
+        (!bound.is_empty() && !dials.values().any(|(owner, _)| owner == id)).then(|| {
+            crate::panel::LensRing {
+                id: id.clone(),
+                label: control.name.clone(),
+                positions: bound,
+                node: None,
+            }
+        })
     })
 }
 
@@ -1924,12 +2061,35 @@ mod tests {
         assert_eq!(rung(Key::StickLeft), (2102, 2325, 2213));
         assert_eq!(rung(Key::StickRight), (2618, 3066, 2842));
         assert_eq!(rung(Key::StickUp), (3067, 3750, 3408));
+        assert_eq!(rung(Key::StickPush), (0, 788, 394));
         let pins: Vec<_> = options
             .gpio_keys
             .iter()
             .map(|gpio| (gpio.key, gpio.pin.port, gpio.pin.pin, gpio.active_high))
             .collect();
-        assert_eq!(pins, [(Key::Quick, 0, 13, false)]);
+        assert_eq!(
+            pins,
+            [(Key::Quick, 0, 13, false), (Key::FrontPush, 0, 14, false)]
+        );
+        // The film simulation dial: a four-channel code on ADC 5, 6, 8 and 9,
+        // twelve distinct codes in their order around the dial; the run's
+        // power-on samples (all low) read PROVIA/STANDARD.
+        let film = &options.coded_dials[0];
+        assert_eq!(
+            (film.name.as_str(), film.aliases.as_slice()),
+            ("film", &["film_simulation_dial".to_owned()][..])
+        );
+        assert_eq!(film.channels, [5, 6, 8, 9]);
+        assert_eq!(film.positions.len(), 12);
+        let codes: std::collections::BTreeSet<_> =
+            film.positions.iter().map(|p| p.levels.clone()).collect();
+        assert_eq!(codes.len(), 12);
+        let mut resolved = ResolvedConfiguration::bundled("xm5-130").unwrap();
+        let run = inputs(&mut resolved);
+        let adc: Vec<u16> = (0..15)
+            .map(|channel| adc_sample(run, channel).unwrap())
+            .collect();
+        assert_eq!(film.position_at(&adc).unwrap().label, "PROVIA/STANDARD");
         // The mode dial: twelve bands on ADC 7 that tile 100..=4095; the run's
         // sample of 4095 holds the last one.
         let mode = options
@@ -1969,6 +2129,38 @@ mod tests {
             [Pin { port: 0, pin: 0 }, Pin { port: 0, pin: 1 }]
         );
         assert_eq!(names.positions["mode"].0, "mode_dial");
+        assert_eq!(names.positions["film"].0, "film_simulation_dial");
+    }
+
+    #[test]
+    fn coded_dials_refuse_repeated_codes_and_shared_channels() {
+        let options = ladders(&ResolvedConfiguration::bundled("xm5-130").unwrap())
+            .unwrap()
+            .unwrap();
+        let mut repeated = options.clone();
+        repeated.coded_dials[0].positions[1].levels = vec![false; 4];
+        assert!(
+            repeated
+                .validate()
+                .unwrap_err()
+                .contains("a code of its own")
+        );
+        let mut shared = options.clone();
+        shared.coded_dials[0].channels[0] = 2;
+        assert!(
+            shared
+                .validate()
+                .unwrap_err()
+                .contains("already carries a control")
+        );
+        let mut mismatched = options;
+        mismatched.coded_dials[0].positions[0].levels.pop();
+        assert!(
+            mismatched
+                .validate()
+                .unwrap_err()
+                .contains("one level per channel")
+        );
     }
 
     #[test]
@@ -2042,6 +2234,23 @@ mod tests {
                 .1
                 .contains(&("focus", "focus_mode_selector"))
         );
+    }
+
+    #[test]
+    fn xe5_front_dial_detent_is_one_full_encoder_cycle() {
+        let options = ladders(&ResolvedConfiguration::bundled("xe5-112").unwrap())
+            .unwrap()
+            .unwrap();
+        let front = options.front_dial.as_ref().expect("front encoder");
+        assert_eq!(
+            front.outputs,
+            ladders::QuadratureOutputs::Gpio {
+                pins: [Pin { port: 0, pin: 9 }, Pin { port: 0, pin: 10 }]
+            }
+        );
+        // The firmware posts one key per cycle 3, 2, 0, 1, 3, so a detent that is fewer
+        // edges would post nothing or leave the dial off its rest phase.
+        assert_eq!((front.rest_phase, front.edges_per_step), (3, 4));
     }
 
     #[test]

@@ -306,9 +306,6 @@ impl Camera {
         settings: Option<Vec<u8>>,
         camera: Option<Vec<u8>>,
     ) -> Result<Camera, Failure> {
-        if boot_rom.is_empty() {
-            return Err(Failure::host("prepared session requires a boot ROM"));
-        }
         Self::new(Session::create_prepared(
             request.as_bytes(),
             update,

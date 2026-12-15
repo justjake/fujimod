@@ -1977,7 +1977,10 @@ impl FirmwareControlIds {
                     active_value,
                     ..
                 } = electrical
-                    && (*register > 0x7f || *mask == 0 || *mask > 0xff || active_value & !mask != 0)
+                    && (*register > 0x7f
+                        || *mask == 0
+                        || *mask > u32::from(u16::MAX)
+                        || active_value & !mask != 0)
                 {
                     return Err(format!(
                         "input {} has an invalid serial status register or mask",

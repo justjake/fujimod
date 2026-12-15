@@ -17,6 +17,9 @@ use usb::ff80::{
 pub struct Memory {
     session: Session,
     mapping: Rc<RefCell<Option<BulkMapping>>>,
+    /// Session limits bounded by the firmware's service read size, fixed when
+    /// the handle opened.
+    limits: Limits,
 }
 pub(crate) enum MemoryOperation {
     Open {
@@ -100,18 +103,15 @@ impl MemoryOperation {
         }
     }
 }
-fn limits(session: &Session) -> Limits {
-    Limits {
-        memory: session.limits.memory,
-        configuration: session.limits.configuration,
-    }
-}
 #[wasm_bindgen]
 impl Session {
     /// Qualify the firmware's stock bulk path once and return a handle for reads
     /// and writes of any size. Close it to restore any bulk source override.
+    /// Every transfer is bounded by the firmware's service read size (X-T1
+    /// 5.52 answers at most 248 bytes per read).
     #[wasm_bindgen(unchecked_return_type = "Promise<Memory>")]
     pub fn memory(&self, firmware_id: &str) -> Result<js_sys::Promise, JsValue> {
+        let limits = self.firmware_limits(firmware_id)?;
         let facts = crate::reference::bundled()?
             .bulk(firmware_id)
             .cloned()
@@ -123,10 +123,11 @@ impl Session {
             })?;
         self.call(Operation::Memory(Box::new(MemoryOperation::Open {
             facts,
-            limits: limits(self),
+            limits,
             memory: Memory {
                 session: self.share(),
                 mapping: Rc::new(RefCell::new(None)),
+                limits,
             },
         })))
     }
@@ -146,7 +147,7 @@ impl Memory {
             .call(Operation::Memory(Box::new(MemoryOperation::Read(
                 self.mapping.clone(),
                 range,
-                limits(&self.session),
+                self.limits,
             ))))
     }
     #[wasm_bindgen(unchecked_return_type = "Promise<void>")]
@@ -167,7 +168,7 @@ impl Memory {
                 self.mapping.clone(),
                 Address(address),
                 data,
-                limits(&self.session),
+                self.limits,
             ))))
     }
     /// Diagnostic scratch the stock bulk setup overwrote, which may lie inside

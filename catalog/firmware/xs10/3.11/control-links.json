@@ -5,6 +5,22 @@
   "firmware_id": "xs10-311",
   "inputs": [
     {
+      "id": "row-27",
+      "target": {
+        "kind": "control",
+        "control_id": "power_switch"
+      },
+      "electrical": {
+        "kind": "serial_status",
+        "connection_id": "power-switch-status",
+        "endpoint": 1,
+        "register": 0,
+        "mask": 1024,
+        "active_value": 0
+      },
+      "basis": "The X-S10 3.11 power-switch reader tests bit 10 of the power status word. Driving register 0 bit 10 high during the stock language screen starts shutdown and produces the terminal SPI1 write of 0x0097 to register 0x12."
+    },
+    {
       "id": "row-4",
       "target": {
         "kind": "control",

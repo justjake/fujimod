@@ -56,16 +56,21 @@ pub fn install(
     media: durable::Spec,
     open: OpenEpoch,
 ) -> Result<LatestInputs, String> {
+    let (builder, latest) = cold_boot(open);
+    session.configure_power_cycle(PowerCycle::new(rail.supply(), media, builder))?;
+    Ok(latest)
+}
+
+/// Rebuild the XP5 rail and publish the new board's physical inputs when it wakes.
+pub fn cold_boot(open: OpenEpoch) -> (Box<dyn ColdBoot>, LatestInputs) {
     let latest = LatestInputs::default();
-    session.configure_power_cycle(PowerCycle::new(
-        rail.supply(),
-        media,
+    (
         Box::new(Restart {
             open,
             latest: latest.clone(),
         }),
-    ))?;
-    Ok(latest)
+        latest,
+    )
 }
 
 /// Open the first epoch with a new power rail and install the cold
@@ -98,6 +103,9 @@ pub fn controller_registers(session: &Session) -> Result<Vec<u16>, String> {
         .map_err(|_| "power supply poisoned")?
         .retained()
         .ok_or("the power controller registers are not wired")?;
+    if kept.len() != 2 * 128 {
+        return Err("this rail retains a subset of the controller registers".into());
+    }
     Ok(kept
         .as_chunks::<2>()
         .0
@@ -170,6 +178,9 @@ mod tests {
             displays: Default::default(),
             pwm: Default::default(),
             power: Some(rail),
+            serial_hold: None,
+            alarm_controller: Some(SPI),
+            power_resource: Some("power-rail".into()),
         };
         let (session, inputs) = boot::open(OpenOptions {
             definition: json!({"fixture": "power-cycle"}),
@@ -213,9 +224,14 @@ mod tests {
             durable::Spec {
                 cards: vec![],
                 nands: vec![],
+                flash: vec![],
             },
         )
         .unwrap();
+        assert!(std::sync::Arc::ptr_eq(
+            &session.resources.power_supply("power-rail").unwrap(),
+            session.power_cycle.as_ref().unwrap().supply(),
+        ));
         // The host arms the alarm (2 s) and leaves a marker in the bank.
         let spi = session.nodes[&format!("{SPI:#x}")];
         session

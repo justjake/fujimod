@@ -201,6 +201,8 @@ pub fn synthetic(width: u16, height: u16, iso: u16, tags: &[(u16, u16)]) -> Vec<
     for &(tag, value) in tags {
         entry(&mut note, tag, 3, 1, value as u32);
     }
+    // The MakerNote's IFD ends with a zero next-directory offset.
+    note.extend_from_slice(&0u32.to_le_bytes());
     // TIFF header; IFD0 at 8 holds the Exif IFD pointer; the Exif IFD at 26
     // holds ISO and the MakerNote, which starts at 56.
     let mut tiff = b"II*\0".to_vec();

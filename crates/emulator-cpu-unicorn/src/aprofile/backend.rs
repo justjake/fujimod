@@ -132,6 +132,7 @@ impl Cpu for Core {
             tighten_instruction_limit: true,
             backing_observation: true,
             watched_stores: true,
+            completed_store_hooks: true,
             store_pc_control: true,
             ..Features::default()
         }
@@ -293,6 +294,23 @@ impl Cpu for Core {
         backing: NonNull<u8>,
     ) -> Result<(), String> {
         unsafe { self.map_physical(address, address, bytes, permissions, backing) }
+    }
+    unsafe fn install_ram_pager(&self, pager: Rc<dyn RamPager>) -> Result<(), String> {
+        // Use the same canonical mapping and code watches as eager RAM.
+        // The raw CPU is owned by Execution, so retain only a weak reference.
+        let owner = Rc::downgrade(&self.execution);
+        self.execution.cpu.unmapped.install(pager, move |_, view| {
+            let execution = owner.upgrade().ok_or("RAM pager lost its CPU owner")?;
+            unsafe {
+                Core { execution }.map_physical(
+                    view.address,
+                    view.physical,
+                    view.bytes,
+                    view.permissions,
+                    view.backing,
+                )
+            }
+        })
     }
     unsafe fn map_physical(
         &self,
@@ -459,7 +477,7 @@ impl Cpu for Core {
                 .map_or(i64::MAX as u64 / 2, |n| n as u64),
         );
         e.stopped.set(false);
-        e.yield_pending.set(false);
+        e.yield_at.set(None);
         e.exit.set(None);
         e.exception.set(None);
         e.restart.set(None);

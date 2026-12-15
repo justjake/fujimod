@@ -28,11 +28,17 @@ let helper = (
 ): number => {
   throw Error('unexpected helper');
 };
+const unexpectedWideImport = (): never => {
+  throw Error('budget guard must run without guest memory or helpers');
+};
 const module = new WebAssembly.Module(readFileSync(filename));
 const instance = new WebAssembly.Instance(module, {
   env: {
     memory,
     table,
+    load64: unexpectedWideImport,
+    store64: unexpectedWideImport,
+    helper64: unexpectedWideImport,
     load: (...args: Parameters<typeof load>) => load(...args),
     store: (...args: Parameters<typeof store>) => store(...args),
     helper: (...args: Parameters<typeof helper>) => helper(...args),
@@ -53,7 +59,34 @@ const random = () => {
   seed ^= seed << 5;
   return seed >>> 0;
 };
-if (name === 'scalar') {
+if (name === 'budget') {
+  reg(14, env);
+  for (let index = 0; index < 4; index++) {
+    const local = (index & 1) !== 0;
+    for (const mode of [0n, 1n, 2n, 3n, 4n, 5n, 0x100000002n]) {
+      for (const pause of [undefined, 0, 1]) {
+        for (const budget of [-1n, 0n, 6n, 7n, 8n, 0x100000005n, -(1n << 63n)]) {
+          view.setUint32(env + 12, pause === undefined ? 0 : scratch, true);
+          view.setUint32(scratch, pause ?? 1, true);
+          view.setBigUint64(env + 16, mode, true);
+          view.setBigInt64(env + 24, budget, true);
+          const left = BigInt.asIntN(64, budget - 7n);
+          const debit = !pause && (mode === 2n || (mode === 5n && local)) && left >= 0n;
+          assert.equal(f[`b${index}`](env, bank, scratch, 0x5000), (debit ? 1n : 2n) << 32n);
+          assert.equal(view.getBigInt64(env + 24, true), debit ? left : budget);
+        }
+      }
+    }
+  }
+} else if (name === 'retire') {
+  for (const [index, count] of [1n, 4n, 0x1234n].entries()) {
+    for (const before of [0n, 0xffffffffn, 0x123456789abcdef0n, 0xffffffffffffffffn]) {
+      view.setBigUint64(env - 16, before, true);
+      invoke(index);
+      assert.equal(view.getBigUint64(env - 16, true), BigInt.asUintN(64, before + count));
+    }
+  }
+} else if (name === 'scalar') {
   const binary = [
     (a: number, b: number) => a + b,
     (a: number, b: number) => a - b,
@@ -181,6 +214,23 @@ if (name === 'scalar') {
       expected,
     );
   }
+} else if (name === 'links') {
+  for (const fn of [f.b0, f.b1])
+    for (const base of [0x5000, 0x7000])
+      for (const choice of [0, 1])
+        for (const delta of [0, 0x100, -0x100, 0]) {
+          reg(0, choice);
+          reg(9, 77);
+          reg(14, env);
+          view.setUint32(env, 0, true);
+          view.setInt32(base + 0x2c, delta, true);
+          assert.equal(
+            fn(env, bank, scratch, base),
+            delta === 0 ? 0x123400000000n : BigInt(base + 0x30 + delta),
+          );
+          assert.equal(view.getUint32(env, true), delta === 0 ? (choice ? 42 : 77) : 0);
+          assert.equal(view.getUint32(bank + 9 * 4, true), 77);
+        }
 } else if (name === 'control') {
   for (const [fn, offset, count] of [
     [f.b0, 0x64, 0],
@@ -267,6 +317,13 @@ if (name === 'scalar') {
   invoke(1);
   assert.equal(view.getUint32(env + 8, true), 0xdd);
   assert.equal(view.getUint32(env + 12, true), 0xefccdd44);
+  assert.equal(view.getUint32(env + 16, true), 0xccdd);
+  assert.equal(view.getInt32(env + 20, true), -0x3323);
+  assert.equal(view.getInt32(env + 24, true), -0x23);
+  reg(0, 0x7f01);
+  invoke(1);
+  assert.equal(view.getInt32(env + 20, true), 0x7f01);
+  assert.equal(view.getInt32(env + 24, true), 1);
 } else if (name === 'dispatch') {
   table.set(1, raw.b0);
   table.set(2, raw.b1);

@@ -3768,6 +3768,16 @@
       "basis": "XQ1 and XQ2 specifications: one SD card slot (UHS-I)."
     }
   ],
+  "durable_media": [
+    {
+      "kind": "card",
+      "resource": "sd"
+    },
+    {
+      "kind": "nand",
+      "resource": "nand"
+    }
+  ],
   "control_bus_chips": [
     {
       "id": "device-0",

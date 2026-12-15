@@ -43,6 +43,10 @@ pub struct ControlInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[tsify(optional)]
     pub initial: Option<String>,
+    /// The position that wakes the modeled supply, when this is its switch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[tsify(optional)]
+    pub power_on_position: Option<String>,
     /// Rotary controls accept relative steps.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[tsify(optional)]
@@ -352,6 +356,43 @@ impl Driver {
             })
             .unwrap_or_default()
     }
+    pub(crate) fn scheduled_power_on(&self, control: &str, on: &str) -> Option<u64> {
+        self.scheduled
+            .iter()
+            .find(|due| due.is_position(control, on))
+            .map(|due| due.at)
+    }
+
+    pub(crate) fn complete_power_on(&mut self, control: &str, on: &str) {
+        if let Some(index) = self
+            .scheduled
+            .iter()
+            .position(|due| due.is_position(control, on))
+        {
+            self.scheduled.drain(..=index);
+            self.completed += 1;
+        }
+    }
+
+    pub(crate) fn reinstall(&self, session: &mut Session) -> Result<(), String> {
+        if session.contact_driver.is_none() {
+            session.configure_contact_driver(self.spec.clone())?;
+        }
+        let wake_tick = session.board.now();
+        let next = session
+            .contact_driver
+            .as_mut()
+            .ok_or("contact driver is absent")?;
+        next.scheduled = self
+            .scheduled
+            .iter()
+            .filter(|due| due.at >= wake_tick)
+            .cloned()
+            .collect();
+        next.completed = self.completed;
+        next.watched = self.watched;
+        Ok(())
+    }
     /// The panel control a catalog hold id names.
     pub fn hold_control(&self, id: &str) -> Result<String, String> {
         Ok(self.actuator(id)?.id.clone())
@@ -636,6 +677,12 @@ impl Driver {
         serde_json::to_value(self).map_err(|e| e.to_string())
     }
 }
+
+impl Due {
+    fn is_position(&self, control: &str, wanted: &str) -> bool {
+        matches!(&self.input, Scheduled::Position { id, position } if id == control && position == wanted)
+    }
+}
 impl Session {
     pub fn admit_contact_input(
         &self,
@@ -721,7 +768,7 @@ impl Session {
             .ok_or_else(|| "instruction count overflow".into())
     }
 
-    fn synchronize_window(&mut self) -> Result<(), String> {
+    pub(super) fn synchronize_window(&mut self) -> Result<(), String> {
         match &mut self.window_action {
             Some(action) => (action.synchronize)(&self.board),
             None => Ok(()),

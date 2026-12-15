@@ -59,7 +59,7 @@ export function groupInputs(
       right = members.get('right');
     const behavior = controls.controls[prefix]?.behavior;
     if (behavior?.kind === 'pad' && up && down && left && right) {
-      const center = members.get('press') ?? menuOk;
+      const center = members.get('press');
       groups.set(prefix, { kind: 'pad', id: prefix, up, down, left, right, center });
       for (const input of [up, down, left, right, center]) if (input) grouped.add(input.id);
       continue;
@@ -83,6 +83,19 @@ export function groupInputs(
         press,
       });
       for (const input of [decrease, increase, press]) if (input) grouped.add(input.id);
+    }
+  }
+  // A focus stick and a selector can both offer directions. The separate
+  // MENU/OK key belongs in the selector, regardless of input order.
+  if (menuOk && !grouped.has(menuOk.id)) {
+    const pads = [...groups.values()].filter(
+      (group): group is Extract<InputGroup, { kind: 'pad' }> =>
+        group.kind === 'pad' && !group.center,
+    );
+    const pad = pads.find((group) => group.id === 'selector') ?? pads[0];
+    if (pad) {
+      pad.center = menuOk;
+      grouped.add(menuOk.id);
     }
   }
   const result: InputGroup[] = [];

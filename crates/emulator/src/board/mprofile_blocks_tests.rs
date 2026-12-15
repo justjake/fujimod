@@ -318,6 +318,58 @@ fn translated_thumb_budget_matches_the_observer_at_each_stop() {
     assert!(s.blocks[0].as_ref().unwrap().inline.entries > 0);
 }
 
+/// Two 1 KiB Thumb pages in one 4 KiB shadow page. A host rewrite of
+/// the second loop body lands after both translations have run.
+#[test]
+fn translated_thumb_pages_are_armed_on_entry_and_rechecked_after_writes() {
+    let mut reference = board(false);
+    let mut translated = board(true);
+    for b in [&mut reference, &mut translated] {
+        b.set_execution_policy(ExecutionPolicy::Interactive)
+            .unwrap();
+        b.state.borrow_mut().settled.verify = 0;
+        // adds r0,#1; b 0x10500
+        b.write_physical(0x10100, &[0x01, 0x30, 0xfd, 0xe1])
+            .unwrap();
+        // adds r1,#1; b 0x10100
+        b.write_physical(0x10500, &[0x01, 0x31, 0xfd, 0xe5])
+            .unwrap();
+    }
+    for stop in [127, 211, 257, 2047] {
+        reference.run_until(stop, 63).unwrap();
+        translated.run_until(stop, 63).unwrap();
+        let a = outcome(&reference);
+        let b = outcome(&translated);
+        assert_eq!(a.registers, b.registers, "registers at {stop}");
+        assert_eq!(a.state, b.state, "board at {stop}");
+        assert_eq!(a.memory, b.memory, "memory at {stop}");
+        if stop == 211 {
+            assert!(b.registers[1] > 0);
+            for board in [&reference, &translated] {
+                // adds r2,#1
+                board.write_physical(0x10500, &[0x01, 0x32]).unwrap();
+            }
+        }
+    }
+    assert!(outcome(&translated).registers[2] > 0);
+    assert!(
+        translated.state.borrow().blocks[0]
+            .as_ref()
+            .unwrap()
+            .inline
+            .entries
+            > 0
+    );
+    let record = translated
+        .cpu(0)
+        .unwrap()
+        .thumb_recovery_accounting()
+        .unwrap();
+    // SAFETY: the board owns the stopped CPU. Only pages 64 and 65 ran.
+    let pages = unsafe { record.as_ref().thumb_page_bitmap };
+    assert_eq!(pages[1] & !3, 0, "untouched neighbors must stay disarmed");
+}
+
 /// The same mixed-width loop through ordinary RAM, a watched code page, the
 /// NVIC enable register, or the end of mapped RAM. The last case faults partway through
 /// a translated block after several successful iterations.

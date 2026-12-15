@@ -1,9 +1,9 @@
 //! X70 tests for opening before REC and for the SD card's model options.
 //!
 //! Set `FUJIMOD_FIRMWARE_LIBRARY` to a directory holding the catalog's X70
-//! update and boot ROM. Without it, the tests return without opening a camera.
+//! update. The held boot also needs the boot ROM.
 use crate::support;
-use support::{Boot, CardSource, library};
+use support::{Boot, CardSource, FIRMWARE, library, rom_library};
 
 use fujimod_emulator_camera::{
     BootCache, CameraDescription, CardLayout, Library, OpenError, Opened, Request,
@@ -254,8 +254,7 @@ fn a_declared_card_layout_formats_the_stock_card() {
 
 #[test]
 fn a_declared_card_layout_formats_a_held_card_boot() {
-    let Some(library) = library() else {
-        eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY");
+    let Some(library) = rom_library(FIRMWARE) else {
         return;
     };
     let layout = layout();

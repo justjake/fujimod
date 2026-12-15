@@ -110,6 +110,21 @@ impl PanelInputs {
                 position: position.trim().to_ascii_lowercase(),
             });
         }
+        if let Some(ring) = self.names.lens_aperture_ring.as_ref().filter(|ring| {
+            ring.node.is_some()
+                && (wanted.eq_ignore_ascii_case(&ring.id) || wanted.eq_ignore_ascii_case("ring"))
+        }) {
+            let name = position.trim();
+            let (found, _) = ring
+                .positions
+                .iter()
+                .find(|(id, _)| id.eq_ignore_ascii_case(name))
+                .ok_or_else(|| format!("{} has no position {position}", ring.id))?;
+            return Ok(Scheduled::Position {
+                id: ring.id.clone(),
+                position: found.clone(),
+            });
+        }
         let (model, label) = if let Some(found) = self.options.dials.iter().find(|d| {
             d.name.eq_ignore_ascii_case(wanted)
                 || d.aliases.iter().any(|a| a.eq_ignore_ascii_case(wanted))
@@ -121,6 +136,20 @@ impl PanelInputs {
                     let name = position.trim();
                     std::iter::once(&p.label).chain(&p.aliases).any(|l| l.eq_ignore_ascii_case(name))
                         || matches!((p.label.parse::<f64>(), name.parse::<f64>()), (Ok(a), Ok(b)) if (a - b).abs() < 1e-9)
+                })
+                .ok_or_else(|| format!("{} has no position {position}", found.name))?;
+            (found.name.clone(), label.label.clone())
+        } else if let Some(found) = self.options.coded_dials.iter().find(|d| {
+            d.name.eq_ignore_ascii_case(wanted)
+                || d.aliases.iter().any(|a| a.eq_ignore_ascii_case(wanted))
+        }) {
+            let label = found
+                .positions
+                .iter()
+                .find(|p| {
+                    std::iter::once(&p.label)
+                        .chain(&p.aliases)
+                        .any(|l| l.eq_ignore_ascii_case(position.trim()))
                 })
                 .ok_or_else(|| format!("{} has no position {position}", found.name))?;
             (found.name.clone(), label.label.clone())

@@ -138,6 +138,54 @@ pub struct PositionDial {
     pub basis: String,
 }
 
+/// One position of a coded dial: whether each of the dial's channels reads high.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CodedPosition {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
+    /// High (true) or low per channel, in the dial's channel order.
+    pub levels: Vec<bool>,
+}
+
+/// A latched dial read as a code across several ADC channels: each position
+/// pulls every channel to its high or low level, and the firmware decodes the
+/// pattern. Positions are listed in their order around the dial.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CodedDial {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
+    pub channels: Vec<u8>,
+    /// The samples a channel reads low and high.
+    pub low: u16,
+    pub high: u16,
+    pub positions: Vec<CodedPosition>,
+    pub basis: String,
+}
+
+impl CodedDial {
+    /// The position whose code the samples on the dial's channels read, taking
+    /// a sample nearer `high` than `low` as high.
+    pub fn position_at(&self, adc: &[u16]) -> Option<&CodedPosition> {
+        let middle = (u32::from(self.low) + u32::from(self.high)) / 2;
+        let read: Option<Vec<bool>> = self
+            .channels
+            .iter()
+            .map(|&channel| {
+                adc.get(usize::from(channel))
+                    .map(|&v| u32::from(v) > middle)
+            })
+            .collect();
+        let read = read?;
+        self.positions
+            .iter()
+            .find(|position| position.levels == read)
+    }
+}
+
 /// A two-position switch read as one bit of a power-controller register.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -226,6 +274,8 @@ pub struct Options {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dials: Vec<PositionDial>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub coded_dials: Vec<CodedDial>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub switches: Vec<RegisterSwitch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rear_dial: Option<CommandDial>,
@@ -264,6 +314,12 @@ impl Position {
             (Ok(a), Ok(b)) if (a - b).abs() < 1e-9
         )
     }
+}
+
+fn coded_named(position: &CodedPosition, name: &str) -> bool {
+    std::iter::once(&position.label)
+        .chain(&position.aliases)
+        .any(|label| label.eq_ignore_ascii_case(name.trim()))
 }
 
 impl Options {
@@ -498,6 +554,52 @@ impl Options {
                 }) {
                     return Err(format!(
                         "{} position {} overlaps or repeats another position",
+                        dial.name, position.label
+                    ));
+                }
+            }
+        }
+        for dial in &self.coded_dials {
+            for name in std::iter::once(&dial.name).chain(&dial.aliases) {
+                if name.trim().is_empty() || !names.insert(name.to_ascii_lowercase()) {
+                    return Err(format!("dial name {name:?} is empty or repeats"));
+                }
+            }
+            if dial.channels.len() < 2 || dial.positions.len() < 2 || dial.basis.trim().is_empty() {
+                return Err(format!(
+                    "{} coded dial needs two or more channels and positions and a basis",
+                    dial.name
+                ));
+            }
+            for &channel in &dial.channels {
+                let laddered = self
+                    .ladders
+                    .iter()
+                    .any(|ladder| ladder.wire.channel() == Some(channel));
+                if channel >= ADC_CHANNELS || laddered || !channels.insert(channel) {
+                    return Err(format!(
+                        "{} channel {channel} does not exist or already carries a control",
+                        dial.name
+                    ));
+                }
+            }
+            if dial.low >= dial.high || dial.high > ADC_MAX {
+                return Err(format!("{} needs low < high <= {ADC_MAX}", dial.name));
+            }
+            let mut codes = BTreeSet::new();
+            for (index, position) in dial.positions.iter().enumerate() {
+                if position.levels.len() != dial.channels.len() || !codes.insert(&position.levels) {
+                    return Err(format!(
+                        "{} position {} needs one level per channel and a code of its own",
+                        dial.name, position.label
+                    ));
+                }
+                if dial.positions[..index]
+                    .iter()
+                    .any(|other| coded_named(other, &position.label))
+                {
+                    return Err(format!(
+                        "{} position {} repeats another position",
                         dial.name, position.label
                     ));
                 }

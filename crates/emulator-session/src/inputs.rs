@@ -14,8 +14,8 @@ pub struct Panel {
     pub confirmation: super::contact_driver::Spec,
 }
 use fujimod_emulator_devices::capability::{
-    AnalogInputs, GpioInputs, GravityInput, LensApertureRing, ProximityInput, SerialStatus,
-    TouchPanel,
+    AnalogInputs, GpioInputs, GravityInput, LensApertureRing, LensMount, ProximityInput,
+    SerialStatus, TouchPanel,
 };
 
 /// Host-visible controls and their current positions.
@@ -31,6 +31,31 @@ pub struct ControlState {
 }
 
 impl Session {
+    /// The one node whose device is a lens mount.
+    fn lens_mount_node(&self) -> Result<usize, String> {
+        let mut mounts = self.nodes.values().copied().filter(|&node| {
+            self.board
+                .inspect_capability::<dyn LensMount, _>(node, |_| Ok(()))
+                .is_ok()
+        });
+        let node = mounts.next().ok_or("this body has no lens mount")?;
+        if mounts.next().is_some() {
+            return Err("this body has more than one lens mount".into());
+        }
+        Ok(node)
+    }
+    /// Take the lens off the body's mount, as a photographer does with the body on.
+    pub fn detach_lens(&mut self) -> Result<(), String> {
+        let node = self.lens_mount_node()?;
+        self.board
+            .edit_capability::<dyn LensMount, _>(node, |mount| mount.detach_lens())
+    }
+    /// Fit the lens a catalog lens part document describes on the empty mount.
+    pub fn attach_lens(&mut self, part: &serde_json::Value) -> Result<(), String> {
+        let node = self.lens_mount_node()?;
+        self.board
+            .edit_capability::<dyn LensMount, _>(node, |mount| mount.attach_lens(part))
+    }
     pub fn adc_samples(&self, node: &str) -> Result<Vec<u16>, String> {
         self.board
             .inspect_capability::<dyn AnalogInputs, _>(self.node(node)?, |adc| {
@@ -272,10 +297,18 @@ impl Session {
     }
     pub fn set_position(&mut self, id: &str, position: &str) -> Result<(), String> {
         self.admit_position(id, position)?;
-        self.apply_contact_position(id, position)
+        if self.apply_contact_position(id, position)? {
+            self.advance_power_cycle(Some(self.board.now()))?;
+        }
+        Ok(())
     }
     pub fn admit_position(&self, id: &str, position: &str) -> Result<(), String> {
-        if self.contact_driver.as_ref().is_some_and(|d| d.owns(id)) {
+        let wakes_power = self.board.is_powered_off()
+            && self
+                .power_cycle
+                .as_ref()
+                .is_some_and(|cycle| cycle.handles_switch(id));
+        if !wakes_power && self.contact_driver.as_ref().is_some_and(|d| d.owns(id)) {
             return Err("wait for queued physical transitions before setting this position".into());
         }
         self.controls
@@ -288,22 +321,25 @@ impl Session {
         &mut self,
         id: &str,
         position: &str,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let next = self
             .controls
             .as_ref()
             .ok_or("physical controls are not connected")?
             .transition(id, position)?;
-        self.apply_signals(&next.signals()?)?;
+        if !self.board.is_powered_off() {
+            self.apply_signals(&next.signals()?)?;
+        }
+        let wake = self.forward_power_switch(id, position)?;
         self.controls = Some(next);
-        Ok(())
+        Ok(wake)
     }
     pub fn control_state(&self) -> Result<ControlState, String> {
         let panel = self
             .controls
             .as_ref()
             .ok_or("physical controls are not connected")?;
-        let inputs = self
+        let mut inputs = self
             .contact_driver
             .as_ref()
             .map(|d| d.spec.catalog.clone())
@@ -328,6 +364,7 @@ impl Session {
                                 .collect(),
                         ),
                         initial: Some(c.initial.clone()),
+                        power_on_position: None,
                         relative: None,
                         width: None,
                         height: None,
@@ -335,6 +372,13 @@ impl Session {
                     })
                     .collect()
             });
+        for input in &mut inputs {
+            input.power_on_position = self
+                .power_cycle
+                .as_ref()
+                .and_then(|cycle| cycle.switch_on_position(&input.id))
+                .map(str::to_owned);
+        }
         Ok(ControlState {
             inputs,
             positions: panel.positions().clone(),

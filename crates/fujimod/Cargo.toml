@@ -12,6 +12,18 @@ test = false
 doctest = false
 
 [features]
+camera-ble = ["camera-sdk", "dep:async-trait", "dep:btleplug", "dep:dbus", "dep:tokio"]
+camera-sdk = [
+  "dep:futures-channel",
+  "dep:futures-lite",
+  "dep:fujimod-ptp",
+  "dep:fujimod-fuji-ptp",
+  "dep:fujimod-fuji-wireless",
+  "dep:fujimod-fuji-bluetooth",
+  "dep:fujimod-photo-metadata",
+  "dep:fujimod-qr",
+  "dep:fujimod-raw-conversion",
+]
 remote = ["dep:fujimod-remote"]
 default = []
 catalog = ["dep:fujimod-catalog"]
@@ -35,6 +47,16 @@ emulator-cpu-unicorn = ["emulator-cpu", "dep:fujimod-emulator-cpu-unicorn"]
 emulator-cpu-hvf = ["emulator-cpu", "dep:fujimod-emulator-cpu-hvf"]
 
 [dependencies]
+futures-channel = { workspace = true, optional = true }
+futures-lite = { workspace = true, optional = true }
+fujimod-raw-conversion = { workspace = true, optional = true }
+fujimod-ptp = { workspace = true, optional = true }
+fujimod-fuji-ptp = { workspace = true, optional = true }
+fujimod-fuji-wireless = { workspace = true, optional = true }
+fujimod-fuji-bluetooth = { workspace = true, optional = true }
+fujimod-photo-metadata = { workspace = true, optional = true }
+fujimod-qr = { workspace = true, optional = true }
+
 fujimod-remote = { workspace = true, optional = true }
 fujimod-catalog = { workspace = true, optional = true }
 fujimod-catalog-workflows = { workspace = true, optional = true }
@@ -48,7 +70,65 @@ fujimod-emulator = { workspace = true, optional = true }
 fujimod-emulator-devices = { workspace = true, optional = true }
 fujimod-emulator-cpu = { workspace = true, optional = true }
 fujimod-emulator-cpu-unicorn = { workspace = true, optional = true }
-fujimod-workspace-hack.workspace = true
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 fujimod-emulator-cpu-hvf = { workspace = true, optional = true }
+
+[target.'cfg(any(target_vendor = "apple", target_os = "android", target_os = "linux", target_os = "windows"))'.dependencies]
+async-trait = { version = "0.1", optional = true }
+btleplug = { version = "0.13.5", features = ["serde"], optional = true }
+tokio = { workspace = true, features = ["rt", "time", "sync"], optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus = { version = "0.9", features = ["vendored"], optional = true }
+
+[dev-dependencies]
+async-trait = "0.1"
+futures-lite.workspace = true
+futures-timer.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+
+[[example]]
+name = "camera_ble"
+required-features = ["camera-ble"]
+
+[[example]]
+name = "camera_usb"
+required-features = ["camera-sdk", "usb"]
+
+[[test]]
+name = "handoff"
+required-features = ["camera-sdk"]
+
+[[test]]
+name = "shutter"
+required-features = ["camera-sdk"]
+
+[[test]]
+name = "photos"
+required-features = ["camera-sdk"]
+
+[[test]]
+name = "clock"
+required-features = ["camera-sdk"]
+
+[[test]]
+name = "selection"
+required-features = ["camera-sdk"]
+
+[[test]]
+name = "publication"
+required-features = ["camera-sdk"]
+
+[[test]]
+name = "ble_catalog"
+required-features = ["camera-ble"]
+
+[[test]]
+name = "ble_inbox"
+required-features = ["camera-ble"]
+
+[[test]]
+name = "ble_native"
+required-features = ["camera-ble"]

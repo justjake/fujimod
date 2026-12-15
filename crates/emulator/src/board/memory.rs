@@ -1,7 +1,9 @@
 //! Physical bus decoding and backing, independent of CPU-private mappings.
 mod checkpoint;
+mod pager;
 use fujimod_emulator_cpu::{Cpu, exclusive, memory::Backing};
 use fujimod_emulator_cpu_unicorn::aprofile::CoherenceDomain;
+pub(super) use pager::Pager;
 use std::{
     cell::{Ref, RefCell},
     ptr::NonNull,
@@ -257,13 +259,11 @@ impl Memory {
     pub(super) fn rearm(&self, cpus: &[Rc<dyn Cpu>]) -> Result<(), String> {
         for cpu in cpus {
             for (pointer, bytes) in cpu.checkpoint_backings()? {
-                let start = pointer.as_ptr() as usize;
-                let end = start
-                    .checked_add(bytes)
-                    .ok_or("keyframe backing overflow")?;
-                if !self.regions.iter().any(|(_, b)| {
-                    b.as_ptr() as usize <= start && end <= b.as_ptr() as usize + b.len()
-                }) {
+                if !self
+                    .regions
+                    .iter()
+                    .any(|(_, b)| b.offset_of(pointer, bytes).is_some())
+                {
                     return Err("processor has RAM outside whole-board keyframe ownership".into());
                 }
             }
@@ -272,6 +272,7 @@ impl Memory {
             .regions
             .iter()
             .zip(&self.trackers)
+            .filter(|((_, b), _)| !b.is_paged())
             .filter_map(|((_, b), t)| t.observer(NonNull::new(b.as_ptr()).unwrap()))
             .collect::<Vec<_>>();
         if self.checkpoint_all_pages {
@@ -304,7 +305,7 @@ impl Memory {
                 .regions
                 .iter()
                 .zip(&self.trackers)
-                .map(|((base, b), t)| (*base, unsafe { t.capture(b.as_ptr()) }))
+                .map(|((base, b), t)| (*base, unsafe { t.capture_backing(b, false) }))
                 .collect(),
             mappings: self.mappings.borrow().clone(),
         }
@@ -315,7 +316,7 @@ impl Memory {
                 .regions
                 .iter()
                 .zip(&self.trackers)
-                .map(|((base, b), t)| (*base, unsafe { t.capture_all(b.as_ptr()) }))
+                .map(|((base, b), t)| (*base, unsafe { t.capture_backing(b, true) }))
                 .collect(),
             mappings: self.mappings.borrow().clone(),
         }
@@ -324,8 +325,7 @@ impl Memory {
         self.regions
             .iter()
             .map(|(base, backing)| {
-                let bytes = unsafe { std::slice::from_raw_parts(backing.as_ptr(), backing.len()) };
-                serde_json::json!({"base":base,"contents":fujimod_emulator_devices::state::bytes(bytes)})
+                serde_json::json!({"base":base,"contents":{"bytes":backing.len()}})
             })
             .collect()
     }
@@ -363,9 +363,10 @@ impl Memory {
         for (((base, b), t), (_, image)) in
             self.regions.iter().zip(&self.trackers).zip(&saved.regions)
         {
-            let changed = unsafe { t.restore(image, b.as_ptr()) }?;
+            let changed = unsafe { t.restore_backing(image, b) }?;
             for (offset, bytes) in changed {
-                let pointer = unsafe { NonNull::new_unchecked(b.as_ptr().add(offset)) };
+                let (pointer, available) = b.chunk(offset)?;
+                debug_assert!(bytes <= available);
                 let physical = *base + offset as u64;
                 if let Some(observer) = &preservation {
                     let typed = (|| {
@@ -401,11 +402,9 @@ impl Memory {
         Ok(())
     }
     fn mark(&self, pointer: NonNull<u8>, bytes: usize) -> Result<(), String> {
-        let start = pointer.as_ptr() as usize;
         for ((_, b), t) in self.regions.iter().zip(&self.trackers) {
-            let base = b.as_ptr() as usize;
-            if base <= start && start - base <= b.len() && bytes <= b.len() - (start - base) {
-                return t.mark(start - base, bytes);
+            if let Some(offset) = b.offset_of(pointer, bytes) {
+                return t.mark(offset, bytes);
             }
         }
         Err("dirty write has no physical backing".into())
@@ -565,8 +564,8 @@ impl Memory {
                 .unwrap()
                 .1;
             let len = (end.min(region_end) - cursor) as usize;
-            let pointer =
-                NonNull::new(unsafe { backing.as_ptr().add((cursor - base) as usize) }).unwrap();
+            let (pointer, available) = backing.chunk((cursor - base) as usize)?;
+            let len = len.min(available);
             chunks.push((cursor, pointer, len));
             cursor += len as u64;
         }
@@ -911,9 +910,8 @@ fn bus_chunk(
         .find(|(base, b)| *base <= physical && physical < *base + b.len() as u64)
         .expect("validated physical bus backing");
     let len = (end.min(map.end()) - address).min(*base + backing.len() as u64 - physical) as usize;
-    let pointer =
-        NonNull::new(unsafe { backing.as_ptr().add((physical - base) as usize) }).unwrap();
-    Ok((physical, pointer, len))
+    let (pointer, available) = backing.chunk((physical - base) as usize)?;
+    Ok((physical, pointer, len.min(available)))
 }
 
 /// A window's immutable memory decode, keeping the backings alive on workers.

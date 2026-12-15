@@ -2,8 +2,8 @@
 //! it parses containers, keeps USB short- and zero-length-packet framing, and
 //! converts by writing a JPEG whose MakerNote carries the profile's film word.
 use crate::profile::{Field, Profile};
-use crate::ptp::Pipe;
 use crate::run::{RAW_CONVERSION_PROFILE, SEND_OBJECT, SEND_OBJECT_INFO, START_RAW_CONVERSION};
+use fujimod_ptp::{self as ptp, UsbPipe};
 use std::collections::{BTreeMap, VecDeque};
 
 pub struct FakeCamera {
@@ -11,6 +11,9 @@ pub struct FakeCamera {
     /// Property words the camera's profile has.
     pub count: u16,
     pub profile: Profile,
+    pub xt30: bool,
+    pub sent_profiles: Vec<Profile>,
+    pub change_dialect: bool,
     pub raf: Option<Vec<u8>>,
     pub objects: BTreeMap<u32, Vec<u8>>,
     /// File names and capture dates of SD card objects, by handle.
@@ -36,6 +39,8 @@ pub struct FakeCamera {
     pub session_open: bool,
     /// Converted images the JPEG reader cannot parse.
     pub unreadable_output: bool,
+    /// Simulate a camera returning a different format after D185 readback.
+    pub rendered_bytes: Option<Vec<u8>>,
     pub model: String,
     pub firmware: String,
     /// CONNECTION MODE as property 0xD16E reports it (6: USB RAW CONV.).
@@ -61,6 +66,9 @@ impl FakeCamera {
             packet,
             count: 29,
             profile: Profile(Vec::new()),
+            xt30: false,
+            sent_profiles: Vec::new(),
+            change_dialect: false,
             raf: None,
             objects: BTreeMap::new(),
             names: BTreeMap::new(),
@@ -77,6 +85,7 @@ impl FakeCamera {
             attempts: 0,
             session_open: false,
             unreadable_output: false,
+            rendered_bytes: None,
             model: "X-T5".into(),
             firmware: "1.10".into(),
             usb_mode: 6,
@@ -118,6 +127,13 @@ impl FakeCamera {
         bytes[2] = 9;
         for (i, c) in "00080001".encode_utf16().enumerate() {
             bytes[3 + 2 * i..5 + 2 * i].copy_from_slice(&c.to_le_bytes());
+        }
+        if self.xt30 {
+            bytes.resize(605, 0);
+            bytes[..3].copy_from_slice(&[24, 0, 8]);
+            for (i, c) in b"FF159502".iter().enumerate() {
+                bytes[3 + 2 * i] = *c;
+            }
         }
         let raf = Profile(bytes);
         let (p, _) = raf.patch(&[
@@ -164,11 +180,11 @@ impl FakeCamera {
                 info.extend_from_slice(&0u32.to_le_bytes());
                 info.extend_from_slice(&0u32.to_le_bytes());
                 for s in ["FUJIFILM", &self.model, &self.firmware] {
-                    crate::ptp::write_string(&mut info, s);
+                    ptp::write_string(&mut info, s);
                 }
                 self.respond(code, id, Some(info));
             }
-            0x1002 if self.session_open => self.fail(crate::ptp::SESSION_ALREADY_OPEN, id),
+            0x1002 if self.session_open => self.fail(ptp::SESSION_ALREADY_OPEN, id),
             0x1002 => {
                 self.session_open = true;
                 self.respond(code, id, None)
@@ -180,12 +196,12 @@ impl FakeCamera {
             0x1007 => {
                 // A late image appears on the listing after the controller's
                 // one-second test timeout (polls every 500 ms).
-                if let Some((polls, jpeg)) = self.late.take() {
+                if let Some((polls, image)) = self.late.take() {
                     if polls == 0 {
-                        self.objects.insert(self.next_handle, jpeg);
+                        self.objects.insert(self.next_handle, image);
                         self.next_handle += 1;
                     } else {
-                        self.late = Some((polls - 1, jpeg));
+                        self.late = Some((polls - 1, image));
                     }
                 }
                 let mut list = (self.objects.len() as u32).to_le_bytes().to_vec();
@@ -203,10 +219,10 @@ impl FakeCamera {
                     let mut info = vec![0u8; 8];
                     info.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
                     info.extend_from_slice(&[0; 2 + 4 * 7 + 2 + 8]);
-                    crate::ptp::write_string(&mut info, name);
-                    crate::ptp::write_string(&mut info, captured);
-                    crate::ptp::write_string(&mut info, captured);
-                    crate::ptp::write_string(&mut info, "");
+                    ptp::write_string(&mut info, name);
+                    ptp::write_string(&mut info, captured);
+                    ptp::write_string(&mut info, captured);
+                    ptp::write_string(&mut info, "");
                     self.respond(code, id, Some(info));
                 }
                 _ => self.fail(0x2009, id),
@@ -247,10 +263,19 @@ impl FakeCamera {
                 self.respond(code, id, None);
             }
             0x1016 if params[0] == RAW_CONVERSION_PROFILE => {
-                if self.refuse_profile || data.len() != self.profile.0.len() {
+                let expected = if self.xt30 { 629 } else { self.profile.0.len() };
+                if self.refuse_profile || data.len() != expected {
                     return self.fail(0x201c, id);
                 }
                 let mut sent = Profile(data);
+                self.sent_profiles.push(sent.clone());
+                if self.xt30 {
+                    assert_eq!(sent.0[..3], [29, 0, 9]);
+                    sent.0.truncate(605);
+                }
+                if self.change_dialect {
+                    sent.0[3] = b'Z';
+                }
                 if let Some(f) = self.clamp {
                     let original = self.as_shot().get(f).unwrap();
                     sent = sent.patch(&[(f, original)]).0;
@@ -259,8 +284,11 @@ impl FakeCamera {
                 self.respond(code, id, None);
             }
             0x1016 if params[0] == START_RAW_CONVERSION => {
-                // 0 starts a draft: an X100VI wrote 3888 x 2592 for L 3:2.
-                assert_eq!(data, 1u16.to_le_bytes(), "draft conversion");
+                let (width, height) = match data.as_slice() {
+                    [0, 0] => (3120, 2080),
+                    [1, 0] => (6240, 4160),
+                    _ => return self.fail(0x201c, id),
+                };
                 self.attempts += 1;
                 if self.refuse_conversion == Some(self.attempts) {
                     return self.fail(0x2019, id);
@@ -270,15 +298,17 @@ impl FakeCamera {
                 }
                 self.conversions += 1;
                 let film = self.profile.get(Field::FilmSimulation).unwrap() as u16;
-                let mut jpeg = crate::jpeg::synthetic(6240, 4160, 160, &[(0x1401, film)]);
+                let mut image = self.rendered_bytes.clone().unwrap_or_else(|| {
+                    crate::jpeg::synthetic(width, height, 160, &[(0x1401, film)])
+                });
                 if self.unreadable_output {
-                    jpeg.truncate(40);
+                    image.truncate(40);
                 }
                 if self.late_conversion == Some(self.attempts) {
-                    self.late = Some((4, jpeg));
+                    self.late = Some((4, image));
                     return self.respond(code, id, None);
                 }
-                self.objects.insert(self.next_handle, jpeg);
+                self.objects.insert(self.next_handle, image);
                 self.next_handle += 1;
                 self.respond(code, id, None);
             }
@@ -367,7 +397,7 @@ fn slot_defaults(slot: usize) -> BTreeMap<u16, Vec<u8>> {
     }
     values.insert(0xd19c, 5500u32.to_le_bytes().to_vec());
     let mut name = Vec::new();
-    crate::ptp::write_string(&mut name, if slot == 4 { "MY ACROS" } else { "" });
+    ptp::write_string(&mut name, if slot == 4 { "MY ACROS" } else { "" });
     values.insert(0xd18d, name);
     values
 }
@@ -381,7 +411,7 @@ fn container(kind: u16, code: u16, id: u32, payload: &[u8]) -> Vec<u8> {
     out
 }
 
-impl Pipe for FakeCamera {
+impl UsbPipe for FakeCamera {
     async fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
         if self.expect_zlp {
             assert!(bytes.is_empty(), "expected a zero-length packet");

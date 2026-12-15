@@ -227,6 +227,7 @@ fn supported(id: &str, label: &str, kind: &str) -> ControlInput {
         unavailable: None,
         positions: None,
         initial: None,
+        power_on_position: None,
         relative: None,
         width: None,
         height: None,

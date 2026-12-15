@@ -189,7 +189,7 @@ the JavaScript origins without the path:
 
 ```text
 https://fujimod.com/api/auth/callback/google
-https://cozycat.tail2b5ca.ts.net:8794/api/auth/callback/google
+https://your-development-host.example/api/auth/callback/google
 ```
 
 The Google Auth Platform data access page must list `openid`,

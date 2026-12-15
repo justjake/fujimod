@@ -39,6 +39,15 @@ pub fn boot_rom(processor: &str) -> Result<StateRegion, String> {
             size: 0x4_0000,
             constant: false,
         }),
+        // XPP sequential reads stop at 0xFFF08000: the sparse window past
+        // 0xA000 changes between reads of one boot. The first 0x8000 bytes
+        // repeat identically, so the extent is constant (issue #355).
+        "xpp" => Ok(StateRegion {
+            name: "boot-rom".into(),
+            address: 0xFFF0_0000,
+            size: 0x8000,
+            constant: true,
+        }),
         _ => Err(format!(
             "{processor}: no established safely readable boot ROM extent"
         )),
@@ -60,7 +69,12 @@ mod tests {
             (rom.address, rom.size, rom.constant),
             (0xFFC00000, 262144, false)
         );
-        for generation in ["exr", "exrpro", "xpp", "xp4", "unknown"] {
+        let rom = boot_rom("xpp").unwrap();
+        assert_eq!(
+            (rom.address, rom.size, rom.constant),
+            (0xFFF00000, 32768, true)
+        );
+        for generation in ["exr", "exrpro", "xp4", "unknown"] {
             assert!(boot_rom(generation).is_err());
         }
     }

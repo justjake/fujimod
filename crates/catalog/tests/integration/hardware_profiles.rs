@@ -75,26 +75,60 @@ fn x70_board_connects_window_analysis_completion() {
 }
 
 #[test]
-fn xe2s_board_answers_the_phase_detection_extractor() {
-    // Stock AF writes the extractor control word 0xfff24004 at PC 0x92f008.
-    let value: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../catalog/bodies/xe2s/body.json")).unwrap();
-    let board = &value["hardware"]["board"];
-    let node = board["construction"]["nodes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|n| n["model"]["kind"] == "phase-detection")
-        .expect("phase-detection node");
-    assert!(node["windows"].as_array().unwrap().iter().any(|w| {
-        let base = w["base"].as_u64().unwrap();
-        (base..base + w["size"].as_u64().unwrap()).contains(&0xfff2_4004)
-    }));
-    assert_eq!(
-        board["native_device_inputs"]["phase_detection"]["kind"],
-        "phase-detection"
-    );
-    body("xe2s").validate("xe2s").unwrap();
+fn exr2_x_e2_boards_answer_the_phase_detection_extractor() {
+    // Stock AF writes the extractor control word 0xfff24004 (X-E2S 1.11 PC
+    // 0x92f008, X-E2 4.11 PC 0x92ef04).
+    for id in ["xe2", "xe2s"] {
+        let value = body_value(id);
+        let board = &value["hardware"]["board"];
+        let node = board["construction"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["model"]["kind"] == "phase-detection")
+            .unwrap_or_else(|| panic!("{id}: phase-detection node"));
+        assert!(node["windows"].as_array().unwrap().iter().any(|w| {
+            let base = w["base"].as_u64().unwrap();
+            (base..base + w["size"].as_u64().unwrap()).contains(&0xfff2_4004)
+        }));
+        assert_eq!(
+            board["native_device_inputs"]["phase_detection"]["kind"],
+            "phase-detection"
+        );
+        body(id).validate(id).unwrap();
+    }
+}
+
+#[test]
+fn exr2_x_e2_boards_own_the_wireless_sdio_host() {
+    // WIRELESS COMMUNICATION and MOUNT ADAPTOR SETTING start the radio: stock
+    // writes 0x2001 to the wireless SD host's clock word 0xfff5102c (X-E2S
+    // 1.11 PC 0x1d95bdc). X-E2S 1.11 and X-E2 4.11 carry the same
+    // 0x215c0-byte MT5931 image as the X70 and X100T (overlay4b 0x1ed041c), so
+    // each board declares their SDIO host and module, with no capability reply
+    // until one is measured.
+    for id in ["xe2", "xe2s"] {
+        let value = body_value(id);
+        let board = &value["hardware"]["board"];
+        let nodes = board["construction"]["nodes"].as_array().unwrap();
+        let owners: Vec<_> = nodes
+            .iter()
+            .filter(|n| {
+                n["windows"].as_array().unwrap().iter().any(|w| {
+                    let base = w["base"].as_u64().unwrap();
+                    (base..base + w["size"].as_u64().unwrap()).contains(&0xfff5_102c)
+                })
+            })
+            .collect();
+        assert_eq!(owners.len(), 1, "{id}");
+        let model = &owners[0]["model"];
+        assert_eq!(model["kind"], "sdio-host");
+        assert_eq!(model["module"]["protocol"], "mt5931");
+        assert_eq!(model["module"]["firmware_bytes"], 0x215c0);
+        assert!(model["module"]["mt5931"].get("capability_reply").is_none());
+        assert_eq!(board["native_device_inputs"]["sdio"]["kind"], "sdio-host");
+        body(id).validate(id).unwrap();
+    }
 }
 
 #[test]
@@ -195,12 +229,19 @@ fn resting_inputs_declare_no_session_choices() {
     );
 }
 
-fn body(id: &str) -> Body {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+fn body_path(id: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../catalog/bodies")
         .join(id)
-        .join("body.json");
-    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+        .join("body.json")
+}
+
+fn body(id: &str) -> Body {
+    serde_json::from_slice(&fs::read(body_path(id)).unwrap()).unwrap()
+}
+
+fn body_value(id: &str) -> serde_json::Value {
+    serde_json::from_slice(&fs::read(body_path(id)).unwrap()).unwrap()
 }
 
 #[test]

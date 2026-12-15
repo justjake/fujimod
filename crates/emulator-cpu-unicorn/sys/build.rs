@@ -107,7 +107,12 @@ fn main() {
         let directory = std::env::var("CAMERA_UNICORN_STATIC_DIR")
             .expect("CAMERA_UNICORN_STATIC_DIR must name the Emscripten Unicorn build");
         println!("cargo:rustc-link-search=native={directory}");
-        for name in ["unicorn", "arm-softmmu", "unicorn-common"] {
+        for name in [
+            "unicorn",
+            "arm-softmmu",
+            "aarch64-softmmu",
+            "unicorn-common",
+        ] {
             println!("cargo:rustc-link-lib=static={name}");
             println!("cargo:rerun-if-changed={directory}/lib{name}.a");
         }

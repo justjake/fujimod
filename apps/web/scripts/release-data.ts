@@ -1,7 +1,10 @@
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { validateIndex } from '../src/patch/catalog.ts';
 import {
+  releaseModels,
   siteRelease,
   sortReleases,
   type GitHubReleaseNotes,
@@ -37,7 +40,12 @@ async function githubReleases(request: typeof fetch, token?: string): Promise<Si
   return sortReleases(releases);
 }
 
-async function localReleases(directory: string): Promise<SiteRelease[]> {
+async function localReleases(directory: string, artifacts?: string): Promise<SiteRelease[]> {
+  const indexPath = artifacts && resolve(artifacts, 'patches.json');
+  const index =
+    indexPath && existsSync(indexPath)
+      ? validateIndex(JSON.parse(await readFile(indexPath, 'utf8')))
+      : undefined;
   const versions = new Intl.Collator('en', { numeric: true });
   const files = (await readdir(directory))
     .filter((name) => /^v?\d+\.\d+\.\d+\.md$/.test(name))
@@ -59,8 +67,12 @@ async function localReleases(directory: string): Promise<SiteRelease[]> {
       } catch {
         // Exported preview notes may be outside a Git checkout.
       }
+      const version = file.slice(0, -3);
       return {
-        version: file.slice(0, -3),
+        version,
+        ...(index?.release === version
+          ? { models: releaseModels(index.firmwares.map((f) => f.model)) }
+          : {}),
         publishedAt: (addedAt ? new Date(addedAt) : (await stat(path)).mtime).toISOString(),
         notes: await readFile(path, 'utf8'),
       };
@@ -71,6 +83,7 @@ async function localReleases(directory: string): Promise<SiteRelease[]> {
 interface ReleaseDataOptions {
   preview: boolean;
   notesDirectory?: string;
+  artifacts?: string;
   token?: string;
 }
 
@@ -80,7 +93,7 @@ export async function loadReleaseData(
 ): Promise<SiteReleaseData> {
   const releases = options.preview
     ? options.notesDirectory
-      ? await localReleases(options.notesDirectory)
+      ? await localReleases(options.notesDirectory, options.artifacts)
       : []
     : await githubReleases(request, options.token);
   const names = credits.contributors.map(({ name }) => name);

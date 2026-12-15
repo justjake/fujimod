@@ -3,7 +3,7 @@
 //! reads are recorded exactly like the NOR medium; page writes wait for the
 //! controller protocol and refuse until then.
 use crate::flash_storage::SIZE;
-use fujimod_emulator_devices::parts::nand::{Nand, Options, Overlay};
+use fujimod_emulator_devices::parts::nand::{Changes, Nand, Options, Overlay};
 use fujimod_emulator_devices::storage_reads::StorageReads;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
@@ -31,6 +31,26 @@ pub struct NandStorage {
 }
 
 impl NandStorage {
+    pub(crate) fn changes(&self) -> Changes {
+        self.die.changes()
+    }
+
+    pub(crate) fn validate_changes(&self, changes: &Changes) -> Result<(), String> {
+        self.die.with_changes(changes).map(|_| ())
+    }
+
+    pub(crate) fn retain_changes(&mut self, changes: &Changes) -> Result<(), String> {
+        let die = self.die.with_changes(changes)?;
+        self.dirty.extend(
+            self.die
+                .changed_main_pages()
+                .chain(die.changed_main_pages())
+                .map(u64::from),
+        );
+        self.die = die;
+        Ok(())
+    }
+
     /// The die base image is the update payload as the vendor stores it on the
     /// part (bit-inverted relative to the DAT file); the caller supplies those
     /// bytes already inverted, exactly like the NOR storage image.

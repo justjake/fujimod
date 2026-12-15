@@ -527,6 +527,11 @@ pub struct Core {
 }
 
 impl Core {
+    /// Whether this host backend emits A64 guest profiling counters.
+    pub fn supports_guest_profiling() -> bool {
+        unsafe { ffi::dynarmic_a64_profile_supported() }
+    }
+
     fn map_published_mmio(
         &self,
         address: u64,
@@ -945,7 +950,7 @@ fn scalar(register: Register) -> Result<(u32, usize), String> {
 
 impl Cpu for Core {
     fn start_guest_profile(&self) -> Result<(), String> {
-        if !unsafe { ffi::dynarmic_a64_profile_supported() } {
+        if !Self::supports_guest_profiling() {
             return Ok(());
         }
         let watch = self.profile_watch.borrow();
@@ -2585,7 +2590,8 @@ mod tests {
 
     #[test]
     fn a_guest_profile_counts_block_entries_and_keeps_watched_registers() {
-        if !unsafe { ffi::dynarmic_a64_profile_supported() } {
+        if !Core::supports_guest_profiling() {
+            eprintln!("skipped: Dynarmic's A64 guest profiling requires the x86-64 host backend");
             return;
         }
         let core = mapped_el1();

@@ -31,7 +31,10 @@ fn compile(operations: Vec<Vec<Operation>>) -> Module {
     compile_in(operations, &Environment::default())
 }
 fn compile_in(operations: Vec<Vec<Operation>>, environment: &Environment) -> Module {
-    let compiler = Compiler::new(&[] as &[&str]).unwrap();
+    compile_for(Guest::Arm, operations, environment)
+}
+fn compile_for(guest: Guest, operations: Vec<Vec<Operation>>, environment: &Environment) -> Module {
+    let compiler = Compiler::new(guest, &[] as &[&str]).unwrap();
     let blocks: Vec<_> = operations.into_iter().map(block).collect();
     let bodies = blocks
         .iter()
@@ -280,14 +283,14 @@ fn emits_memory_thunks_and_unaligned_host_access() {
                 Operation::GuestMemory {
                     store: false,
                     data: Data::Word(r(0)),
-                    address: r(1),
+                    address: Data::Word(r(1)),
                     memop: 0x21,
                 },
                 store(0, 0),
                 Operation::GuestMemory {
                     store: false,
                     data: Data::Double([r(2), r(3)]),
-                    address: r(1),
+                    address: Data::Word(r(1)),
                     memop: 0x33,
                 },
                 store(2, 4),
@@ -295,7 +298,7 @@ fn emits_memory_thunks_and_unaligned_host_access() {
                 Operation::GuestMemory {
                     store: true,
                     data: Data::Double([r(2), r(3)]),
-                    address: r(4),
+                    address: Data::Word(r(4)),
                     memop: 0x44,
                 },
                 Operation::Exit { value: 0x1234 },
@@ -327,6 +330,27 @@ fn emits_memory_thunks_and_unaligned_host_access() {
                 },
                 store(2, 8),
                 store(3, 12),
+                Operation::HostMemory {
+                    op: HostMemory::Load16Unsigned,
+                    data: r(2),
+                    base: r(14),
+                    offset: 1,
+                },
+                store(2, 16),
+                Operation::HostMemory {
+                    op: HostMemory::Load16Signed,
+                    data: r(2),
+                    base: r(14),
+                    offset: 1,
+                },
+                store(2, 20),
+                Operation::HostMemory {
+                    op: HostMemory::Load8Signed,
+                    data: r(2),
+                    base: r(14),
+                    offset: 1,
+                },
+                store(2, 24),
                 Operation::Exit { value: 0x1234 },
             ],
         ]),
@@ -351,7 +375,7 @@ fn dispatches_long_chains_with_live_retirement_and_fallback() {
 }
 #[test]
 fn refuses_invalid_batches_and_dispatch_metadata() {
-    let compiler = Compiler::new(&[] as &[&str]).unwrap();
+    let compiler = Compiler::new(Guest::Arm, &[] as &[&str]).unwrap();
     assert!(compiler.compile(&[]).is_err());
     let blocks = (0..65)
         .map(|_| {
@@ -371,7 +395,7 @@ fn refuses_invalid_batches_and_dispatch_metadata() {
 
 #[test]
 fn relocation_keeps_function_bytes_equal_and_rejects_backward_source_refs() {
-    let compiler = Compiler::new(&[] as &[&str]).unwrap();
+    let compiler = Compiler::new(Guest::Arm, &[] as &[&str]).unwrap();
     let operations = vec![
         Operation::Call {
             function: Value::Constant(9),
@@ -483,4 +507,55 @@ fn structured_forward_paths_and_backward_loops_preserve_the_bank() {
         operations.push(body);
     }
     run("control", compile(operations), &[]);
+}
+
+#[test]
+fn reset_links_keep_live_temporaries_local_and_reread_the_displacement() {
+    let mut programs = Vec::new();
+    for dispatch in [false, true] {
+        let mut ops = vec![
+            Operation::BranchIf {
+                lhs: r(0),
+                rhs: Value::Constant(0),
+                condition: Condition::Equal,
+                target: 0x5020,
+            },
+            Operation::Constant {
+                dst: r(9),
+                value: 42,
+            },
+            Operation::Goto { link: 0x502c },
+            store(9, 0),
+            Operation::Exit { value: 0x1234 },
+        ];
+        if dispatch {
+            ops.push(Operation::Branch { target: 0x5000 });
+        }
+        let analyzed = block(ops.clone());
+        assert_eq!(analyzed.blocks[2].successors(), &[3]);
+        assert!(analyzed.incoming().contains(r(9)));
+        programs.push(ops);
+    }
+    run("links", compile(programs), &[]);
+}
+
+#[test]
+fn retirement_adds_the_block_length_once_with_carry() {
+    for guest in [Guest::Arm, Guest::Aarch64] {
+        let programs = [1, 4, 0x1234].map(|count| {
+            vec![
+                Operation::Retire {
+                    base: r(14),
+                    count,
+                    offset: -16,
+                },
+                Operation::Exit { value: 0x1234 },
+            ]
+        });
+        run(
+            "retire",
+            compile_for(guest, programs.into(), &Environment::default()),
+            &[],
+        );
+    }
 }

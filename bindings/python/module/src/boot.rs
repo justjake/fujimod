@@ -201,7 +201,7 @@ impl Boot for CatalogBoot {
             .transpose()?;
         let options = boot::Options {
             update: inputs.update.into(),
-            boot_rom: inputs.boot_rom.ok_or("EXR II requires a boot ROM")?.into(),
+            boot_rom: inputs.boot_rom.map(Into::into),
             nand: inputs.nand,
             settings: inputs.settings,
             clock_seconds_2000: inputs.clock_seconds_2000,

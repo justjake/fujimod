@@ -153,7 +153,7 @@ export class WasmEngine implements Engine {
         this.progress?.(event.message, event.percent, event.assets);
         return;
       case 'state': {
-        const powered = event.state.poweredOn && event.supplyOn;
+        const powered = event.state.poweredOn && !event.state.poweredOff;
         if (powered !== this.latestPower) {
           this.latestPower = powered;
           this.powerListeners.emit(this.latestPower);

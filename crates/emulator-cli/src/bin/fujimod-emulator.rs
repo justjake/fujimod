@@ -1,5 +1,8 @@
 //! Native boot command: a camera description and a list of timed inputs, for every processor
 //! generation.
+#[path = "firmware_fetch/mod.rs"]
+mod firmware_fetch;
+
 use boot::host::Memory;
 use fujimod_camera::{self as camera, CameraDescription, Library, StateDir};
 use fujimod_catalog_configuration::RunCpuBackend;
@@ -19,7 +22,10 @@ use std::{
 const HELP: &str = "Usage: fujimod-emulator boot --camera CAMERA [--actions ACTIONS] [--seconds N] [--wall-seconds N]\n\
   [--output DIR] [--screenshot PNG] [--gui] [run flags]\n\
   fujimod-emulator open --camera CAMERA [--cpu-backend unicorn|dynarmic] [--picture SPEC]\n\
-  [--picture-ev STOPS] [--picture-focus N|N%] [--gui]\n\n\
+  [--picture-ev STOPS] [--picture-focus N|N%] [--gui]\n\
+  fujimod-emulator firmware fetch --library DIR ID...\n\n\
+firmware fetch downloads catalog-verified update files into DIR. IDs are firmware identities\n\
+such as x70-110. The download contains only the public update, without a boot ROM.\n\n\
 CAMERA is the camera description the MCP server's camera_open and Python's Board.open_camera take\n\
 (catalog/schemas/emulator-camera.generated.schema.json): body (required, a catalog body such as\n\
 xh2s), firmware (a version such as 7.30, a firmware id, or none; the body's newest when omitted),\n\
@@ -37,6 +43,8 @@ ACTIONS is a list of timed inputs (catalog/schemas/emulator-actions.generated.sc
 set ({control, position}), gpio ({port, pin, high}), poke ({address, value}),\n\
 power_input ({register, value}), hdmi ({connected: true}), usb ({connected: true}),\n\
 usb_enumerate ({}, XP5: a host enumerates the port and the run prints the descriptors),\n\
+ff80_identify ({}) and ff80_read ({address, size, sha256?}) (XP5: right after usb_enumerate, an\n\
+ff80 session reads the device information, then each range in order, and prints its SHA-256),\n\
 adc ({channel, sample}),\n\
 picture (a picture spec, as\n\
 the description's picture), picture_ev (stops) or picture_focus (N, N% or none).\n\
@@ -175,6 +183,7 @@ struct Arguments {
 enum Command {
     Boot(Arguments),
     Open(Arguments),
+    FirmwareFetch(firmware_fetch::Arguments),
 }
 
 /// Flags that take a value; `--gui` and `--discovery` are switches.
@@ -215,6 +224,7 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> Result<Option<Command>
         Some("--help" | "-h") => return Ok(None),
         Some("boot") => "boot",
         Some("open") => "open",
+        Some("firmware") => return firmware_fetch::parse(args),
         _ => return Err(HELP.into()),
     };
     if args.peek().is_some_and(|a| a == "--help" || a == "-h") {
@@ -415,6 +425,9 @@ struct Actions {
     hdmi_at_ms: Option<u64>,
     usb_at_ms: Option<u64>,
     usb_enumerate_at_ms: Option<u64>,
+    ff80_identify: bool,
+    /// `(address, size, expected sha256)`, in order.
+    ff80_reads: Vec<(u32, u32, Option<String>)>,
 }
 
 impl Actions {
@@ -475,6 +488,39 @@ impl Actions {
                         return Err("a USB cable is plugged in once".into());
                     }
                 }
+                ActionInput::Ff80Read(read) => {
+                    if read.size == 0 {
+                        return Err("an ff80_read size must be positive".into());
+                    }
+                    if u64::from(read.size) > fujimod_emulator_boot::xp5::DUMP_LIMIT {
+                        return Err(format!(
+                            "an ff80_read size {:#x} exceeds {:#x}",
+                            read.size,
+                            fujimod_emulator_boot::xp5::DUMP_LIMIT
+                        ));
+                    }
+                    if read.address.checked_add(read.size - 1).is_none() {
+                        return Err(format!(
+                            "an ff80_read range {:#x}+{:#x} passes the end of the 32-bit address space",
+                            read.address, read.size
+                        ));
+                    }
+                    if let Some(sha256) = &read.sha256
+                        && (sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()))
+                    {
+                        return Err(format!(
+                            "an ff80_read sha256 is 64 hexadecimal digits, not {sha256:?}"
+                        ));
+                    }
+                    built
+                        .ff80_reads
+                        .push((read.address, read.size, read.sha256.clone()));
+                }
+                ActionInput::Ff80Identify(_) => {
+                    if std::mem::replace(&mut built.ff80_identify, true) {
+                        return Err("ff80_identify is given once".into());
+                    }
+                }
                 ActionInput::UsbEnumerate(_) => {
                     if built.usb_enumerate_at_ms.replace(at).is_some() {
                         return Err("the USB port is enumerated once".into());
@@ -501,21 +547,26 @@ impl Actions {
         power: bool,
         timed_pictures: bool,
         adc: bool,
-        positions: bool,
     ) -> Result<(), String> {
         let is_xp5 = generation == "XP5";
-        if !positions && !self.positions.is_empty() {
-            return Err(format!("set actions need an XP5 run, not {generation}"));
-        }
         if !is_xp5 && self.hdmi_at_ms.is_some() {
             return Err(format!(
                 "hdmi actions need an XP5 HDMI transmitter, not {generation}"
             ));
         }
-        if !is_xp5 && (self.usb_at_ms.is_some() || self.usb_enumerate_at_ms.is_some()) {
+        if !is_xp5
+            && (self.usb_at_ms.is_some()
+                || self.usb_enumerate_at_ms.is_some()
+                || self.ff80_identify
+                || !self.ff80_reads.is_empty())
+        {
             return Err(format!(
-                "usb and usb_enumerate actions need an XP5 run, not {generation}"
+                "usb, usb_enumerate and ff80 actions need an XP5 run, not {generation}"
             ));
+        }
+        if (self.ff80_identify || !self.ff80_reads.is_empty()) && self.usb_enumerate_at_ms.is_none()
+        {
+            return Err("ff80 actions follow a usb_enumerate action".into());
         }
         if !power && !self.power.is_empty() {
             return Err(format!(
@@ -881,7 +932,7 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
     )?;
     boot_options
         .actions
-        .refuse("EXR II", false, false, false, false, false)?;
+        .refuse("EXR II", false, false, false, false)?;
     if boot_options.cards.sd_card_2.is_some() {
         return Err("an EXR II body has one SD card slot".into());
     }
@@ -923,11 +974,7 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
         .map_err(|error| error.to_string())?;
     let options = Options {
         update: boot_options.files.update.clone(),
-        boot_rom: boot_options
-            .files
-            .boot_rom
-            .clone()
-            .ok_or("this camera needs its boot ROM")?,
+        boot_rom: boot_options.files.boot_rom.clone(),
         nand: boot_options.camera_path(&boot_options.camera.nand_image),
         settings: None,
         clock_seconds_2000: boot_options.clock_seconds_2000,
@@ -963,6 +1010,7 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
         .iter()
         .map(|specification| boot::host::parse_stub(specification))
         .collect::<Result<Vec<_>, _>>()?;
+    let selection = resolved.reference.clone();
     let mut session = boot::open(resolved, boot::StartupInputs::Exr2 { options, mode })?.session;
     for change in &boot_options.scene_start {
         session.change_scene(change)?;
@@ -984,6 +1032,12 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
             .write_physical(*address, &word.to_le_bytes())?;
     }
     session.board.set_execution_policy(execution_policy)?;
+    boot::host::schedule_positions(
+        &mut session,
+        &selection,
+        boot::EXR2_TICKS_PER_SECOND,
+        &boot_options.actions.positions,
+    )?;
     let trace = pc_trace
         .as_ref()
         .map(|output| output.begin(&session))
@@ -1078,7 +1132,7 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
             .map_err(|e| format!("{}: {e}", path.display()))?;
     }
     Ok(Outcome {
-        success: matches!(report.status.as_str(), "rec" | "time-limit"),
+        success: matches!(report.status.as_str(), "rec" | "time-limit" | "powered-off"),
     })
 }
 
@@ -1093,7 +1147,7 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
     )?;
     boot_options
         .actions
-        .refuse("XP5", true, false, true, false, true)?;
+        .refuse("XP5", true, false, true, false)?;
     if boot_options.camera.nand_image.is_some() {
         return Err("camera.nand_image does not apply to XP5 runs".into());
     }
@@ -1109,6 +1163,12 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
             .join(",")
     });
     let gui = boot_options.gui;
+    let ff80 = boot_options.actions.ff80_identify || !boot_options.actions.ff80_reads.is_empty();
+    if gui && ff80 {
+        // The window serves the run's USB port itself; nothing would serve
+        // the ff80 client's requests.
+        return Err("ff80 actions do not run under --gui".into());
+    }
     let handover_cache = std::env::current_exe()
         .ok()
         .filter(|_| !std::env::var("FUJIMOD_HANDOVER_CACHE").is_ok_and(|value| value.trim() == "0"))
@@ -1148,6 +1208,7 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
         hdmi_connect_at_ms: boot_options.actions.hdmi_at_ms,
         usb_connect_at_ms: boot_options.actions.usb_at_ms,
         usb_enumerate_at_ms: boot_options.actions.usb_enumerate_at_ms,
+        usb_client: None,
         pokes: boot_options
             .actions
             .pokes
@@ -1191,11 +1252,23 @@ fn run_xp5(boot_options: Boot) -> Result<Outcome, String> {
         );
         return Ok(Outcome { success: true });
     }
+    let mut run = run;
+    let client =
+        ff80.then(|| ff80_client::spawn(&mut run, boot_options.actions.ff80_reads.clone()));
     let report = xp5::run_boot(run)?;
     println!(
         "{}",
         serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
     );
+    if let Some(client) = client {
+        // A failed exchange or a range that does not match its sha256 fails
+        // the run, after its report.
+        client
+            .join()
+            .map_err(|_| "ff80 client panicked".to_string())?
+            .map_err(|error| format!("ff80: {error}"))?;
+        eprintln!("FUJIMOD ff80: done");
+    }
     Ok(Outcome { success: true })
 }
 
@@ -1214,7 +1287,7 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
     )?;
     options
         .actions
-        .refuse("application-profile", false, true, true, true, false)?;
+        .refuse("application-profile", false, true, true, true)?;
     let resolved = options.resolved.clone();
     let card = Boot::card(&options.cards.first());
     if !card.present || card.write_protected {
@@ -1303,6 +1376,12 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
         snapshot.restore(session)?;
     }
     session.board.set_execution_policy(policy)?;
+    boot::host::schedule_positions(
+        session,
+        &resolved.reference,
+        started.ticks_per_second,
+        &options.actions.positions,
+    )?;
     session.board.install_discovery_callee_stubs(&stubs)?;
     let trace = trace_output
         .as_ref()
@@ -1377,11 +1456,13 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
             loaded.advance(&board.board, now, &stubbed)?;
         }
         if next_status.is_some_and(|at| at <= now) {
+            let boot::application::Board::Shared(session) = &board.board;
             eprintln!(
                 "FUJIMOD status {}",
                 serde_json::json!({
                     "engine": board.engine,
                     "cpu_backend": cpu_backend,
+                    "powered_off": session.powered_off(),
                     "instructions": counts,
                     "now": now
                 })
@@ -1592,6 +1673,10 @@ fn run() -> Result<Outcome, String> {
         }
         Some(Command::Open(arguments)) => run_open(arguments),
         Some(Command::Boot(arguments)) => run_boot(&arguments),
+        Some(Command::FirmwareFetch(arguments)) => {
+            firmware_fetch::run(arguments)?;
+            Ok(Outcome { success: true })
+        }
     }
 }
 
@@ -1632,7 +1717,7 @@ mod tests {
     fn arguments(command: Option<Command>) -> Arguments {
         match command {
             Some(Command::Boot(arguments) | Command::Open(arguments)) => arguments,
-            None => panic!("no command"),
+            _ => panic!("expected a camera command"),
         }
     }
 
@@ -1838,21 +1923,17 @@ mod tests {
         };
         assert!(
             actions(0)
-                .refuse("EXR II", false, false, false, false, false)
+                .refuse("EXR II", false, false, false, false)
                 .is_ok()
         );
         let error = actions(10)
-            .refuse("EXR II", false, false, false, false, false)
+            .refuse("EXR II", false, false, false, false)
             .unwrap_err();
         assert!(
             error.contains("timed picture, picture_ev and picture_focus actions"),
             "{error}"
         );
-        assert!(
-            actions(10)
-                .refuse("XP5", true, false, true, false, true)
-                .is_ok()
-        );
+        assert!(actions(10).refuse("XP5", true, false, true, false).is_ok());
     }
 
     #[test]
@@ -1901,7 +1982,7 @@ mod tests {
         assert_eq!(edges.len(), 6);
         assert!(
             actions
-                .refuse("EXR II", false, false, false, false, false)
+                .refuse("EXR II", false, false, false, false)
                 .err()
                 .unwrap()
                 .contains("XP5")
@@ -1912,13 +1993,13 @@ mod tests {
         .unwrap();
         let adc = Actions::from_list(&adc.0).unwrap();
         assert!(
-            adc.refuse("XP5", true, false, true, false, true)
+            adc.refuse("XP5", true, false, true, false)
                 .err()
                 .unwrap()
                 .contains("adc")
         );
         assert!(
-            adc.refuse("application-profile", false, true, true, true, false)
+            adc.refuse("application-profile", false, true, true, true)
                 .is_ok()
         );
         let misaligned: fujimod_camera::Actions = serde_json::from_value(serde_json::json!([
@@ -1941,13 +2022,13 @@ mod tests {
             {"at_ms": 1500, "usb_enumerate": {}}
         ]))
         .unwrap();
-        assert!(usb.refuse("XP5", true, false, true, false, true).is_ok());
+        assert!(usb.refuse("XP5", true, false, true, false).is_ok());
         let error = usb
-            .refuse("EXR II", false, false, false, false, false)
+            .refuse("EXR II", false, false, false, false)
             .unwrap_err();
-        assert!(error.contains("usb and usb_enumerate"), "{error}");
+        assert!(error.contains("usb, usb_enumerate"), "{error}");
         assert!(
-            usb.refuse("application-profile", false, true, true, true, false)
+            usb.refuse("application-profile", false, true, true, true)
                 .is_err()
         );
         for refused in [
@@ -1963,6 +2044,54 @@ mod tests {
         let unknown: Result<fujimod_camera::Actions, _> =
             serde_json::from_value(serde_json::json!([{"at_ms": 0, "usb_enumerate": {"port": 1}}]));
         assert!(unknown.is_err());
+    }
+
+    /// ff80 actions are XP5 actions served after the enumeration: they need
+    /// one, identification is given once, and a read has bytes to read, ends
+    /// within the 32-bit address space, fits the dump limit and expects a
+    /// whole SHA-256.
+    #[test]
+    fn ff80_actions_follow_an_enumeration() {
+        const SHA: &str = "9ac060fa0b114fda37020c5479d0cb1ccc80e89b1f23b7c9142ba9d037a5ce4b";
+        let list = |value: serde_json::Value| {
+            let list: fujimod_camera::Actions = serde_json::from_value(value).unwrap();
+            Actions::from_list(&list.0)
+        };
+        let ff80 = list(serde_json::json!([
+            {"at_ms": 1000, "usb": {"connected": true}},
+            {"at_ms": 1500, "usb_enumerate": {}},
+            {"at_ms": 1500, "ff80_identify": {}},
+            {"at_ms": 1500, "ff80_read": {"address": 4096, "size": 16}},
+            {"at_ms": 1500, "ff80_read": {"address": 8192, "size": 4, "sha256": SHA}},
+            {"at_ms": 1500, "ff80_read": {"address": 0xffff_ff00u32, "size": 0x100}}
+        ]))
+        .unwrap();
+        assert!(ff80.ff80_identify);
+        assert_eq!(
+            ff80.ff80_reads,
+            [
+                (4096, 16, None),
+                (8192, 4, Some(SHA.to_string())),
+                (0xffff_ff00, 0x100, None)
+            ]
+        );
+        assert!(ff80.refuse("XP5", true, false, true, false).is_ok());
+        let error = ff80
+            .refuse("EXR II", false, false, false, false)
+            .unwrap_err();
+        assert!(error.contains("ff80"), "{error}");
+        let alone = list(serde_json::json!([{"at_ms": 0, "ff80_identify": {}}])).unwrap();
+        let error = alone.refuse("XP5", true, false, true, false).unwrap_err();
+        assert!(error.contains("usb_enumerate"), "{error}");
+        for refused in [
+            serde_json::json!([{"at_ms": 0, "ff80_identify": {}}, {"at_ms": 0, "ff80_identify": {}}]),
+            serde_json::json!([{"at_ms": 0, "ff80_read": {"address": 0, "size": 0}}]),
+            serde_json::json!([{"at_ms": 0, "ff80_read": {"address": 0xffff_ff00u32, "size": 0x200}}]),
+            serde_json::json!([{"at_ms": 0, "ff80_read": {"address": 0, "size": 0x100_0001}}]),
+            serde_json::json!([{"at_ms": 0, "ff80_read": {"address": 0, "size": 4, "sha256": "00"}}]),
+        ] {
+            assert!(list(refused.clone()).is_err(), "{refused}");
+        }
     }
 
     #[test]
@@ -2032,5 +2161,316 @@ mod tests {
             .unwrap(),
         );
         assert_eq!(arguments.run.cpu_backend.as_deref(), Some("unicorn"));
+    }
+}
+
+/// An ff80 session over the emulated USB port: fujimod-usb's own protocol
+/// code, with the run's USB host as its endpoints.
+mod ff80_client {
+    use fujimod_emulator_boot::xp5::{Run, UsbReply, UsbRequest};
+    use fujimod_usb::{
+        connection::{Connection, InterfaceSelection, TransferOptions},
+        emulator::{
+            Completion, ControlRequest, ControlType, EndpointAddress, EndpointDescriptor,
+            EndpointFuture, EndpointKind, EndpointProvider, Endpoints, InterfaceDescriptor,
+            PacketSize, Recipient, TransferError,
+        },
+        ff80::commands::{
+            info::InfoSelector,
+            memory::{Address, DebugMemoryLimits, MemoryRange, ReadMemory},
+        },
+    };
+    use sha2::{Digest, Sha256};
+    use std::sync::mpsc::{Sender, channel};
+    use std::{num::NonZeroU32, time::Duration};
+
+    type Link = Sender<(UsbRequest, Sender<UsbReply>)>;
+
+    /// The X100VI/X-T5 ff80 interface as the enumeration reported it.
+    const SELECTION: InterfaceSelection = InterfaceSelection {
+        configuration: 1,
+        interface: 0,
+        alternate: 0,
+    };
+
+    fn call(link: &Link, request: UsbRequest) -> UsbReply {
+        let (reply, answer) = channel();
+        link.send((request, reply))
+            .map_err(|_| "the run stopped serving USB".to_string())?;
+        answer
+            .recv()
+            .map_err(|_| "the run stopped serving USB".to_string())?
+    }
+
+    fn completion(result: UsbReply, transferred: usize) -> Completion {
+        match result {
+            Ok(_) => Completion {
+                transferred,
+                status: Ok(()),
+            },
+            Err(error) => {
+                eprintln!("FUJIMOD ff80: transfer failed: {error}");
+                Completion {
+                    transferred: 0,
+                    status: Err(TransferError::Fault),
+                }
+            }
+        }
+    }
+
+    struct Port(Link);
+    impl Endpoints for Port {
+        fn control_out<'a>(
+            &'a mut self,
+            request: ControlRequest,
+            data: &'a [u8],
+        ) -> EndpointFuture<'a, Completion> {
+            Box::pin(async move {
+                let kind = match request.control_type {
+                    ControlType::Standard => 0,
+                    ControlType::Class => 1,
+                    ControlType::Vendor => 2,
+                } << 5;
+                let recipient = match request.recipient {
+                    Recipient::Device => 0,
+                    Recipient::Interface => 1,
+                    Recipient::Endpoint => 2,
+                    Recipient::Other => 3,
+                };
+                let mut setup = [kind | recipient, request.request, 0, 0, 0, 0, 0, 0];
+                setup[2..4].copy_from_slice(&request.value.to_le_bytes());
+                setup[4..6].copy_from_slice(&request.index.to_le_bytes());
+                let result = call(
+                    &self.0,
+                    UsbRequest::ControlOut {
+                        setup,
+                        data: data.to_vec(),
+                    },
+                );
+                completion(result, data.len())
+            })
+        }
+        fn bulk_out<'a>(
+            &'a mut self,
+            endpoint: EndpointAddress,
+            data: &'a [u8],
+        ) -> EndpointFuture<'a, Completion> {
+            Box::pin(async move {
+                let result = call(
+                    &self.0,
+                    UsbRequest::BulkOut {
+                        endpoint: endpoint.get(),
+                        data: data.to_vec(),
+                    },
+                );
+                completion(result, data.len())
+            })
+        }
+        fn bulk_in<'a>(
+            &'a mut self,
+            endpoint: EndpointAddress,
+            data: &'a mut [u8],
+        ) -> EndpointFuture<'a, Completion> {
+            Box::pin(async move {
+                match call(
+                    &self.0,
+                    UsbRequest::BulkIn {
+                        endpoint: endpoint.get(),
+                        length: data.len(),
+                    },
+                ) {
+                    Ok(bytes) => {
+                        let n = bytes.len().min(data.len());
+                        data[..n].copy_from_slice(&bytes[..n]);
+                        Completion {
+                            transferred: bytes.len(),
+                            status: Ok(()),
+                        }
+                    }
+                    Err(error) => completion(Err(error), 0),
+                }
+            })
+        }
+        fn release(&mut self) -> EndpointFuture<'_, Result<(), TransferError>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    struct Provider {
+        link: Link,
+        interfaces: Vec<InterfaceDescriptor>,
+    }
+    impl EndpointProvider for Provider {
+        fn interfaces(&self) -> &[InterfaceDescriptor] {
+            &self.interfaces
+        }
+        fn claim(
+            &mut self,
+            _selection: InterfaceSelection,
+        ) -> EndpointFuture<'_, Result<Box<dyn Endpoints>, TransferError>> {
+            Box::pin(async move {
+                // SET_CONFIGURATION 1, as the host does before claiming.
+                call(
+                    &self.link,
+                    UsbRequest::ControlOut {
+                        setup: [0, 9, SELECTION.configuration, 0, 0, 0, 0, 0],
+                        data: Vec::new(),
+                    },
+                )
+                .map_err(|error| {
+                    eprintln!("FUJIMOD ff80: SET_CONFIGURATION failed: {error}");
+                    TransferError::Fault
+                })?;
+                Ok(Box::new(Port(self.link.clone())) as Box<dyn Endpoints>)
+            })
+        }
+    }
+
+    fn endpoint(address: u8, kind: EndpointKind, size: u16) -> EndpointDescriptor {
+        EndpointDescriptor {
+            address: EndpointAddress::new(address).expect("valid endpoint"),
+            kind,
+            packet_size: PacketSize::new(size).expect("nonzero"),
+        }
+    }
+
+    /// Bytes per ff80 read command: conservative, not a measured device limit.
+    const READ_CHUNK: u32 = 256;
+
+    async fn read_range(
+        session: &mut fujimod_usb::ff80::Session,
+        address: u32,
+        size: u32,
+        expected: Option<&str>,
+    ) -> Result<(), String> {
+        let limits = DebugMemoryLimits {
+            read: NonZeroU32::new(READ_CHUNK).unwrap(),
+            write: NonZeroU32::MIN,
+        };
+        // The actions refuse a size over the dump limit, so this allocation
+        // is bounded.
+        let mut bytes = Vec::with_capacity(size as usize);
+        while (bytes.len() as u32) < size {
+            let offset = bytes.len() as u32;
+            let at = address
+                .checked_add(offset)
+                .ok_or_else(|| format!("read {address:#x}+{size:#x} passes 0xffffffff"))?;
+            let length = READ_CHUNK.min(size - offset);
+            let range = MemoryRange::new(Address(at), NonZeroU32::new(length).unwrap())
+                .map_err(|error| error.to_string())?;
+            let request = ReadMemory::new(range, limits).map_err(|error| error.to_string())?;
+            match session.read_memory(request).await {
+                Ok(chunk) if chunk.len() == length as usize => bytes.extend(chunk),
+                Ok(chunk) => {
+                    return Err(format!(
+                        "read {at:#x}+{length:#x} returned {} bytes",
+                        chunk.len()
+                    ));
+                }
+                Err(error) => return Err(format!("read {at:#x}+{length:#x} failed: {error}")),
+            }
+        }
+        let digest: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let head: String = bytes.iter().take(16).map(|b| format!("{b:02x}")).collect();
+        let verdict = match expected {
+            Some(want) if want.eq_ignore_ascii_case(&digest) => "match",
+            Some(_) => "MISMATCH",
+            None => "no-expectation",
+        };
+        eprintln!(
+            "FUJIMOD ff80: read {address:#x}+{size:#x} sha256={digest} {verdict} head={head}"
+        );
+        if verdict == "MISMATCH" {
+            return Err(format!(
+                "read {address:#x}+{size:#x} has sha256 {digest}, not {}",
+                expected.unwrap_or_default()
+            ));
+        }
+        Ok(())
+    }
+
+    async fn identify(link: Link, reads: Vec<(u32, u32, Option<String>)>) -> Result<(), String> {
+        let mut provider = Provider {
+            link,
+            interfaces: vec![InterfaceDescriptor {
+                selection: SELECTION,
+                endpoints: vec![
+                    endpoint(0x01, EndpointKind::Bulk, 512),
+                    endpoint(0x81, EndpointKind::Bulk, 512),
+                    endpoint(0x82, EndpointKind::Interrupt, 8),
+                ],
+            }],
+        };
+        let connection = Connection::open_emulated(
+            &mut provider,
+            SELECTION,
+            TransferOptions {
+                // Per transfer, in wall time: the guest runs far slower than a camera.
+                timeout: Duration::from_secs(1800),
+                max_reply_bytes: NonZeroU32::new(4096).unwrap(),
+            },
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+        let mut session = connection
+            .begin_session(None)
+            .await
+            .map_err(|error| error.to_string())?;
+        {
+            let info = session.info();
+            eprintln!(
+                "FUJIMOD ff80: session open, id 0x{:04x}, packet {}, raw {:02x?}",
+                info.id, info.advertised_packet_bytes, info.raw_open_reply
+            );
+        }
+        // Serial is left out: it is personal data on an owner's dump.
+        for selector in [
+            InfoSelector::Vendor,
+            InfoSelector::Manufacturer,
+            InfoSelector::Product,
+            InfoSelector::InternalVersion,
+            InfoSelector::DeviceType,
+            InfoSelector::Framework,
+        ] {
+            match session.device_info(selector).await {
+                Ok(info) => eprintln!("FUJIMOD ff80: {selector:?} = {:?}", info.text),
+                Err(error) => {
+                    return Err(format!("{selector:?} failed: {error}"));
+                }
+            }
+        }
+        let started = std::time::Instant::now();
+        let mut total = 0u64;
+        for (address, size, expected) in &reads {
+            if let Err(error) = read_range(&mut session, *address, *size, expected.as_deref()).await
+            {
+                // A failed exchange leaves the session's completion unknown; do not close it.
+                eprintln!("FUJIMOD ff80: stopping after a failed read: {error}");
+                return Err(error);
+            }
+            total += u64::from(*size);
+        }
+        if !reads.is_empty() {
+            eprintln!(
+                "FUJIMOD ff80: read {total} bytes in {:.1} s wall",
+                started.elapsed().as_secs_f64()
+            );
+        }
+        let closed = session.close().await.map_err(|error| error.to_string())?;
+        eprintln!("FUJIMOD ff80: session closed, reply {closed:02x?}");
+        Ok(())
+    }
+
+    /// Give the run a USB client and start the session on its own thread.
+    pub fn spawn(
+        run: &mut Run,
+        reads: Vec<(u32, u32, Option<String>)>,
+    ) -> std::thread::JoinHandle<Result<(), String>> {
+        let (link, requests) = channel();
+        run.usb_client = Some(requests);
+        std::thread::spawn(move || futures_lite::future::block_on(identify(link, reads)))
     }
 }

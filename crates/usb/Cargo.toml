@@ -23,6 +23,7 @@ fujimod-catalog-card.workspace = true
 async-lock = "3"
 async-channel = "2"
 serde = { workspace = true, features = ["derive"] }
+fujimod-ptp.workspace = true
 fujimod-usb-proxy = { path = "../usb-proxy" }
 fujimod-webrtc = { path = "../webrtc" }
 sha2.workspace = true

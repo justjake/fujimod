@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   encodeIntoSharedMemory,
   sharedStringEncoding,
@@ -134,7 +135,10 @@ await test('Unicorn cache reuse requires the configured source and toolchain set
     CMAKE_HOME_DIRECTORY: source,
     CMAKE_TOOLCHAIN_FILE:
       '/toolchain/emsdk/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake',
-    UNICORN_ARCH: 'arm',
+    UNICORN_ARCH: 'arm;aarch64',
+    CMAKE_PROJECT_unicorn_INCLUDE: fileURLToPath(
+      new URL('../../../../crates/emulator-cpu-unicorn/wasm-guests.cmake', import.meta.url),
+    ),
     UNICORN_BUILD_TESTS: 'OFF',
     UNICORN_INSTALL: 'OFF',
     UNICORN_LEGACY_STATIC_ARCHIVE: 'OFF',
@@ -150,6 +154,15 @@ await test('Unicorn cache reuse requires the configured source and toolchain set
   );
   try {
     assert(unicornCacheMatches(cachePath, plan));
+    assert(plan.cmakeConfigure.includes(`-DUNICORN_ARCH=${entries.UNICORN_ARCH}`));
+    assert(
+      plan.cmakeConfigure.includes(
+        `-DCMAKE_PROJECT_unicorn_INCLUDE=${entries.CMAKE_PROJECT_unicorn_INCLUDE}`,
+      ),
+    );
+    assert(!plan.cFlags.includes('-DCONFIG_TCI_WASM_TIER'));
+    writeFileSync(cachePath, 'UNICORN_ARCH:STRING=arm\n', { flag: 'a' });
+    assert(!unicornCacheMatches(cachePath, plan));
     writeFileSync(cachePath, `CMAKE_HOME_DIRECTORY:INTERNAL=/different/source\n`);
     assert(!unicornCacheMatches(cachePath, plan));
   } finally {

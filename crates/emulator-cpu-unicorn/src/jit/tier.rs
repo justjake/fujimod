@@ -2,7 +2,7 @@
 //! modules, owns table handles and exposes the engine's declared metadata.
 use super::{
     Compiler, Environment, Helper, Module, PreparedFunction,
-    ir::{Operation, Value},
+    ir::{Guest, Operation, Value},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -16,7 +16,9 @@ use std::{
 pub struct JitOptions {
     pub threshold: u32,
     pub batch_size: usize,
+    /// Per guest architecture. Dispatchers and compiled code cannot be shared.
     pub max_functions: usize,
+    /// Resident code budget per guest architecture.
     pub max_bytes: usize,
 }
 impl Default for JitOptions {
@@ -54,6 +56,7 @@ pub struct Metadata {
 /// Invalidations arrive after the engine has cleared its native TB slot.
 /// Slot addresses are writable only until that generation is invalidated.
 pub trait Host {
+    fn guest(&self) -> Guest;
     fn dispatch_layout(&mut self) -> Result<Vec<u32>, String>;
     fn metadata(&mut self, engine: u32) -> Result<Metadata, String>;
     fn helper(&mut self, pointer: u32) -> Result<Option<Helper>, String>;
@@ -85,6 +88,32 @@ pub struct Stats {
     pub last_error: Option<String>,
     #[tsify(type = "Record<string, number>")]
     pub unsupported_operations: BTreeMap<String, u64>,
+}
+impl Stats {
+    #[cfg(target_os = "emscripten")]
+    pub(super) fn combined(&self, other: &Self) -> Self {
+        let mut unsupported_operations = self.unsupported_operations.clone();
+        for (name, count) in &other.unsupported_operations {
+            *unsupported_operations.entry(name.clone()).or_default() += count;
+        }
+        Self {
+            offered: self.offered + other.offered,
+            compiled: self.compiled + other.compiled,
+            unsupported: self.unsupported + other.unsupported,
+            failures: self.failures + other.failures,
+            invalidations: self.invalidations + other.invalidations,
+            flushes: self.flushes + other.flushes,
+            batches: self.batches + other.batches,
+            cache_hits: self.cache_hits + other.cache_hits,
+            generated_bytes: self.generated_bytes + other.generated_bytes,
+            dispatcher_bytes: self.dispatcher_bytes + other.dispatcher_bytes,
+            compile_milliseconds: self.compile_milliseconds + other.compile_milliseconds,
+            prepare_milliseconds: self.prepare_milliseconds + other.prepare_milliseconds,
+            capacity_refusals: self.capacity_refusals + other.capacity_refusals,
+            last_error: self.last_error.clone().or_else(|| other.last_error.clone()),
+            unsupported_operations,
+        }
+    }
 }
 /// Browser tier counters published to the host.
 #[derive(Clone, Debug, serde::Serialize)]
@@ -304,7 +333,7 @@ impl State {
                 if let std::collections::btree_map::Entry::Vacant(e) = self.engines.entry(engine) {
                     let metadata = host.metadata(engine)?;
                     e.insert(Engine {
-                        compiler: Compiler::new(&metadata.names)?,
+                        compiler: Compiler::new(host.guest(), &metadata.names)?,
                         environment: metadata.environment,
                     });
                 }

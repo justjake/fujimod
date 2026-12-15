@@ -24,6 +24,17 @@ fn xp4_camera_requests_use_application_startup() {
 }
 
 #[test]
+#[cfg(all(feature = "xp5-startup", not(target_arch = "wasm32")))]
+fn xp5_power_cycle_rom_is_optional_for_loader_startup() {
+    let mut resolved = ResolvedConfiguration::bundled("xt5-432").unwrap();
+    assert_eq!(resolved.start, RunStart::Loader);
+    assert_eq!(boot_rom_use(&resolved).unwrap(), BootRomUse::Optional);
+
+    resolved.start = RunStart::Rom;
+    assert_eq!(boot_rom_use(&resolved).unwrap(), BootRomUse::Required);
+}
+
+#[test]
 fn clock_override_updates_the_device_clock_and_requires_one_rtc() {
     let mut plan = json!({"nodes":[{"endpoint":{"clock":{
         "initial_seconds": 0, "maximum_seconds": u32::MAX,
@@ -609,7 +620,7 @@ fn shipped_preparation_opens_the_same_board_as_selected_files() {
             ResolvedConfiguration::with_overlays(CONFIGURATION, &[]).unwrap(),
             Options {
                 update: PathBuf::from(&update).into(),
-                boot_rom: PathBuf::from(&boot_rom).into(),
+                boot_rom: Some(PathBuf::from(&boot_rom).into()),
                 nand: None,
                 settings: None,
                 clock_seconds_2000: None,
@@ -635,7 +646,7 @@ fn shipped_preparation_opens_the_same_board_as_selected_files() {
     let restored = Prepared::from_json(&serde_json::from_str(&text).unwrap()).unwrap();
     let inputs = InputBytes {
         update: std::fs::read(&update).unwrap(),
-        boot_rom: std::fs::read(&boot_rom).unwrap(),
+        boot_rom: Some(std::fs::read(&boot_rom).unwrap()),
         nand: None,
         settings: None,
         clock_seconds_2000: None,
@@ -660,7 +671,7 @@ fn restart_payload_reconstructs_the_rom_board_after_wake() {
         ResolvedConfiguration::with_overlays("x70-110-rec", &[]).unwrap(),
         Options {
             update: PathBuf::from(update).into(),
-            boot_rom: PathBuf::from(boot_rom).into(),
+            boot_rom: Some(PathBuf::from(boot_rom).into()),
             nand: None,
             settings: None,
             clock_seconds_2000: None,
@@ -776,7 +787,7 @@ fn input_bytes_are_refused_before_any_board_when_they_differ_from_the_prepared_i
     let prepared = prepare("x70-110-rec", &[]).unwrap();
     let inputs = InputBytes {
         update: vec![0; 4],
-        boot_rom: vec![0; 4],
+        boot_rom: Some(vec![0; 4]),
         nand: None,
         settings: None,
         clock_seconds_2000: None,

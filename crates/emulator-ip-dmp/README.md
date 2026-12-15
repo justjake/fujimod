@@ -21,8 +21,9 @@ formats and unsupported configurations return errors. A rejected list publishes
 no target writes or updated program state.
 
 Native DMP 3D command lists use the host WGSL renderer by default and require a
-hardware adapter. Set `FUJIMOD_DMP_CPU=1` to use the CPU renderer; WebAssembly
-always uses the CPU renderer. `FUJIMOD_DMP_VERIFY_GPU=1` selects the GPU path
+hardware adapter. Set `FUJIMOD_DMP_CPU=1` to use the CPU renderer. The browser
+worker defaults to the CPU renderer and can load the WebGPU renderer when the
+runtime sets `dmpCpuRenderer: false`. `FUJIMOD_DMP_VERIFY_GPU=1` selects the GPU path
 even when the CPU option is set, compares its snapshots and write ranges
 against the CPU reference, then returns the GPU result. The CPU renderer uses
 integer scan conversion with the same edge equations and top-left rule as the

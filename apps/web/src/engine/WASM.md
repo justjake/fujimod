@@ -1,9 +1,9 @@
 # Browser engine
 
 The web app has one engine: the standalone Rust WebAssembly module, owned by a
-module worker. `createEngine(onError)` exposes the typed Engine API. All CPU,
-device, control, card, scene and history operations are methods of the generated
-`Camera` binding.
+module worker. `createEngine(onError)` exposes the typed Engine API through
+worker messages. The worker uses the generated `Camera` binding for execution,
+device, control, card, scene and history operations.
 The production input table comes from the native `state.inputs` result.
 
 `wasm.json` selects the module, binary, checked graph, guest tick rate, initial
@@ -21,8 +21,9 @@ Wasm view until the synchronous frame listener returns. Metrics count native
 source events separately from delivered LCD frames. Host inspection never
 advances the guest.
 
-In-memory history IDs belong to their session. The worker retains eight explicit checkpoints
-at two guest-second intervals; Undo uses native rollback, falling back to a
+In-memory history IDs belong to their session. The worker takes an explicit
+checkpoint every two guest seconds during live execution. The native history
+keeps at most eight explicit checkpoints; Undo uses native rollback, falling back to a
 retained checkpoint when the finer native history has expired. CBOR history is
 opaque to JavaScript. Checkpoints are distinct from durable camera saves;
 portable media CBOR contains committed SD/NAND bytes, power state and persistent

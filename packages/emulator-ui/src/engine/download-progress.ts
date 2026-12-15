@@ -22,6 +22,7 @@ function label(url: string) {
         'wasm.json': 'Runtime manifest',
         'camera.mjs': 'Runtime loader',
         'camera.wasm': 'Camera emulator',
+        'camera.wasm.gz': 'Camera emulator',
         'firmware.dat': 'Camera firmware',
       } as Record<string, string>
     )[name] ?? name

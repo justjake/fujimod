@@ -119,7 +119,9 @@ impl Session {
         }
         Ok(())
     }
-    pub(super) fn release_boot_inputs(
+    /// Release held startup contacts and connect the running application's
+    /// calibrated controls. Pass an empty slice after a boot with no holds.
+    pub fn release_boot_inputs(
         &mut self,
         inputs: &[BootInput],
     ) -> Result<super::results::SessionState, String> {
@@ -142,6 +144,13 @@ impl Session {
         // stop scanning ordinary controls after recognizing its power-on chord.
         for (id, position) in poses {
             self.core.set_position(&id, &position)?;
+        }
+        if let Some(panel) = self
+            .camera
+            .as_ref()
+            .and_then(|m| m.application_controls.as_ref())
+        {
+            panel.connect(&mut self.core)?;
         }
         self.session_state()
     }

@@ -25,6 +25,9 @@ impl Default for Fake {
     }
 }
 impl Host for Fake {
+    fn guest(&self) -> Guest {
+        Guest::Arm
+    }
     fn dispatch_layout(&mut self) -> Result<Vec<u32>, String> {
         Ok(vec![2, 16, 24, 0x9000])
     }

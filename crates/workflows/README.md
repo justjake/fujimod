@@ -1,7 +1,7 @@
 # Camera workflows
 
 `fujimod-workflows` holds camera procedures composed from `fujimod-usb`
-operations (design: [`../WORKFLOWS.md`](../WORKFLOWS.md)). Its Rust
+operations (see [Camera workflows](../WORKFLOWS.md)). Its Rust
 implementation is shared by native Python and JavaScript/WebUSB, including
 Pyodide, over local USB or USB sharing.
 

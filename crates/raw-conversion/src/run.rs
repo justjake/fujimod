@@ -1,9 +1,12 @@
 //! Runs a job file against a camera in USB RAW CONV. mode and records each
 //! result in `manifest.jsonl`, one line per finished job, so an interrupted
 //! run resumes where it stopped.
-use crate::profile::{Field, Profile, Settings};
-use crate::ptp::{self, DeviceInfo, Pipe, Session};
+mod files;
+use crate::output::Format;
+use crate::profile::{Field, Profile, ProfilePass, Settings};
+use fujimod_ptp::{self as ptp, DeviceInfo, Session, Transport};
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -87,9 +90,17 @@ pub struct Adjusted {
     pub camera: u32,
 }
 
+// Entries written before multiple formats were supported always contain JPEGs.
+fn default_format() -> Format {
+    Format::Jpeg
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Output {
     pub file: String,
+    /// Actual format, independently detected from the image header.
+    #[serde(default = "default_format")]
+    pub format: Format,
     pub sha256: String,
     pub bytes: usize,
     pub width: u16,
@@ -110,8 +121,8 @@ pub struct Entry {
     pub raf_sha256: String,
     pub settings: serde_json::Value,
     pub camera: Camera,
-    /// `converted`, or `unsupported` when the body lacks or refused a setting
-    /// the job names; nothing is converted then.
+    /// `converted`, `substituted` for a camera fallback, `unsupported` for a
+    /// refused profile, or `failed` for a job to retry.
     pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -215,7 +226,7 @@ pub fn describe(
     Ok(lines)
 }
 
-pub async fn identify<P: Pipe>(session: &mut Session<P>) -> Result<Camera, String> {
+pub async fn identify<T: Transport>(session: &mut Session<T>) -> Result<Camera, String> {
     let info = DeviceInfo::parse(&call(session, ptp::GET_DEVICE_INFO, &[], None).await?.data)
         .map_err(|e| e.to_string())?;
     let camera = Camera {
@@ -236,8 +247,8 @@ pub async fn identify<P: Pipe>(session: &mut Session<P>) -> Result<Camera, Strin
 }
 
 /// Converts every job not yet in the manifest.
-pub async fn execute<P: Pipe>(
-    session: &mut Session<P>,
+pub async fn execute<T: ptp::StreamingTransport>(
+    session: &mut Session<T>,
     file: &JobFile,
     options: &Options,
     mut log: impl FnMut(&str),
@@ -255,24 +266,20 @@ pub async fn execute<P: Pipe>(
         camera.manufacturer, camera.model, camera.firmware
     ));
 
+    let mut pass = ProfilePass::Initial;
     let mut loaded: Option<(String, Profile, String)> = None; // RAF name, as-shot profile, its file
     let mut hashes = BTreeMap::new();
     for job in file.jobs.iter().filter(|j| !done.contains(&j.id)) {
         let path = &options.rafs[&job.raf];
         if options.upload_each || loaded.as_ref().is_none_or(|(name, ..)| *name != job.raf) {
-            let raf = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let raf_sha256 = hex(&Sha256::digest(&raf));
+            let raf_sha256 = files::upload(session, path, &mut log).await?;
             hashes.insert(job.raf.clone(), raf_sha256.clone());
-            log(&format!(
-                "uploading {} ({} bytes)",
-                path.display(),
-                raf.len()
-            ));
-            upload(session, &raf).await?;
             let as_shot = get_profile(session).await?;
+            as_shot.validate_layout()?;
             let name = format!("profiles/{}-{}.as-shot.d185", job.raf, &raf_sha256[..12]);
             std::fs::write(options.out.join(&name), &as_shot.0).map_err(|e| e.to_string())?;
             loaded = Some((job.raf.clone(), as_shot, name));
+            pass = ProfilePass::Initial;
         }
         let (_, as_shot, as_shot_file) = loaded.as_ref().unwrap();
         let raf_sha256 = hashes[&job.raf].clone();
@@ -311,6 +318,7 @@ pub async fn execute<P: Pipe>(
             record(&options.out, entry)?;
             continue;
         }
+        let sent = sent.for_write(pass)?;
         std::fs::write(options.out.join(&sent_file), &sent.0).map_err(|e| e.to_string())?;
         entry.profiles.insert("sent".into(), sent_file);
         match session
@@ -334,7 +342,9 @@ pub async fn execute<P: Pipe>(
             }
             other => other.map_err(|e| e.to_string())?,
         };
+        pass = ProfilePass::Edit;
         let readback = get_profile(session).await?;
+        as_shot.validate_readback(&sent, &readback)?;
         if readback != sent {
             let name = format!("profiles/{}.camera.d185", job.id);
             std::fs::write(options.out.join(&name), &readback.0).map_err(|e| e.to_string())?;
@@ -369,10 +379,20 @@ pub async fn execute<P: Pipe>(
             record(&options.out, entry)?;
             continue;
         }
-        let jpeg = match convert(session, options.conversion_timeout).await? {
-            Ok(jpeg) => jpeg,
-            Err(reason) => {
-                // A refusal or timeout may pass: a later run tries the job again.
+        let requested = settings.format();
+        let image = match convert(session, options, &job.id, requested).await? {
+            Conversion::Saved(image) => image,
+            Conversion::Timeout => {
+                let reason = format!(
+                    "no converted image for {}. Resolve the pending conversion before retrying",
+                    job.id
+                );
+                entry.status = "failed".into();
+                entry.reason = Some(reason.clone());
+                record(&options.out, entry)?;
+                return Err(reason);
+            }
+            Conversion::Refused(reason) => {
                 entry.status = "failed".into();
                 log(&format!("{}: skipped, {reason}", job.id));
                 entry.reason = Some(reason);
@@ -380,26 +400,37 @@ pub async fn execute<P: Pipe>(
                 continue;
             }
         };
-        // The camera no longer holds the image: save it before reading it.
-        let name = format!("{}.jpg", job.id);
-        let partial = options.out.join(format!("{name}.partial"));
-        std::fs::write(&partial, &jpeg).map_err(|e| e.to_string())?;
-        std::fs::rename(&partial, options.out.join(&name)).map_err(|e| e.to_string())?;
-        let (summary, inspect_error) = match crate::jpeg::inspect(&jpeg) {
-            Ok(s) => (s, None),
-            Err(e) => (Default::default(), Some(e)),
+        if image.format != requested {
+            entry.status = "substituted".into();
+            let reason = format!("camera returned {:?} for {requested:?}", image.format);
+            log(&format!("{}: {reason}", job.id));
+            entry.reason = Some(reason);
+        }
+        let inspection = if image.format == Format::Jpeg {
+            crate::jpeg::inspect(&image.header)
+        } else {
+            image
+                .probe
+                .dimensions()
+                .map(|(width, height)| crate::jpeg::Summary {
+                    width,
+                    height,
+                    ..Default::default()
+                })
+        };
+        let (summary, inspect_error) = match inspection {
+            Ok(info) => (info, None),
+            Err(error) => (Default::default(), Some(error)),
         };
         log(&format!(
-            "{}: {}x{} {} bytes",
-            job.id,
-            summary.width,
-            summary.height,
-            jpeg.len()
+            "{}: {:?}, {} bytes",
+            image.name, image.format, image.bytes
         ));
         entry.output = Some(Output {
-            file: name,
-            sha256: hex(&Sha256::digest(&jpeg)),
-            bytes: jpeg.len(),
+            file: image.name,
+            format: image.format,
+            sha256: image.sha256,
+            bytes: image.bytes,
             width: summary.width,
             height: summary.height,
             maker_note: summary.maker_note,
@@ -423,7 +454,8 @@ fn job_fields(job: &Settings, film: Option<crate::profile::Film>) -> Vec<Field> 
         .into_iter()
         .map(|(f, _)| f)
         .collect();
-    fields.retain(|f| *f != Field::FileType && (*f != Field::FilmSimulation || job.film.is_some()));
+    // Never silently accept a rewritten format, even if inherited from the base.
+    fields.retain(|f| *f != Field::FilmSimulation || job.film.is_some());
     if job.monochrome_warm_cool.is_none() {
         fields.retain(|f| *f != Field::MonochromeWarmCool);
     }
@@ -448,8 +480,8 @@ fn names(fields: &[&Field]) -> String {
         .join(", ")
 }
 
-async fn call<P: Pipe>(
-    s: &mut Session<P>,
+async fn call<T: Transport>(
+    s: &mut Session<T>,
     code: u16,
     params: &[u32],
     send: Option<&[u8]>,
@@ -458,8 +490,23 @@ async fn call<P: Pipe>(
 }
 
 /// Sends a RAF the way libfuji's `fuji_send_raf` does: vendor ObjectInfo, then the bytes.
-async fn upload<P: Pipe>(session: &mut Session<P>, raf: &[u8]) -> Result<(), String> {
+pub(crate) async fn upload<T: Transport>(
+    session: &mut Session<T>,
+    raf: &[u8],
+) -> Result<(), String> {
     let size = u32::try_from(raf.len()).map_err(|_| "RAF over 4 GiB")?;
+    announce_raf(session, size).await?;
+    call(session, SEND_OBJECT, &[], Some(raf)).await?;
+    Ok(())
+}
+
+pub(crate) async fn announce_raf<T: Transport>(
+    session: &mut Session<T>,
+    size: u32,
+) -> Result<(), String> {
+    if size == 0 || size.checked_add(12).is_none() {
+        return Err("RAF does not fit a nonempty PTP container".into());
+    }
     let mut info = Vec::new();
     info.extend_from_slice(&0u32.to_le_bytes()); // StorageID
     info.extend_from_slice(&RAF_FORMAT.to_le_bytes());
@@ -474,11 +521,10 @@ async fn upload<P: Pipe>(session: &mut Session<P>, raf: &[u8]) -> Result<(), Str
         ptp::write_string(&mut info, ""); // CaptureDate, ModificationDate, Keywords
     }
     call(session, SEND_OBJECT_INFO, &[0, 0, 0], Some(&info)).await?;
-    call(session, SEND_OBJECT, &[], Some(raf)).await?;
     Ok(())
 }
 
-async fn get_profile<P: Pipe>(session: &mut Session<P>) -> Result<Profile, String> {
+pub(crate) async fn get_profile<T: Transport>(session: &mut Session<T>) -> Result<Profile, String> {
     Ok(Profile(
         call(
             session,
@@ -491,23 +537,49 @@ async fn get_profile<P: Pipe>(session: &mut Session<P>) -> Result<Profile, Strin
     ))
 }
 
-async fn handles<P: Pipe>(session: &mut Session<P>) -> Result<Vec<u32>, String> {
-    let data = call(session, ptp::GET_OBJECT_HANDLES, &[0xffff_ffff, 0, 0], None)
-        .await?
-        .data;
-    ptp::Reader::new(&data)
-        .u32_array()
-        .map_err(|e| e.to_string())
+pub(crate) async fn handles<T: Transport>(
+    session: &mut Session<T>,
+) -> Result<BTreeSet<u32>, String> {
+    let list = session
+        .handles(u32::MAX, 0, 0)
+        .await
+        .map_err(|e| e.to_string())?;
+    let unique: BTreeSet<_> = list.iter().copied().collect();
+    if unique.len() != list.len() || unique.contains(&0) || unique.contains(&u32::MAX) {
+        return Err("invalid conversion object handles".into());
+    }
+    Ok(unique)
 }
 
-/// Starts the conversion, waits for a new object, downloads and deletes it.
-/// Objects that were already present are left alone. The inner error is a
-/// conversion the camera refused or never finished; the run goes on without it.
-async fn convert<P: Pipe>(
-    session: &mut Session<P>,
-    timeout: Duration,
-) -> Result<Result<Vec<u8>, String>, String> {
-    let before: BTreeSet<u32> = handles(session).await?.into_iter().collect();
+/// A RAW conversion creates one object. Never claim an ambiguous result or
+/// issue DeleteObject for a wildcard, an earlier object, or another transfer.
+pub(crate) async fn result_handle<T: Transport>(
+    session: &mut Session<T>,
+    before: &BTreeSet<u32>,
+) -> Result<Option<u32>, String> {
+    let now = handles(session).await?;
+    if !before.is_subset(&now) || now.len() - before.len() > 1 {
+        return Err("conversion object set changed unexpectedly".into());
+    }
+    Ok(now.difference(before).next().copied())
+}
+
+enum Conversion {
+    Saved(files::Image),
+    Refused(String),
+    Timeout,
+}
+
+/// Save before releasing camera RAM. A refusal resolves the job. An unresolved
+/// timeout must stop the batch to prevent attributing a late result to another RAF.
+async fn convert<T: ptp::StreamingTransport>(
+    session: &mut Session<T>,
+    options: &Options,
+    id: &str,
+    requested: Format,
+) -> Result<Conversion, String> {
+    let timeout = options.conversion_timeout;
+    let before = handles(session).await?;
     let start = session
         .call(
             ptp::SET_DEVICE_PROP_VALUE,
@@ -517,60 +589,33 @@ async fn convert<P: Pipe>(
         .await;
     match start {
         Err(ptp::Error::Response { code, .. }) => {
-            return Ok(Err(format!(
+            return Ok(Conversion::Refused(format!(
                 "camera refused the conversion with {code:#06x}"
             )));
         }
         other => other.map_err(|e| e.to_string())?,
     };
     let poll = Duration::from_millis(500);
-    let deadline = std::time::Instant::now() + timeout;
+    let started = std::time::Instant::now();
     let handle = loop {
-        if let Some(h) = handles(session)
-            .await?
-            .into_iter()
-            .find(|h| !before.contains(h))
-        {
+        if let Some(h) = result_handle(session, &before).await? {
             break h;
         }
-        if std::time::Instant::now() >= deadline {
-            return Ok(Err(discard_late(session, &before, timeout).await?));
+        let remaining = timeout.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            return Ok(Conversion::Timeout);
         }
-        futures_timer::Delay::new(poll).await;
+        futures_timer::Delay::new(poll.min(remaining)).await;
     };
-    let jpeg = call(session, ptp::GET_OBJECT, &[handle], None).await?.data;
-    call(session, ptp::DELETE_OBJECT, &[handle, 0], None).await?;
-    Ok(Ok(jpeg))
-}
-
-/// After a timeout, waits one more timeout for the image the camera may still
-/// produce and deletes it, so the next job cannot take it for its own.
-async fn discard_late<P: Pipe>(
-    session: &mut Session<P>,
-    before: &BTreeSet<u32>,
-    timeout: Duration,
-) -> Result<String, String> {
-    let poll = Duration::from_millis(500);
-    let deadline = std::time::Instant::now() + timeout;
-    loop {
-        let late: Vec<u32> = handles(session)
-            .await?
-            .into_iter()
-            .filter(|h| !before.contains(h))
-            .collect();
-        if !late.is_empty() {
-            for h in late {
-                call(session, ptp::DELETE_OBJECT, &[h, 0], None).await?;
-            }
-            return Ok(format!(
-                "no converted image after {timeout:?}; the late image was deleted"
-            ));
-        }
-        if std::time::Instant::now() >= deadline {
-            return Ok(format!("no converted image after {timeout:?}"));
-        }
-        futures_timer::Delay::new(poll).await;
+    let image = files::save(session, handle, &options.out, id, requested).await?;
+    if result_handle(session, &before).await? != Some(handle) {
+        return Err("conversion output changed after saving".into());
     }
+    session
+        .delete_object(handle)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(Conversion::Saved(image))
 }
 
 fn record(out: &Path, mut entry: Entry) -> Result<(), String> {
@@ -601,6 +646,7 @@ pub fn hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use crate::fake_camera::FakeCamera;
+    use fujimod_ptp::UsbTransport;
     use futures_lite::future::block_on;
 
     const JOBS: &str = r#"{
@@ -644,12 +690,9 @@ mod tests {
     }
     fn run(s: &Setup, camera: FakeCamera) -> (Result<(), String>, FakeCamera) {
         block_on(async {
-            let mut session = Session::open(camera).await.unwrap();
+            let mut session = Session::open(UsbTransport::new(camera)).await.unwrap();
             let result = execute(&mut session, &s.file, &s.options, |_| {}).await;
-            (
-                result,
-                session.close().await.unwrap_or_else(|_| panic!("close")),
-            )
+            (result, session.close().await.unwrap().into_inner())
         })
     }
     fn manifest_lines(s: &Setup) -> usize {
@@ -703,7 +746,7 @@ mod tests {
         let mut camera = FakeCamera::new(512);
         camera.fail_conversion = Some(2);
         let result = block_on(async {
-            let mut session = Session::open(camera).await.unwrap();
+            let mut session = Session::open(UsbTransport::new(camera)).await.unwrap();
             execute(&mut session, &s.file, &s.options, |_| {}).await
         });
         assert!(result.unwrap_err().contains("disconnected"));
@@ -728,7 +771,7 @@ mod tests {
         let mut camera = FakeCamera::new(512);
         camera.fail_conversion = Some(2);
         let result = block_on(async {
-            let mut session = Session::open(camera).await.unwrap();
+            let mut session = Session::open(UsbTransport::new(camera)).await.unwrap();
             execute(&mut session, &s.file, &s.options, |_| {}).await
         });
         assert!(result.is_err());
@@ -743,6 +786,84 @@ mod tests {
         result.unwrap();
         assert_eq!(manifest_lines(&s), 5);
         assert_eq!(finished(&s.options.out).len(), 4);
+        std::fs::remove_dir_all(&s.dir).unwrap();
+    }
+
+    #[test]
+    fn format_is_inherited_overridden_verified_and_recorded() {
+        let mut s = setup("formats");
+        s.file.base.output_format = Some(Format::Tiff16);
+        s.file.jobs[1].settings.output_format = Some(Format::Jpeg);
+        s.file.jobs[2].settings.output_format = Some(Format::Heif);
+        let (result, camera) = run(&s, FakeCamera::new(32));
+        result.unwrap();
+        let entries = manifest(&s);
+        assert_eq!(entries[0].status, "substituted");
+        assert_eq!(
+            entries[0].output.as_ref().unwrap().file,
+            "provia.fallback.jpg"
+        );
+        assert!(!s.options.out.join("provia.tif").exists());
+        assert_eq!(entries[1].status, "converted");
+        assert_eq!(entries[1].output.as_ref().unwrap().file, "acros-wc+9.jpg");
+        assert_eq!(entries[2].status, "substituted");
+        for (i, code) in [11, 7, 18, 11].into_iter().enumerate() {
+            assert_eq!(camera.sent_profiles[i].get(Field::FileType), Some(code));
+            let output = entries[i].output.as_ref().unwrap();
+            assert_eq!(output.format, Format::Jpeg);
+            assert!(s.options.out.join(&output.file).is_file());
+        }
+        assert!(camera.objects.is_empty());
+        assert_eq!(finished(&s.options.out).len(), 4);
+        std::fs::remove_dir_all(&s.dir).unwrap();
+    }
+
+    #[test]
+    fn changed_format_in_readback_prevents_render_even_when_inherited() {
+        let mut s = setup("clamped-format");
+        s.file.base.output_format = Some(Format::Tiff8);
+        let mut camera = FakeCamera::new(512);
+        camera.clamp = Some(Field::FileType);
+        let (result, camera) = run(&s, camera);
+        result.unwrap();
+        assert_eq!(camera.conversions, 0);
+        for entry in manifest(&s) {
+            assert_eq!(entry.status, "unsupported");
+            assert_eq!(entry.adjusted[0].field, "file_type");
+            assert!(entry.output.is_none());
+        }
+        std::fs::remove_dir_all(&s.dir).unwrap();
+    }
+
+    #[test]
+    fn malformed_format_keeps_partial_and_original() {
+        let mut s = setup("unknown-output");
+        s.file.base.output_format = Some(Format::Heif);
+        let mut camera = FakeCamera::new(512);
+        camera.rendered_bytes = Some(b"unknown result".to_vec());
+        let (result, camera) = run(&s, camera);
+        assert!(result.is_err());
+        assert_eq!(camera.objects[&16], b"unknown result");
+        assert_eq!(
+            std::fs::read(s.options.out.join("provia.partial")).unwrap(),
+            camera.objects[&16]
+        );
+        assert!(!s.options.out.join("provia.hif").exists());
+        assert!(finished(&s.options.out).is_empty());
+        std::fs::remove_dir_all(&s.dir).unwrap();
+    }
+
+    mod fixtures;
+
+    #[test]
+    fn failure_to_publish_keeps_the_camera_result() {
+        let s = setup("publish-failure");
+        std::fs::create_dir_all(s.options.out.join(format!("{}.jpg", s.file.jobs[0].id))).unwrap();
+        let (result, camera) = run(&s, FakeCamera::new(512));
+        assert!(result.is_err());
+        assert_eq!(camera.objects.len(), 1);
+        assert!(camera.objects[&16].starts_with(&[255, 216]));
+        assert!(finished(&s.options.out).is_empty());
         std::fs::remove_dir_all(&s.dir).unwrap();
     }
 
@@ -764,13 +885,13 @@ mod tests {
     }
 
     #[test]
-    fn refused_or_unfinished_conversions_are_skipped() {
+    fn a_refusal_allows_the_next_job_but_a_timeout_stops_the_batch() {
         let s = setup("noconvert");
         let mut camera = FakeCamera::new(512);
         camera.refuse_conversion = Some(1);
         camera.drop_conversion = Some(2);
         let (result, camera) = run(&s, camera);
-        result.unwrap();
+        assert!(result.unwrap_err().contains("pending conversion"));
         let entries = manifest(&s);
         assert!(
             entries[0]
@@ -787,30 +908,32 @@ mod tests {
                 .contains("no converted image")
         );
         assert_eq!(entries[1].status, "failed");
-        assert!(entries[2..].iter().all(|e| e.status == "converted"));
-        assert_eq!(camera.conversions, 2);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(camera.conversions, 0);
         assert!(!finished(&s.options.out).contains(&entries[0].id));
         std::fs::remove_dir_all(&s.dir).unwrap();
     }
 
     #[test]
-    fn a_late_image_is_deleted_before_the_next_job() {
-        let s = setup("late");
+    fn a_late_image_remains_on_camera_without_starting_the_next_job() {
+        let mut s = setup("late");
+        s.options.conversion_timeout = Duration::ZERO;
         let mut camera = FakeCamera::new(512);
         camera.late_conversion = Some(1);
-        let (result, camera) = run(&s, camera);
-        result.unwrap();
-        let entries = manifest(&s);
-        assert_eq!(entries[0].status, "failed");
-        assert!(
-            entries[0]
-                .reason
-                .as_ref()
-                .unwrap()
-                .contains("late image was deleted")
-        );
-        assert!(entries[1..].iter().all(|e| e.status == "converted"));
-        assert!(camera.objects.is_empty());
+        block_on(async {
+            let mut session = Session::open(UsbTransport::new(camera)).await.unwrap();
+            let result = execute(&mut session, &s.file, &s.options, |_| {}).await;
+            assert!(result.unwrap_err().contains("pending conversion"));
+            let entries = manifest(&s);
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].status, "failed");
+            for _ in 0..4 {
+                handles(&mut session).await.unwrap();
+            }
+            let camera = session.close().await.unwrap().into_inner();
+            assert_eq!(camera.conversions, 1);
+            assert!(camera.objects[&16].starts_with(&[0xff, 0xd8]));
+        });
         std::fs::remove_dir_all(&s.dir).unwrap();
     }
 

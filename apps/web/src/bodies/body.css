@@ -1,0 +1,515 @@
+.body-page {
+  padding-top: 16px;
+  overflow-anchor: none;
+}
+.body-feature-heading a {
+  color: var(--dim);
+  text-decoration: none;
+  font-size: 14px;
+}
+.body-feature-heading a:hover {
+  color: white;
+}
+.body-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 28px;
+  margin: 12px 0 40px;
+}
+.body-release-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 54px;
+  text-decoration: none;
+  font-size: 15px;
+  font-weight: 500;
+}
+.body-release-link span:last-child {
+  color: #64b4ff;
+}
+.body-release-link:hover span:last-child {
+  text-decoration: underline;
+}
+.body-navigation {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.body-feature-jump {
+  white-space: nowrap;
+}
+.body-tools > details > summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  cursor: pointer;
+  font-weight: 500;
+  font-size: 15px;
+  min-height: 46px;
+  list-style: none;
+}
+.body-tools > details > summary::-webkit-details-marker {
+  display: none;
+}
+.body-tools > details > summary::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border: solid var(--dim);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+  margin-right: 4px;
+}
+.body-tools > details[open] > summary::after {
+  transform: rotate(45deg);
+}
+.body-tools .recovery {
+  width: min(100%, 680px);
+  margin: 0 auto 28px;
+  overflow-wrap: anywhere;
+}
+.body-page .recovery-steps {
+  --indent: 32px;
+  --badge: 22px;
+}
+.body-page .recovery-steps h2 {
+  font-size: 16px;
+}
+.body-portrait {
+  container-type: inline-size;
+}
+.body-identity {
+  display: grid;
+  grid-template-columns: 1fr 49%;
+  align-items: last baseline;
+  padding-bottom: 24px;
+}
+.body-identity h1 {
+  font-size: min(13cqw, 102px);
+  line-height: 1;
+  letter-spacing: -0.028em;
+  margin: 0 0 0 -0.045em;
+}
+.body-identity h1.long-model {
+  font-size: min(9cqw, 76px);
+}
+.body-art {
+  display: block;
+  width: min(100%, 284px);
+  padding: 0;
+  border: 0;
+  background: none;
+  justify-self: end;
+  line-height: 0;
+  cursor: pointer;
+}
+.body-art img {
+  display: inline-block;
+  vertical-align: baseline;
+  width: 100%;
+  height: auto;
+  /* The shared SVG ground line is at y=121 on the 126-unit canvas. */
+  transform: translateY(calc(100% * 5 / 126));
+}
+.body-portrait .body-release {
+  color: var(--dim);
+  white-space: nowrap;
+  min-height: 1.2em;
+}
+.body-specs {
+  border-top: 1px solid var(--line);
+  display: flex;
+  gap: 16px 24px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 18px 0;
+  margin: 0;
+}
+.body-specs dt {
+  font-size: 12px;
+  color: var(--dim);
+  margin-bottom: 5px;
+}
+.body-specs dd {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+.body-specs a {
+  text-underline-offset: 4px;
+  text-decoration-color: var(--edge);
+}
+.body-specs a:hover {
+  text-decoration-color: currentColor;
+}
+.body-tools {
+  min-width: 0;
+}
+.body-tools > details {
+  scroll-margin: 16px;
+}
+.body-tools > details > summary {
+  min-height: 52px;
+}
+.body-progress .section-heading {
+  margin-bottom: 12px;
+}
+.body-progress summary {
+  display: grid;
+  grid-template-columns: 10px minmax(140px, 30%) 1fr 54px;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  cursor: pointer;
+  font-size: 14px;
+  list-style: none;
+}
+.body-progress summary::-webkit-details-marker {
+  display: none;
+}
+.body-progress summary::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border: solid var(--dim);
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+}
+.body-progress details[open] summary::before {
+  transform: rotate(135deg);
+}
+.body-progress progress {
+  appearance: none;
+  width: 100%;
+  min-width: 0;
+  height: 5px;
+  border: 0;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--key2);
+}
+.body-progress progress::-webkit-progress-bar {
+  background: var(--key2);
+}
+.body-progress progress::-webkit-progress-value {
+  background: var(--phase);
+}
+.body-progress progress::-moz-progress-bar {
+  background: var(--phase);
+}
+.body-progress small {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dim);
+  text-align: right;
+}
+.body-progress ul {
+  margin: 0 0 14px;
+  padding: 0 0 0 22px;
+  max-height: 320px;
+  overflow: auto;
+}
+.body-progress li {
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 5px 0;
+}
+.body-progress li.passed {
+  color: #eee;
+}
+.body-progress li.passed small {
+  color: var(--phase);
+}
+.body-emulator:has(.stage.idle) {
+  position: relative;
+}
+.body-emulator:has(.stage.idle) .emulator-heading {
+  position: absolute;
+  top: 18px;
+  left: 20px;
+  z-index: 1;
+  pointer-events: none;
+}
+.body-emulator:has(.stage.idle) .section-heading {
+  color: white;
+  text-shadow: 0 1px 4px #0006;
+  margin: 0;
+}
+.body-page .stage.idle {
+  display: block;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  border: 0;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 14px;
+}
+.body-page .stage.idle .viewer {
+  min-height: 0;
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  max-height: 440px;
+  padding: 0;
+  background:
+    linear-gradient(#0009, transparent 38%, #0001 55%, #0008),
+    url('../../../../build/assets/scenes/default-scene.jpg') center / cover;
+}
+.body-page .launcher {
+  flex: 1;
+  justify-content: center;
+  padding: 20px;
+  margin: 0;
+  width: 100%;
+  gap: 8px;
+}
+.body-page .launch-fujimod {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 13px 21px;
+  border-radius: 24px;
+  font-size: 16px;
+  background: #fff;
+  color: #000;
+}
+.body-page .launch-fujimod::before {
+  content: '';
+  width: 12px;
+  height: 14px;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+/* The whole LCD launches the camera, including the area around the label. */
+.body-page .launch-fujimod::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.body-page .launch-fujimod:hover:not(:disabled) {
+  background: #e5e5ea;
+}
+.body-page .launch-fujimod:disabled {
+  color: var(--dim);
+  background: var(--key);
+}
+.body-page .launch-error {
+  background: #000;
+  padding: 6px 10px;
+  border-radius: 6px;
+}
+.body-features {
+  padding: 0 0 30px;
+}
+.body-feature-heading {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+.body-feature-heading h2 {
+  font-size: 24px;
+  margin: 0 auto 0 0;
+}
+.body-feature-heading small {
+  font-size: 16px;
+  color: var(--dim);
+  font-weight: 400;
+}
+.body-feature-heading input {
+  appearance: none;
+  background: var(--key);
+  color: inherit;
+  border: 0;
+  border-radius: 9px;
+  padding: 9px 12px;
+  font: inherit;
+  font-size: 14px;
+}
+.body-feature-heading input::placeholder {
+  color: var(--dim);
+}
+.body-features .section-heading {
+  margin: 36px 0 8px;
+}
+.body-feature-grid {
+  display: grid;
+  column-gap: 48px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.body-feature-grid a {
+  display: grid;
+  grid-template-columns: 32px auto;
+  column-gap: 12px;
+  padding: 16px 0 20px;
+  text-decoration: none;
+  font-size: 15px;
+  line-height: 22px;
+}
+.body-feature-grid a > div:first-child {
+  --icon-size: 19px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.body-feature-grid .catalog-icon {
+  translate: none;
+  margin: 0;
+}
+.body-feature-grid strong {
+  font-weight: 600;
+}
+.body-feature-grid strong::after {
+  content: ' ›';
+  color: var(--dim);
+}
+.body-feature-grid a:hover strong {
+  text-decoration: underline;
+}
+.body-feature-grid small {
+  color: var(--dim);
+  margin-left: 10px;
+}
+.body-features p,
+.body-progress p {
+  font-size: 14px;
+  line-height: 1.5;
+  margin: 4px 0 0;
+  color: #c7c7cc;
+}
+.body-features > p {
+  color: var(--dim);
+  margin-top: 16px;
+}
+@media (max-width: 960px) {
+  .body-feature-grid {
+    column-gap: 24px;
+  }
+}
+@container (max-width: 660px) {
+  .body-specs {
+    display: grid;
+    grid-template-columns: 1.2fr 1fr;
+    gap: 16px 10px;
+    padding: 16px 0;
+  }
+  .body-specs dd {
+    font-size: 14px;
+  }
+  .body-identity {
+    padding-bottom: 18px;
+  }
+}
+@container (max-width: 340px) {
+  .body-specs dd {
+    font-size: 12px;
+  }
+}
+@media (max-width: 660px) {
+  .body-page .launcher {
+    justify-content: flex-end;
+  }
+  .body-page {
+    padding-top: 4px;
+  }
+  .body-overview {
+    margin: 10px 0 36px;
+    gap: 20px;
+  }
+  .body-specs {
+    padding-block: 12px;
+    row-gap: 12px;
+  }
+  .body-identity {
+    padding-bottom: 14px;
+  }
+
+  .body-feature-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .body-feature-heading {
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+  .body-feature-heading input {
+    width: 100%;
+    order: 1;
+    font-size: 16px;
+  }
+  .body-progress summary {
+    gap: 8px;
+    grid-template-columns: 8px 122px 1fr 48px;
+    font-size: 13px;
+  }
+}
+.body-tests {
+  margin-top: 32px;
+}
+.body-tests dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 0 40px;
+}
+.body-tests dl > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  line-height: 1.5;
+  padding: 10px 0;
+  font-size: 14px;
+}
+.body-tests dd {
+  margin: 0;
+  color: var(--dim);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.body-feature-heading .segmented-option {
+  white-space: nowrap;
+  font-size: 12px;
+  flex: auto;
+}
+@media (max-width: 820px) {
+  .body-feature-heading {
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+  .body-feature-heading .segmented {
+    order: 1;
+    width: 100%;
+  }
+  .body-feature-heading input {
+    order: 2;
+    width: 100%;
+  }
+}
+
+.body-feature-jump {
+  color: var(--dim);
+  text-decoration: none;
+  text-transform: none;
+  font-weight: 400;
+  letter-spacing: normal;
+  font-size: 13px;
+}
+.body-feature-jump:hover {
+  color: white;
+}
+
+@media (max-width: 360px) {
+  .body-release-link {
+    font-size: 14px;
+  }
+  .body-feature-jump {
+    font-size: 12px;
+  }
+}

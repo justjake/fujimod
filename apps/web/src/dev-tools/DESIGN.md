@@ -108,7 +108,7 @@ size is not limited by the request size. Objects are stored as
 `models/<model>/cameras/<serial>/<contribution>/<file>.gz`, with the
 contribution's `manifest.json` and `message.json` under
 `contributions/<contribution>/`. The service is described in
-`apps/usb-sharing/CONTRIBUTIONS.md`.
+[the contribution upload service](../../../usb-sharing/CONTRIBUTIONS.md).
 
 The bug report page lists its report's files with the same component and offers
 Download all and Contribute. Its dialog adds the delete-from-camera choice and
@@ -165,8 +165,8 @@ camera is saved. Once a camera is known:
   plus Connect camera.
 - The selected camera's details, at the top of the tools column, show its identity (read automatically when it
   appears), its state, the service-mode caution, and its sharing switch.
-- Tools start with the numbered path in `GETTING-STARTED.md` (back up flash,
-  dump camera state, enable debug mode, restart, states to capture), followed
+- Tools start with the numbered path in [Getting started](GETTING-STARTED.md) (back up flash,
+  dump memory, enable debug mode, restart, capture camera modes), followed
   by the other tools.
 - The tools column is 420 px wide, with the Files pane pinned at its bottom.
 - The console log fills the right side. Its camera column and camera filters

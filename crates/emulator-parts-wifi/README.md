@@ -1,11 +1,44 @@
 # MT5931 SDIO endpoint
 
 `Protocol::Mt5931` extends the bounded ROM-download transport with the MT5931
-HIF command ABI and one optional virtual access point. The board supplies a
+HIF command ABI, with optional access point and phone peers. The board supplies a
 permanent unicast MAC address. The model consumes SDIO register and FIFO
 transactions only. Operations are planned without effects and committed by the
 host at its virtual transfer deadline. The endpoint has no program inspection
 interface.
+
+## Architecture and tested scope
+
+The [SDIO endpoint](src/lib.rs) implements enumeration, ROM download and the
+[MT5931 HIF protocol](src/mt5931.rs). Its register/FIFO framing, command replies,
+credits and interrupts belong to that chip model. The separate
+[Wi-Fi network crate](../emulator-parts-wifi-network/src/lib.rs) provides reusable
+Ethernet services including [DHCP, ARP, DNS, NTP and TCP relay](../emulator-parts-wifi-network/src/virtual_network.rs),
+[a virtual PC](../emulator-parts-wifi-network/src/pc.rs), and
+[a virtual phone](../emulator-parts-wifi-network/src/phone.rs). The phone also
+exchanges 802.11 authentication and association management frames. Its
+[TCP bridge](../emulator-parts-wifi-network/src/phone_tcp.rs) carries native
+clients over the emulated network.
+
+The camera-specific [X70 1.10 PC AUTO SAVE tests](../mcp-camera/src/camera/pc_auto_save.rs)
+register a PC through the camera menus, import a synthetic JPEG through the
+wireless SDK and assert camera-side completion. A second case covers an already
+saved photo. These tests require an openable X70 firmware library and skip when
+it is unavailable. Camera-hosted phone coverage in the
+[MT5931 tests](src/mt5931.rs) uses synthetic frames in `phone_joins_the_hosted_network`,
+`phone_takes_a_dhcp_lease_from_the_host_and_answers_arp`,
+`phone_connects_sends_and_keeps_what_the_host_answers`, and
+`phone_bridges_a_native_client_to_the_host`. Those cases exercise open
+association, DHCP, ARP and TCP. The WPA2 test exercises the configured access
+point's authenticator and rejection of an incorrect station MIC. The phone has
+no WPA2 supplicant or SSID/password selection interface.
+
+The separate [CYW43455 transport](../emulator-parts-cyw43455/README.md)
+shares the Ethernet services. Its tests send PC AUTO SAVE discovery and
+registration through SDIO on an explicitly associated open network. XP5
+firmware startup, association and camera-hosted networks remain open there.
+
+## MT5931 protocol
 
 Protocol references are the MediaTek driver published in
 [Galland/MTK5931 at 462989f3998e9818f5be76d5e43bac08720098c7](https://github.com/Galland/MTK5931/tree/462989f3998e9818f5be76d5e43bac08720098c7/wifi/mtk_5931):
@@ -102,8 +135,11 @@ fixed per exchange so a checkpoint resumes the same handshake.
 The data path is bridged to a deterministic IPv4 network, the
 `fujimod-emulator-parts-wifi-network` crate's `virtual_network.rs`: a DHCP
 server, a gateway, two DNS servers, an optional NTP server, and a TCP relay to
-one host loopback port. Packet headers and
-checksums use [smoltcp](https://crates.io/crates/smoltcp) 0.12's wire layer
+one host loopback port. A configured `access_point.pc` answers PC AUTO SAVE
+discovery and registration at `host`. It has an announced `name`, a `mac`,
+and an optional `bridge` list mapping native loopback `host_port` values to
+`camera_port` values once the camera is known. Packet headers and
+checksums use [smoltcp 0.12's wire layer](https://docs.rs/smoltcp/0.12.0/smoltcp/wire/)
 (0BSD). The server state is our own and serializes with the device; host TCP
 streams are host resources and are not checkpointed, so a restored connection
 is reset.

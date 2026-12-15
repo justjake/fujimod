@@ -267,8 +267,9 @@ supplied by explicit caller paths and verified against the selected identities.
 No reference record locates or downloads those inputs. A real ROM reset entry
 remains distinct from a loader or SD entry.
 
-Rust serde structs in `fujimod-catalog` are the source of truth for SoC, part,
-body, firmware, run-configuration and overlay documents. They deny unknown
+Rust serde structs in the [catalog crates](../crates/catalog/README.md) are the
+source of truth for SoC, part, body, firmware, run-configuration and overlay
+documents. They deny unknown
 fields, and their doc comments become descriptions in schemas generated with
 schemars. Catalog schemas are generated, never authored separately.
 
@@ -283,6 +284,3 @@ Catalog resolution is shared by Rust and the language bindings. Applications
 select IDs and supply inputs; they do not reconstruct paths or maintain parallel
 copies of facts. Changes migrate all consumers together and remove superseded
 layouts, selectors and duplicated mode records.
-
-Catalog organization does not change Rust module paths. The `exr2`, `xp4` and
-`xp5` hardware modules remain at their existing crate roots.

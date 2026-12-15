@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vite-plus/test';
-import { loadRelease } from './release.ts';
+import { loadRelease, loadReleaseFiles } from './release.ts';
 import { validateIndex, verifyPatch } from './catalog.ts';
 import { sha256 } from './patcher.ts';
 const source = 'a'.repeat(64);
@@ -158,4 +158,19 @@ test('no current release is allowed, but upstream errors and tag mismatches fail
   );
   f.files.set('/releases/v2/patches.json', Response.json({ ...f.index, release: 'different' }));
   await expect(loadRelease('https://fujimod.com/', f.fetcher)).rejects.toThrow(/tag/);
+});
+
+test('numbered releases load their own assets without consulting current or falling back', async () => {
+  const { fetcher, files, index } = await fixture();
+  files.delete('/releases/current');
+  const base = 'https://fujimod.com/releases/v2/';
+  expect(await loadReleaseFiles(base, 'v2', fetcher)).toMatchObject({
+    assetBase: base,
+    release: 'v2',
+  });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  await expect(loadReleaseFiles(base, 'v1', fetcher)).rejects.toThrow(/unavailable/);
+  files.set('/releases/v1/patches.json', Response.json(index));
+  await expect(loadReleaseFiles(base, 'v1', fetcher)).rejects.toThrow(/tag/);
+  await expect(loadReleaseFiles(base, '..', fetcher)).rejects.toThrow(/Invalid/);
 });

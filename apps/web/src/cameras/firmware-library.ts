@@ -1,5 +1,5 @@
-import type { Firmware } from '../catalog';
-import { fetchFirmware } from './fetch-firmware';
+import versions from '../../../../catalog/firmware-versions.generated.json';
+import { fetchFirmware, type MirroredFirmware } from './fetch-firmware';
 import { createSignal, onSettled } from 'solid-js';
 import { initialize } from 'fujimod';
 import { shownError } from '@fujimod/emulator-ui/ui/shown-error';
@@ -7,8 +7,22 @@ import { identify } from '../recovery/identify';
 import { CameraStore, type IdentifiedFirmware, type LibraryFirmware } from './store';
 
 /** Browser-local firmware selection shared by the launcher and recovery tools. */
-export function createFirmwareLibrary(identifyFile?: (file: File) => Promise<IdentifiedFirmware>) {
+export function createFirmwareLibrary(
+  identifyFile?: (file: File) => Promise<IdentifiedFirmware>,
+  model?: string,
+) {
   const store = new CameraStore();
+  const allowed = model
+    ? new Set(versions.releases.filter((r) => r.product === model).map((r) => r.firmware_id))
+    : undefined;
+  const savedFirmware = async () => {
+    const saved = await store.library();
+    return allowed ? saved.filter((entry) => allowed.has(entry.firmwareId)) : saved;
+  };
+  function checkModel(firmware: IdentifiedFirmware) {
+    if (allowed && (!allowed.has(firmware.id) || firmware.model !== model))
+      throw Error('Choose official firmware for the ' + model + '.');
+  }
   const [entries, setEntries] = createSignal<LibraryFirmware[]>([]);
   const [selected, setSelected] = createSignal<string>();
   const [ready, setReady] = createSignal(false);
@@ -17,7 +31,7 @@ export function createFirmwareLibrary(identifyFile?: (file: File) => Promise<Ide
   const chosen = () => entries().find((entry) => entry.sha256 === selected());
   const report = (caught: unknown) => setError(shownError(caught));
   async function refresh() {
-    const library = await store.library();
+    const library = await savedFirmware();
     setEntries(library);
     return library;
   }
@@ -32,6 +46,7 @@ export function createFirmwareLibrary(identifyFile?: (file: File) => Promise<Ide
             await initialize();
             return identify(new Uint8Array(await file.arrayBuffer()));
           })());
+      checkModel(firmware);
       const entry = await store.addFirmware(file, firmware);
       await refresh();
       setSelected(entry.sha256);
@@ -42,9 +57,10 @@ export function createFirmwareLibrary(identifyFile?: (file: File) => Promise<Ide
     }
   }
   async function get(
-    firmware: Firmware,
+    firmware: MirroredFirmware,
     progress?: (received: number) => void,
   ): Promise<LibraryFirmware> {
+    checkModel(firmware);
     const saved = entries().find((entry) => entry.sha256 === firmware.sha256);
     if (saved) {
       setSelected(saved.sha256);
@@ -83,8 +99,7 @@ export function createFirmwareLibrary(identifyFile?: (file: File) => Promise<Ide
   onSettled(() => {
     let disposed = false;
     const load = () =>
-      store
-        .library()
+      savedFirmware()
         .then((library) => {
           if (disposed) return;
           setEntries(library);
@@ -131,6 +146,6 @@ export interface FirmwareLibrary {
   error(): string;
   select(sha256: string | undefined): void;
   add(file?: File): Promise<void>;
-  get(firmware: Firmware, progress?: (received: number) => void): Promise<LibraryFirmware>;
+  get(firmware: MirroredFirmware, progress?: (received: number) => void): Promise<LibraryFirmware>;
   remove(sha256: string): Promise<void>;
 }

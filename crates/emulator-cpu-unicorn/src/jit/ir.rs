@@ -49,6 +49,9 @@ pub enum UnaryOp {
 pub enum HostMemory {
     Load32,
     Load8Unsigned,
+    Load8Signed,
+    Load16Unsigned,
+    Load16Signed,
     Store32,
     Store16,
     Store8,
@@ -87,6 +90,11 @@ impl Condition {
 pub enum PairOp {
     Add,
     Sub,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Guest {
+    Arm,
+    Aarch64,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Data {
@@ -131,6 +139,17 @@ pub enum Operation {
     Branch {
         target: u32,
     },
+    Retire {
+        base: Register,
+        count: u32,
+        offset: i32,
+    },
+    Debit {
+        base: Register,
+        count: u32,
+        local: bool,
+        target: u32,
+    },
     BranchIf {
         lhs: Register,
         rhs: Value,
@@ -169,7 +188,7 @@ pub enum Operation {
     GuestMemory {
         store: bool,
         data: Data,
-        address: Register,
+        address: Data,
         memop: u32,
     },
     Exit {

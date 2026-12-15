@@ -434,6 +434,119 @@ test('live cameras forward browser languages and local wall time', async () => {
   }
 });
 
+test('application startup uses the catalog run, fixed boot ticks and normal physical controls', async () => {
+  const f = setup();
+  const application = { configurationId: 'xt2-441', overlays: [] };
+  f.manifest.construction = 'application';
+  f.manifest.session = application;
+  f.manifest.bootTicks = 3_000_000;
+  f.manifest.ticksPerSecond = 54_000_000;
+  let request: unknown;
+  f.prepared((text) => {
+    request = JSON.parse(JSON.parse(text).document).prepared.application;
+  });
+  const boot = await f.send({
+    action: 'boot',
+    config: { ...f.config, firmwareId: 'xt2-441' },
+    dat: new ArrayBuffer(1),
+    files: [],
+    seedIdentity: [],
+  });
+  assert.equal(boot.type, 'reply', JSON.stringify(boot));
+  assert.deepEqual(request, application);
+  assert.deepEqual(
+    f.calls.find((call) => call.action === 'release_boot_inputs')?.options.inputs,
+    [],
+  );
+  assert.equal(f.ticks(), BigInt(f.manifest.bootTicks));
+  assert(!f.calls.some(({ action }) => action === 'boot_to_rec' || action === 'preview'));
+  assert.equal((await f.send({ action: 'press', id: 'menu' })).type, 'reply');
+  assert.equal((await f.send({ action: 'release', id: 'menu' })).type, 'reply');
+  assert.equal((await f.send({ action: 'save' })).type, 'reply');
+});
+
+test('a session without rewind still accepts controls and saves durable settings', async () => {
+  const f = setup();
+  f.manifest.construction = 'application';
+  f.manifest.session = { configurationId: 'xt30-201' };
+  f.manifest.rewind = false;
+  const boot = await f.send({
+    action: 'boot',
+    config: { ...f.config, firmwareId: 'xt30-201' },
+    dat: new ArrayBuffer(1),
+    files: [],
+    seedIdentity: [],
+  });
+  assert.equal(boot.type, 'reply', JSON.stringify(boot));
+  assert.equal((await f.send({ action: 'press', id: 'menu' })).type, 'reply');
+  assert.equal((await f.send({ action: 'release', id: 'menu' })).type, 'reply');
+  assert.equal((await f.send({ action: 'save' })).type, 'reply');
+  const result = await f.send({ action: 'checkpoint' });
+  assert.equal(result.type, 'error');
+  if (result.type === 'error') assert.match(result.error, /Rewind is unavailable/);
+  assert(!f.calls.some(({ action }) => action === 'checkpoint'));
+});
+
+test('first-start keys run once after calibration and leave existing camera settings alone', async () => {
+  for (const restore of [false, true]) {
+    const f = setup({
+      saved: restore
+        ? {
+            durable: new Uint8Array([7, 8, 9]).buffer,
+            runtimeKey: 'prior-runtime',
+            positions: {},
+            poweredOn: true,
+            modEnabled: false,
+          }
+        : undefined,
+    });
+    f.manifest.construction = 'application';
+    f.manifest.session = { configurationId: 'xs10-311' };
+    f.manifest.bootTicks = 200;
+    f.manifest.firstBoot = {
+      ticks: 400,
+      presses: [
+        { id: 'display_back_button', at: 200, release: 225 },
+        { id: 'menu_ok_button', at: 300, release: 360 },
+      ],
+    };
+    const timeline: [string, bigint][] = [];
+    for (const action of ['press', 'release'] as const) {
+      const original = f.module.Camera.prototype[action];
+      vi.spyOn(f.module.Camera.prototype, action).mockImplementation(function (
+        this: typeof f.module.Camera.prototype,
+        id: string,
+      ) {
+        timeline.push([action + ' ' + id, f.ticks()]);
+        return original.call(this, id);
+      });
+    }
+    const boot = await f.send({
+      action: 'boot',
+      config: f.config,
+      dat: new ArrayBuffer(1),
+      files: [],
+      seedIdentity: [],
+    });
+    assert.equal(boot.type, 'reply', JSON.stringify(boot));
+    assert.deepEqual(
+      timeline,
+      restore
+        ? []
+        : [
+            ['press display_back_button', 200n],
+            ['release display_back_button', 225n],
+            ['press menu_ok_button', 300n],
+            ['release menu_ok_button', 360n],
+          ],
+    );
+    assert.equal(f.ticks(), restore ? 200n : 400n);
+    const before = timeline.length;
+    assert.equal((await f.send({ action: 'power_cycle', inputs: [] })).type, 'reply');
+    assert.equal(timeline.length, before);
+  }
+});
+
 test('prepared cameras expose controls, card storage, preview and replay through the Camera bindings', async () => {
   const f = setup();
   f.manifest.construction = 'prepared';
@@ -697,12 +810,12 @@ test('the idle review runs its native-time prelude once and power cycling restor
   assert.equal(f.ticks(), 1_800_000_000n);
   const off = f.events.filter((e) => e.type === 'state').at(-1);
   assert.ok(off?.type === 'state');
-  assert.equal(off.supplyOn, false);
+  assert.equal(off.state.poweredOff, true);
   assert.equal(off.state.poweredOn, true);
   assert.equal((await f.send({ action: 'power_cycle', inputs: [] })).type, 'reply');
   assert.equal(f.ticks(), 0n);
   const on = f.events.filter((e) => e.type === 'state').at(-1);
   assert.ok(on?.type === 'state');
-  assert.equal(on.supplyOn, true);
+  assert.equal(on.state.poweredOff, false);
   assert.equal(on.state.poweredOn, true);
 });

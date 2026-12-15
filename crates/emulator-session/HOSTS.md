@@ -17,10 +17,6 @@ There is no `Opened` enum and no `into_exr2`. Generation-specific startup
 (the XP5 boot ROM hand-off, card images, EXR II plans) happens inside `open`
 and inside board construction, selected by the configuration's checked graph.
 
-XP4 runs on its own cluster type, not on `Session`. Until XP4 is ported onto
-the shared board, `open` refuses XP4 configurations for hosts that need a
-`Session`; the CLI's XP4 application path stays as it is.
-
 ## One input path
 
 A session's physical controls are its `SwitchPanel` (`session.controls`) and

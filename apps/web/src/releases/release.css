@@ -1,0 +1,133 @@
+.release-page {
+  max-width: 640px;
+  margin: 16px auto 0;
+}
+.release-page h1 {
+  margin: 0 0 4px;
+  font-size: clamp(28px, 6vw, 36px);
+  letter-spacing: -0.02em;
+}
+.release-page time {
+  display: block;
+  font-size: 14px;
+  color: var(--dim);
+}
+.release-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 12px;
+  margin: 14px 0 22px;
+}
+.release-heading a {
+  color: #64b4ff;
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+  padding-block: 14px;
+}
+.release-heading a:hover {
+  text-decoration: underline;
+}
+.release-page .home-release-notes,
+.release-page #installation {
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
+  scroll-margin-top: 12px;
+}
+.release-page .home-release-notes {
+  font-size: 15px;
+  margin-bottom: 32px;
+}
+.release-page .home-release-notes > h2,
+#installation-title {
+  font-size: 20px;
+  line-height: 1.25;
+  margin: 0 0 16px;
+  color: var(--text);
+}
+.release-page .home-release-notes .release-notes h4 {
+  color: var(--text);
+  font-size: 16px;
+}
+.release-page .home-download {
+  position: static;
+}
+.release-page .home-sd-card fieldset:first-child {
+  border-top: none;
+  padding-top: 0;
+}
+.release-page .sd-camera {
+  font-size: 16px;
+}
+.release-page .sd-camera small {
+  font-size: 14px;
+  text-align: right;
+}
+.release-options {
+  font: inherit;
+  padding: 0;
+  border: 0;
+  background: none;
+  min-height: 44px;
+  font-size: 14px;
+  color: #64b4ff;
+  cursor: pointer;
+}
+.release-options::after {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 3px 3px 9px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.release-options[aria-expanded='true']::after {
+  transform: rotate(225deg);
+  margin-bottom: 0;
+}
+.release-page .home-download-button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+}
+.release-page .home-download-disclaimer {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 26px;
+}
+.release-page .home-download-disclaimer a {
+  color: #64d2ff;
+  text-underline-offset: 3px;
+}
+.release-page .home-sd-card {
+  background: none;
+  border: none;
+  padding: 0;
+}
+.release-page .home-sd-card::after {
+  display: none;
+}
+.release-page .home-sd-card label {
+  min-height: 44px;
+}
+.release-page .firmware-error {
+  color: #ff6961;
+}
+@media (max-width: 660px) {
+  .release-page {
+    margin-top: 0;
+  }
+  .release-page .recovery-steps {
+    --indent: 32px;
+    --badge: 22px;
+  }
+  .release-page .recovery-steps h2 {
+    font-size: 16px;
+  }
+}

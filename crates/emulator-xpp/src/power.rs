@@ -19,8 +19,13 @@
 //! only caller 0xc4c9a4 clears it on the shutdown and fatal-stop paths, which
 //! end in endless loops: clearing it releases the supply hold and ends the run.
 use fujimod_emulator_devices::{Cx, Device};
+use fujimod_emulator_devices::{
+    checkpoint::Checkpoint,
+    power_supply::{Supply, SwitchSupply},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::{Arc, Mutex};
 
 /// Register window size in bytes.
 pub const WINDOW: u64 = 0x1000;
@@ -45,6 +50,7 @@ pub struct Control {
     base: u64,
     state: State,
     settle_ticks: Option<u64>,
+    supply: Option<Arc<Mutex<SwitchSupply>>>,
 }
 impl Control {
     pub fn new(base: u64) -> Result<Self, String> {
@@ -59,7 +65,17 @@ impl Control {
                 ..State::default()
             },
             settle_ticks: None,
+            supply: None,
         })
+    }
+
+    pub fn connect_supply(&mut self) -> Result<Arc<Mutex<SwitchSupply>>, String> {
+        if self.supply.is_some() || self.state.hold & 1 == 0 {
+            return Err("X-Processor Pro supply needs a running hold and one connection".into());
+        }
+        let supply = Arc::new(Mutex::new(SwitchSupply::default()));
+        self.supply = Some(supply.clone());
+        Ok(supply)
     }
     /// Cold-start domain settling, in declared guest ticks.
     pub fn with_startup(mut self, ticks: u64) -> Result<Self, String> {
@@ -115,7 +131,14 @@ impl Device for Control {
         }
         if offset == HOLD {
             if value & 1 == 0 && self.state.hold & 1 != 0 {
-                cx.fail("supply off: power hold FFF10004 bit 0 released");
+                if let Some(supply) = &self.supply {
+                    supply.lock().unwrap().drop_supply();
+                    if let Err(error) = cx.power_off() {
+                        cx.fail(error);
+                    }
+                } else {
+                    cx.fail("supply off: power hold FFF10004 bit 0 released");
+                }
             }
             self.state.hold = value as u32;
             return;
@@ -149,12 +172,39 @@ impl Device for Control {
         serde_json::to_value(&self.state).unwrap_or(Value::Null)
     }
     fn restore(&mut self, value: &Value) -> Result<(), String> {
-        self.state = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
-        Ok(())
+        self.apply(serde_json::from_value(value.clone()).map_err(|e| e.to_string())?)
     }
-    fujimod_emulator_devices::checkpoint_state!(state: State, Self::check);
+    fn checkpoint(&self) -> Result<Checkpoint, String> {
+        Checkpoint::encode(self.name(), &self.state)
+    }
+    fn validate_checkpoint(&self, saved: &Checkpoint) -> Result<(), String> {
+        if !saved.children().is_empty() || !saved.blobs().is_empty() {
+            return Err(format!("{} snapshot has unexpected parts", self.name()));
+        }
+        self.check(&saved.decode(self.name())?)
+    }
+    fn restore_checkpoint(&mut self, saved: &Checkpoint) -> Result<(), String> {
+        self.validate_checkpoint(saved)?;
+        self.apply(saved.decode(self.name())?)
+    }
+    fn fingerprint(&self) -> Result<Value, String> {
+        Ok(self.checkpoint()?.state())
+    }
 }
 impl Control {
+    fn apply(&mut self, state: State) -> Result<(), String> {
+        self.check(&state)?;
+        if let Some(supply) = &self.supply {
+            let level = if state.hold & 1 == 0 {
+                Supply::Off
+            } else {
+                Supply::On
+            };
+            supply.lock().unwrap().restore(level, Vec::new());
+        }
+        self.state = state;
+        Ok(())
+    }
     fn check(&self, state: &State) -> Result<(), String> {
         if state.due.is_some() && self.settle_ticks.is_none() {
             return Err("Invalid X-Processor Pro power control checkpoint".into());

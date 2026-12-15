@@ -231,6 +231,11 @@ impl Library {
         &self.root
     }
 
+    /// The source record found for this identity, if any.
+    pub fn source_record_path(&self, id: &str) -> Option<&Path> {
+        self.records.get(id).map(|record| record.path.as_path())
+    }
+
     /// The catalog firmware record for a firmware identity.
     pub fn firmware(&self, id: &str) -> Result<&fujimod_catalog::Firmware, LibraryError> {
         self.catalog
@@ -328,9 +333,6 @@ impl Library {
             .firmware_ids()
             .filter_map(|id| {
                 let firmware = self.catalog.firmware(id)?;
-                let request =
-                    crate::Request::new(&firmware.body_id, FirmwareChoice::Named(id.into()));
-                let plan = crate::plan(self, &request).ok()?;
                 let update = firmware.update.as_ref()?;
                 let record = self.records.get(id)?;
                 let source = record.source.as_ref()?;
@@ -341,6 +343,9 @@ impl Library {
                 if !self.source_present(record, source) {
                     return None;
                 }
+                let request =
+                    crate::Request::new(&firmware.body_id, FirmwareChoice::Named(id.into()));
+                let plan = crate::plan(self, &request).ok()?;
                 if plan.boot_rom == fujimod_emulator_boot::BootRomUse::Required {
                     let rom = firmware.boot_rom.as_ref()?;
                     let rom_record = self.boot_rom_record(&rom.content.sha256)?;
@@ -402,16 +407,21 @@ impl Library {
         &self,
         firmware_id: &str,
     ) -> Result<FirmwareFiles, LibraryError> {
-        let held = self
+        self.files(firmware_id, self.has_boot_rom(firmware_id)?)
+    }
+
+    /// Whether the library has a source record for the firmware's catalog ROM.
+    /// Opening the firmware still checks the recorded file and its content.
+    pub fn has_boot_rom(&self, firmware_id: &str) -> Result<bool, LibraryError> {
+        Ok(self
             .firmware(firmware_id)?
             .boot_rom
             .as_ref()
-            .is_some_and(|identity| self.holds_boot_rom(&identity.content));
-        self.files(firmware_id, held)
+            .is_some_and(|identity| self.holds_boot_rom(&identity.content)))
     }
 
     /// Whether any record holds a boot ROM with this content identity.
-    fn holds_boot_rom(&self, content: &ContentIdentity) -> bool {
+    pub(crate) fn holds_boot_rom(&self, content: &ContentIdentity) -> bool {
         self.boot_rom_record(&content.sha256).is_some()
     }
 

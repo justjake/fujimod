@@ -5,13 +5,12 @@ import { downloadBlob } from '@fujimod/emulator-ui/ui/download';
 import { reportDownload } from '../../downloads/report.ts';
 import { shownError } from '@fujimod/emulator-ui/ui/shown-error';
 import type { Firmware } from '../../catalog';
-import type { LoadedRelease } from '../../patch/release';
+import type { ReleaseFiles } from '../../patch/release';
 import { loadOtaRelease, type SdBootV2Release } from '../../ota/release';
 import {
   sdBootV2For,
   sdBootV2Plan,
   conflicting,
-  plannedBytes,
   offered,
   recipeCatalog,
   releaseCameras,
@@ -19,17 +18,26 @@ import {
 } from './plan';
 import { buildCard } from './build';
 import { InstallSteps } from '../../install/InstallSteps';
-import { InstallDialog } from '../../install/InstallDialog';
+import { initialCameraSelection } from './selection';
+import { latestReleasePath } from '../../bodies/routes';
 import './sd-card.css';
 
-export function SdBootV2Download(props: { release?: LoadedRelease; catalog: readonly Firmware[] }) {
+export function SdBootV2Download(props: {
+  selection?: { params: URLSearchParams; onChange: (models: readonly string[]) => void };
+  release?: ReleaseFiles;
+  catalog: readonly Firmware[];
+}) {
   const card = () => props.release?.sd_card_files ?? [];
   const cameras = createMemo(() =>
     props.release ? releaseCameras(props.release.firmwares, props.catalog, card()) : [],
   );
-  const [chosenIds, setChosenIds] = createSignal<ReadonlySet<string>>(new Set());
+  const [editedIds, setEditedIds] = createSignal<ReadonlySet<string>>();
+  const initial = createMemo(() =>
+    initialCameraSelection(cameras(), card(), props.selection?.params),
+  );
+  const chosenIds = () => editedIds() ?? initial().ids;
   const [excluded, setExcludedPaths] = createSignal<ReadonlySet<string>>(new Set());
-  const [installing, setInstalling] = createSignal(false);
+  const [customizing, setCustomizing] = createSignal(false);
   const [releases, setReleases] = createSignal<ReadonlyMap<string, SdBootV2Release | Error>>(
     new Map(),
   );
@@ -72,25 +80,27 @@ export function SdBootV2Download(props: { release?: LoadedRelease; catalog: read
   );
   const pending = () => chosen().some((camera) => !releases().has(camera.id));
   function choose(camera: CardCamera, checked: boolean) {
-    setChosenIds((ids) => {
-      const next = new Set(ids);
-      if (checked) next.add(camera.id);
-      else next.delete(camera.id);
-      return next;
-    });
+    const next = new Set(chosenIds());
+    if (checked) next.add(camera.id);
+    else next.delete(camera.id);
+    setEditedIds(next);
+    props.selection?.onChange(
+      cameras()
+        .filter((c) => next.has(c.id))
+        .map((c) => c.model),
+    );
     setError('');
-    const base = props.release?.assetBase;
-    if (!checked || releases().has(camera.id) || !base) return;
-    void loadOtaRelease(base, camera.id)
-      .catch((reason: unknown) => Error(shownError(reason)))
-      .then((value) => setReleases((map) => new Map(map).set(camera.id, value)));
   }
-  let preselected = false;
-  createEffect(cameras, (list) => {
-    if (preselected || !list.length) return;
-    preselected = true;
-    const x70 = list.find((camera) => camera.model === 'X70');
-    if (x70) choose(x70, true);
+  const requested = new Set<string>();
+  createEffect(chosen, (selection) => {
+    if (!props.selection || !selection.length || !props.release) return;
+    for (const { id } of selection) {
+      if (requested.has(id)) continue;
+      requested.add(id);
+      void loadOtaRelease(props.release.assetBase, id)
+        .catch((reason: unknown) => Error(shownError(reason)))
+        .then((value) => setReleases((map) => new Map(map).set(id, value)));
+    }
   });
   function setExcluded(paths: readonly string[], value: boolean) {
     setExcludedPaths((set) => {
@@ -104,7 +114,7 @@ export function SdBootV2Download(props: { release?: LoadedRelease; catalog: read
   }
   async function download() {
     const release = props.release;
-    if (!release || plan().problems.length || busy()) return;
+    if (!release || !chosen().length || pending() || problem() || busy()) return;
     setBusy(true);
     setError('');
     try {
@@ -130,148 +140,181 @@ export function SdBootV2Download(props: { release?: LoadedRelease; catalog: read
     return failed?.message ?? plan().problems[0] ?? '';
   };
 
-  return (
-    <section class="home-download" id="download" aria-label="SD card download">
-      <div class="home-sd-card">
-        <img src="/brand.png" alt="Fujimod" width="88" height="22" />
-        <p>
-          Fujimod lives on your SD card. Running Fujimod does not change the firmware on your
-          camera’s built-in storage.
-        </p>
-        <fieldset>
-          <legend>Cameras</legend>
-          <Show
-            when={cameras().length}
-            fallback={<p role="status">No SD card downloads available.</p>}
-          >
-            <For each={cameras()} keyed={(camera) => camera.id}>
-              {(camera) => (
-                <label class="sd-camera">
+  const choices = () => (
+    <>
+      <fieldset disabled={busy()}>
+        <legend>Cameras</legend>
+        <Show
+          when={cameras().length}
+          fallback={<p role="status">No SD card downloads available.</p>}
+        >
+          <For each={cameras()} keyed={(camera) => camera.id}>
+            {(camera) => (
+              <label class="sd-camera">
+                <input
+                  type="checkbox"
+                  checked={chosenIds().has(camera().id)}
+                  disabled={blocked().has(camera().id)}
+                  onChange={(event) => choose(camera(), event.currentTarget.checked)}
+                />
+                <span>{camera().model}</span>
+                <small>
+                  {blocked().has(camera().id)
+                    ? 'Separate SD card required'
+                    : 'Requires firmware ' + camera().version}
+                </small>
+              </label>
+            )}
+          </For>
+        </Show>
+      </fieldset>
+      <Show when={!editedIds() && initial().error}>
+        {(message) => (
+          <p class="firmware-error" role="alert">
+            {message()}
+          </p>
+        )}
+      </Show>
+    </>
+  );
+  const recipeOptions = () => (
+    <Show when={recipes().length}>
+      <button
+        type="button"
+        class="release-options"
+        aria-controls="sd-options"
+        aria-expanded={customizing() ? 'true' : 'false'}
+        onClick={() => setCustomizing(!customizing())}
+      >
+        Customize recipes
+      </button>
+      <div id="sd-options" hidden={!customizing()}>
+        <fieldset aria-label="Recipes" disabled={busy()}>
+          <label>
+            <input
+              type="checkbox"
+              checked={included() === recipes().length}
+              ref={setRecipeToggle}
+              onChange={(event) =>
+                setExcluded(
+                  recipes().map((recipe) => recipe.path),
+                  !event.currentTarget.checked,
+                )
+              }
+            />
+            <span>Recipes</span>
+            <small>{recipes().length}</small>
+          </label>
+          <div class="home-recipe-list">
+            <For each={recipes()}>
+              {(recipe) => (
+                <label>
                   <input
                     type="checkbox"
-                    checked={chosenIds().has(camera().id)}
-                    disabled={blocked().has(camera().id)}
-                    onChange={(event) => choose(camera(), event.currentTarget.checked)}
+                    checked={!excluded().has(recipe.path)}
+                    onChange={(event) => setExcluded([recipe.path], !event.currentTarget.checked)}
                   />
-                  <span>{camera().model}</span>
-                  <small>Requires firmware {camera().version}</small>
+                  <span class="home-recipe">
+                    <span>{recipe.title ?? recipe.path.split('/').at(-1)}</span>
+                    <Show when={recipe.author}>
+                      {(author) => (
+                        <Show when={recipe.source} fallback={<small>{author()}</small>}>
+                          {(source) => (
+                            <a
+                              class="sd-source"
+                              href={source()}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              {author()}
+                            </a>
+                          )}
+                        </Show>
+                      )}
+                    </Show>
+                  </span>
                 </label>
               )}
             </For>
-          </Show>
+          </div>
         </fieldset>
-        <Show when={recipes().length}>
-          <fieldset aria-label="Recipes">
-            <label>
-              <input
-                type="checkbox"
-                checked={included() === recipes().length}
-                ref={setRecipeToggle}
-                onChange={(event) =>
-                  setExcluded(
-                    recipes().map((recipe) => recipe.path),
-                    !event.currentTarget.checked,
-                  )
-                }
-              />
-              <span>Recipes</span>
-              <small>{recipes().length}</small>
-            </label>
-            <div class="home-recipe-list">
-              <For each={recipes()}>
-                {(recipe) => (
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={!excluded().has(recipe.path)}
-                      onChange={(event) => setExcluded([recipe.path], !event.currentTarget.checked)}
-                    />
-                    <span class="home-recipe">
-                      <span>{recipe.title ?? recipe.path.split('/').at(-1)}</span>
-                      <Show when={recipe.author}>
-                        {(author) => (
-                          <Show when={recipe.source} fallback={<small>{author()}</small>}>
-                            {(source) => (
-                              <a
-                                class="sd-source"
-                                href={source()}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                              >
-                                {author()}
-                              </a>
-                            )}
-                          </Show>
-                        )}
-                      </Show>
-                    </span>
-                  </label>
-                )}
-              </For>
-            </div>
-          </fieldset>
-        </Show>
       </div>
+    </Show>
+  );
+  const downloadButton = () => (
+    <>
       <button
         type="button"
         class="home-download-button"
-        disabled={!chosen().length}
-        onClick={() => setInstalling(true)}
+        disabled={!chosen().length || pending() || !!problem() || busy()}
+        onClick={() => void download()}
       >
-        Download
+        <Icon name="download" />
+        {busy() ? progress() || 'Preparing…' : 'Download SD card files'}
       </button>
-      <div class="home-download-disclaimer">
-        <p>
-          Please read <a href="/safety">safety</a> so you can make an informed decision about using
-          Fujimod.
+      <Show when={problem() || error()}>
+        <p class="firmware-error" role="alert">
+          {error() || problem()}
         </p>
-        <p>
-          Fujimod is not approved or endorsed by Fujifilm in any way, and using it will probably
-          void your warranty. We are not responsible for any damages to your camera.
-        </p>
-      </div>
-      <Show when={installing()}>
-        <InstallDialog
-          title="FujiMod SD boot v2"
-          identity={`${chosen()
-            .map((camera) => `${camera.model} ${camera.version}`)
-            .join(' • ')} • ${props.release?.tag ?? ''}`}
-          busy={busy()}
-          close={() => setInstalling(false)}
-        >
-          <InstallSteps
-            kind="sd-boot-v2"
-            cameras={chosen().map((camera) => ({
-              firmwareId: camera.id,
-              name: `${camera.model} version ${camera.version}`,
-            }))}
-            files={['FUJIMOD', ...rootFiles()]}
-            loader={processors()
-              .map((processor) => sdBootV2For(processor)?.stage2)
-              .find(Boolean)}
-            download={
-              <>
-                <button
-                  type="button"
-                  class="mod-download"
-                  disabled={pending() || !!problem() || busy()}
-                  onClick={() => void download()}
-                >
-                  <Icon name="download" />
-                  {busy() ? progress() || 'Preparing…' : 'Download SD card files'}
-                  <Show when={!busy() && !pending() && !problem()}>
-                    <span class="mod-download-size">{formatBytes(plannedBytes(plan().files))}</span>
-                  </Show>
-                </button>
-                <Show when={problem() || error()}>
-                  <p class="firmware-error" role="alert">
-                    {error() || problem()}
-                  </p>
-                </Show>
-              </>
-            }
-          />
-        </InstallDialog>
+      </Show>
+    </>
+  );
+  const steps = () => (
+    <InstallSteps
+      kind="sd-boot-v2"
+      cameras={chosen().map((camera) => ({
+        firmwareId: camera.id,
+        name: `${camera.model} version ${camera.version}`,
+      }))}
+      files={['FUJIMOD', ...rootFiles()]}
+      loader={processors()
+        .map((processor) => sdBootV2For(processor)?.stage2)
+        .find(Boolean)}
+      download={undefined}
+    />
+  );
+  return (
+    <section class="home-download" id="download" aria-label="SD card download">
+      <Show
+        when={props.selection}
+        fallback={
+          <>
+            <div class="home-sd-card">
+              <img src="/brand.png" alt="Fujimod" width="88" height="22" />
+              <p>
+                Fujimod lives on your SD card. Running Fujimod does not change the firmware on your
+                camera’s built-in storage.
+              </p>
+              {choices()}
+            </div>
+            <a
+              class="home-release-link"
+              aria-disabled={chosen().length ? 'false' : 'true'}
+              href={
+                chosen().length ? latestReleasePath(...chosen().map((c) => c.model)) : undefined
+              }
+            >
+              Download &amp; install ›
+            </a>
+          </>
+        }
+      >
+        <div class="home-sd-card">
+          {choices()}
+          {recipeOptions()}
+        </div>
+        {downloadButton()}
+        <div class="home-download-disclaimer">
+          <p>
+            Please read <a href="/safety">safety</a> so you can make an informed decision about
+            using Fujimod.
+          </p>
+          <p>
+            Fujimod is not approved or endorsed by Fujifilm in any way, and using it will probably
+            void your warranty. We are not responsible for any damages to your camera.
+          </p>
+        </div>
+        <Show when={chosen().length}>{steps()}</Show>
       </Show>
     </section>
   );

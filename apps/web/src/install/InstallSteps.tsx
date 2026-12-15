@@ -1,4 +1,13 @@
-import { For, Show, createEffect, createMemo, createSignal, onSettled } from 'solid-js';
+import {
+  lazy,
+  Loading,
+  For,
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  onSettled,
+} from 'solid-js';
 import type { JSX } from '@solidjs/web';
 import { catalog, initialize, type PhysicalControls } from 'fujimod';
 import { PowerComboKeys } from '@fujimod/emulator-ui/ui/power-combo';
@@ -20,6 +29,8 @@ export interface InstallCamera {
   /** Model and version as the step text names them: `X70 version 1.10`. */
   name: string;
 }
+
+const CameraBootChord = lazy(() => import('../ui/camera-views/BootChord'));
 
 interface CameraControls {
   camera: InstallCamera;
@@ -85,6 +96,11 @@ export function InstallSteps(props: {
             <b>{entry.camera.name}</b>
           </Show>
           <PowerComboKeys controls={entry.controls} modes={[mode]} />
+          <Show when={mode === 'sd'}>
+            <Loading>
+              <CameraBootChord controls={entry.controls} />
+            </Loading>
+          </Show>
         </div>
       )}
     </For>
@@ -111,32 +127,37 @@ export function InstallSteps(props: {
             </p>
           </Step>
         </Show>
-        <Step title={installable() ? 'Download the files' : 'Download the SD card files'}>
-          <p class="install-disclaimer">
-            <strong>
-              <em>No custom firmware is completely safe</em>. FujiMod is tested in our emulator and
-              spot-checked on real camera hardware before each release, and we believe SD card dual
-              boot is very low risk. We still do not guarantee this software for any purpose
-              expressed or implied.
-            </strong>
-          </p>
+        <Show when={props.download}>
+          <Step title={installable() ? 'Download the files' : 'Download the SD card files'}>
+            <p class="install-disclaimer">
+              <strong>
+                <em>No custom firmware is completely safe</em>. FujiMod is tested in our emulator
+                and spot-checked on real camera hardware before each release, and we believe SD card
+                dual boot is very low risk. We still do not guarantee this software for any purpose
+                expressed or implied.
+              </strong>
+            </p>
+            <p>
+              <a href="/recovery/">Recovery tools</a> are available in the very unlikely event this
+              bricks your camera.
+            </p>
+            {props.download}
+          </Step>
+        </Show>
+        <Step title="Copy the files to a FAT32 SD card">
           <p>
-            <a href="/recovery/">Recovery tools</a> are available in the very unlikely event this
-            bricks your camera.
-          </p>
-          {props.download}
-        </Step>
-        <Step title="Copy them to a FAT32 SD card">
-          <p>
-            Unzip onto the SD card’s top level: <FileList files={props.files} />.
+            The camera formats SD cards <strong>over 32 GB</strong> as exFAT, which prevents SD
+            boot. If your SD card uses exFAT, back up your files and format it as{' '}
+            <strong>FAT32 on your computer</strong>.
           </p>
           <details class="install-format">
-            <summary>
-              Format an SD card as FAT32. The camera’s permanent built-in software does not support
-              boot from exFAT
-            </summary>
+            <summary>How to format an SD card as FAT32</summary>
             <FormatGuide />
           </details>
+          <p>
+            Unzip the download to the SD card’s top level (<FileList files={props.files} />
+            ).
+          </p>
         </Step>
         <Step title={installable() ? 'Try it from the SD card first' : 'Boot from the SD card'}>
           <p>

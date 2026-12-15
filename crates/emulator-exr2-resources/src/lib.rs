@@ -8,6 +8,7 @@ use fujimod_emulator_devices::parts::hdmi_sink::HdmiSink;
 use fujimod_emulator_devices::parts::lens_bridge;
 use fujimod_emulator_devices::parts::optics;
 use fujimod_emulator_devices::parts::sd_card::Card;
+use fujimod_emulator_devices::power_supply::SharedSupply;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex},
@@ -109,9 +110,33 @@ pub struct Resources {
     pub hdmi_sinks: BTreeMap<String, HdmiSink>,
     pub controllers: BTreeMap<String, irq::Inputs>,
     pub clocks: BTreeMap<String, clock::Output>,
+    power_supplies: BTreeMap<String, SharedSupply>,
     pub software_sources: BTreeSet<String>,
 }
 impl Resources {
+    pub fn register_power_supply(
+        &mut self,
+        name: String,
+        supply: SharedSupply,
+    ) -> Result<(), String> {
+        match self.power_supplies.entry(name) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(supply);
+                Ok(())
+            }
+            std::collections::btree_map::Entry::Occupied(entry) => {
+                Err(format!("{} already names a power supply", entry.key()))
+            }
+        }
+    }
+
+    pub fn power_supply(&self, name: &str) -> Result<SharedSupply, String> {
+        self.power_supplies
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("{name} is not a power supply"))
+    }
+
     pub fn optical_position(&self, name: &str) -> Result<optics::Position, String> {
         match self.wires.get(name) {
             Some(Wire::OpticalPosition(v)) => Ok(v.clone()),

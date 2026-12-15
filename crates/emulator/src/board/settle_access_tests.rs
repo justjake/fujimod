@@ -556,7 +556,7 @@ fn store_observer_counts_explicit_write_watch_hits_at_the_m4_store_hook() {
 /// 0x14000: ldr w20,[x19]; loop: str w1,[x19]; poll: mov x0,x19; bl read;
 /// cmp w0,w20; b.eq poll; mov w20,w0; add x21,x21,#1; b loop.
 /// 0x14040 read: ldr w0,[x0]; ret
-fn run_a64(quantum: usize, windows: &[u64], stable: bool, fast_forward: bool) -> Outcome {
+fn a64_board(probe: Arc<Mutex<Probe>>, stable: bool) -> Board {
     use factory::*;
     let graph = Graph {
         decoders: vec![],
@@ -593,18 +593,16 @@ fn run_a64(quantum: usize, windows: &[u64], stable: bool, fast_forward: bool) ->
         }],
         instructions_per_tick: Ratio::new(1, 1).unwrap(),
     };
-    let probe = Arc::new(Mutex::new(Probe::default()));
     let mut bus = Bus::new(bus::Mode::Strict);
-    bus.register(0xff910000, 4, Box::new(Transfer(probe.clone(), stable)))
+    bus.register(0xff910000, 4, Box::new(Transfer(probe, stable)))
         .unwrap();
-    let mut board = graph
+    let board = graph
         .build(
             Options::new(RunEngine::Unicorn).with_translation_cache_size_bytes(1024 * 1024),
             bus,
             None,
         )
         .unwrap();
-    board.set_poll_loops(fast_forward);
     let words = |words: &[u32]| {
         words
             .iter()
@@ -623,6 +621,13 @@ fn run_a64(quantum: usize, windows: &[u64], stable: bool, fast_forward: bool) ->
     board
         .write_physical(0x14040, &words(&[0xb9400000, 0xd65f03c0]))
         .unwrap();
+    board
+}
+
+fn run_a64(quantum: usize, windows: &[u64], stable: bool, fast_forward: bool) -> Outcome {
+    let probe = Arc::new(Mutex::new(Probe::default()));
+    let mut board = a64_board(probe.clone(), stable);
+    board.set_poll_loops(fast_forward);
     for &window in windows {
         board.run_until(window, quantum).unwrap();
     }
@@ -880,4 +885,36 @@ fn m4_atomic_fast_reads_bypass_board_callbacks_in_interactive_mode_only() {
         );
         assert_eq!(exact_accesses, exact_served + rounds + 1, "blocks={blocks}");
     }
+}
+
+/// A keyframe taken under one policy and restored under another hands its
+/// policy to the processors too. With only the board remembering it they
+/// would keep the policy they ran under, and the board would not tell them
+/// later because it already holds the restored one. The processor would then
+/// trap every read the device publishes.
+#[test]
+fn a_restored_keyframe_hands_its_policy_to_the_processors() {
+    let run = |through_keyframe: bool| {
+        let probe = Arc::new(Mutex::new(Probe {
+            publish: true,
+            ..Default::default()
+        }));
+        let mut board = a64_board(probe.clone(), false);
+        board.set_poll_loops(false);
+        board
+            .set_execution_policy(ExecutionPolicy::Interactive)
+            .unwrap();
+        board.run_until(2000, 100).unwrap();
+        if through_keyframe {
+            let saved = board.checkpoint(None).unwrap();
+            board.set_execution_policy(ExecutionPolicy::Exact).unwrap();
+            board.restore_keyframe(&saved).unwrap();
+            assert_eq!(board.execution_policy(), ExecutionPolicy::Interactive);
+        }
+        board.run_until(9000, 100).unwrap();
+        let served = probe.lock().unwrap().count;
+        (served, board.instruction_counts())
+    };
+    let straight = run(false);
+    assert_eq!(run(true), straight);
 }

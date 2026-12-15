@@ -1,15 +1,13 @@
-# Opening a camera: design (2026-11-25)
+# Opening a camera
 
-Status: agreed with the owner. The layered design below replaces the single
-builder; the steps at the end move the code to it.
+Agreed design, 2026-11-25.
 
-## Goal
+## Shared camera description
 
 A person or an agent opens an emulated camera by naming a firmware and how it
-starts. Everything else comes from the catalog. The website, the desktop app,
-the MCP camera module, the `fujimod-emulator` CLI and the Python binding all
-open cameras the same way, so a camera boots and behaves the same in each of
-them.
+starts. The catalog supplies hardware and startup facts. The desktop app, the MCP
+camera module, the `fujimod-emulator` CLI and Python accept a shared camera
+description.
 
 Two layers do this. The emulator layer knows cameras: firmware, internal
 flash, SD card and the controls held at power-on. The FujiMod layer above it
@@ -42,8 +40,9 @@ SD card, optionally with a combination held or another SD card inserted. A
 stock start can instead place a caller-verified image at address zero and
 start the first core at the native loader.
 
-Opening writes nothing to disk. The emulator reads only the inputs it is
-given; the boot cache is the one exception and is optional.
+The emulator reads only the inputs it is given; the boot cache is optional.
+The FujiMod layer also owns the downloaded SD cards and autostart flash it
+stores under the state directory.
 
 A failed open names how far the boot got: boot ROM, firmware loaded, REC.
 
@@ -131,20 +130,49 @@ named by `FUJIMOD_STATE_DIR`, or `/tmp/fujimod` when unset:
 - `sd-cards/<release>/<firmware>/`: downloaded release SD cards.
 - `autostart/<firmware>/<sd-card-key>.flash`: kept autostart flash.
 - `boot-cache/`: saved boots.
-- `handover-cache/<firmware>/`: Hypervisor ROM, SD card and setup starts saved
+- `handover-cache/<firmware>/`: XP5 ROM, SD card and setup handovers saved
   where their EL3 stages end on Unicorn (see below).
 
 Everything in it can be made again: a release SD card downloads again and an
 autostart installs again.
+
+## EXR II start without a boot ROM
+
+An EXR II camera starting from internal flash runs its 16 KiB boot ROM only
+until it jumps to stage 1, and the firmware never reads the ROM again on the
+way to REC. The emulator starts there instead, as XP5 starts at its loader
+hand-off. Running the ROM stays available to a caller that passes one.
+
+The hand-off is catalog data in `catalog/soc/exr2/rom-handoff.toml`:
+
+- **Device setup:** the ROM's register writes to the clock, reset, DRAM
+  controller and DRAM PHY blocks (and the other non-flash blocks it touches),
+  in order. Before the first instruction, the board applies them through the
+  device graph exactly as the ROM's stores would arrive. The X100T uses a
+  different DRAM PHY value at one write. The hand-off retains the NAND
+  controller configuration that stage 1 saves and restores.
+- **Stage 1:** the bytes the ROM read from flash good blocks 2 and 3, taken
+  from the firmware's internal flash image and placed at address 0.
+- **CPU:** core 0 at address 0 in supervisor mode (`CPSR 0x1d3`), `SP
+  0xfff00f00` and the other registers the ROM leaves; core 1 not released.
+  Virtual time and the current processor turn continue from the ROM boundary.
+
+`boot_rom_use` reports `Optional` for an EXR II start from internal flash: the
+ROM runs when one is given and the hand-off is used otherwise. An SD boot start
+stays `Required`, because the SD card's stage 1 calls routines in the ROM.
+
+A test opens X70 1.10 both ways when a ROM is available and requires the same
+device writes after the hand-off and the same REC state. The X70 and X100T
+integration tests run without a ROM.
 
 ## Boot cache
 
 Each boot that reaches REC is saved as a portable checkpoint keyed by the
 firmware files, the resolved configuration, the internal flash, the SD card's
 files and options, the combination, the execution policy, the engine and the
-builder's version. A later open with the same key restores it in about 0.4 s
-instead of booting (about 1.2 s on the X70). A saved boot is used only when
-it restores into a freshly built session that still reports REC.
+builder's version. A saved boot is used only when
+it restores into a freshly built session that still reports REC. In the X70
+timing comparison, restoring took about 0.4 s and booting took about 1.2 s.
 
 - The cache holds at most 1 GiB, or `FUJIMOD_BOOT_CACHE_MAX` bytes. Saving
   past the limit deletes the least recently used saves first.
@@ -158,13 +186,13 @@ it restores into a freshly built session that still reports REC.
 
 ## Handover cache
 
-A Hypervisor run (`boot` with engine `hypervisor`) that starts from the boot
-ROM, an SD card or setup runs its EL3 stages on Unicorn and hands the board to
-the Hypervisor engine once every A53 is at EL1. That handover is saved as a
-portable session checkpoint, already rebound to the Hypervisor engine, in
-`handover-cache/<firmware>/v1-<key>.handover.zst`. A later run with the same
-key opens the Hypervisor session and restores the save instead of running
-the EL3 stages (an X-H2 5.33 SD card start skips about a minute of Unicorn).
+An XP5 ROM, SD card or setup start that uses an EL0/EL1-only A53 engine runs
+its EL3 stages on Unicorn, then hands over to the selected Hypervisor or
+Dynarmic A64 engine. The CLI can save a portable checkpoint rebound to the
+receiving engine in `handover-cache/<firmware>/v1-<key>.handover.zst`. A later
+matching start restores it before running the A53s on the receiving engine.
+In the X-H2 5.33 SD card timing comparison, the cache skipped about a minute
+of Unicorn execution.
 
 - The key hashes the resolved configuration, the bytes of every file the run
   names (update, boot ROM, manifest, card image and files, scene, flash
@@ -193,21 +221,14 @@ the EL3 stages (an X-H2 5.33 SD card start skips about a minute of Unicorn).
 - The Python binding's `Board.open_camera` takes the same description as
   keyword arguments; a power-on hold, a RAM image or a flash image opens the emulator
   layer.
-- The website keeps its interface and calls the same layers inside its Wasm
-  module.
+- The website supplies a prepared runtime graph, firmware bytes and boot media
+  to its [Wasm worker](../apps/web/src/engine/WASM.md).
 
-## Steps
+## Planned host migration
 
-1. Split the builder: the emulator layer takes files, flash, SD card files
-   and a combination name; the FujiMod layer holds the presets, the release
-   SD card download, the autostart install and the FujiMod checks. Rename
-   automatic boot to autostart everywhere.
-2. The library reads source records from the current directory or
-   `FUJIMOD_FIRMWARE_LIBRARY`, checks each file once and decodes zstd in
-   memory; it is never written. The state directory holds downloads,
-   autostart flash and the boot cache.
-3. The boot cache's size limit, compression and cleanup.
-4. Every caller passes inputs directly and writes nothing to disk to start a
-   camera.
-5. Hosts that build boards another way move to these layers, one body at a
-   time.
+The website, the desktop app, the MCP camera module, the
+`fujimod-emulator` CLI and the Python binding all open cameras the same way,
+so a camera boots and behaves the same in each of them.
+
+Hosts that build boards another way move to these layers, one body at a
+time.

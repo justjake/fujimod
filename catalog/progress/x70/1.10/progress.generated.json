@@ -124,23 +124,26 @@
           "stage": "service-facts",
           "result": "pass",
           "passed": 1,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "bulk-source",
           "label": "Bulk read source located",
           "stage": "bulk-source",
           "result": "stale",
-          "passed": 0,
-          "total": 0
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "flash-reader",
           "label": "Flash reader located",
           "stage": "flash-reader",
           "result": "stale",
-          "passed": 0,
-          "total": 0
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "state-regions",
@@ -155,8 +158,9 @@
           "label": "USB restart request located",
           "stage": "restart-facts",
           "result": "stale",
-          "passed": 0,
-          "total": 0
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "card-files",
@@ -198,16 +202,18 @@
           "label": "EXR II NAND bootloader facts located",
           "stage": "nand-boot-facts",
           "result": "stale",
-          "passed": 0,
-          "total": 0
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "boot-patch-facts",
           "label": "Boot-patch triggers, clears and free spaces located",
           "stage": "boot-patch-facts",
           "result": "stale",
-          "passed": 0,
-          "total": 0
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "boot-rom",
@@ -320,7 +326,8 @@
           "stage": "stock",
           "result": "stale",
           "passed": 0,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/control-input",
@@ -336,9 +343,10 @@
           "id": "stock/control-layout",
           "label": "Control layout",
           "stage": "stock",
-          "result": "not-run",
-          "passed": 0,
-          "total": 1
+          "result": "pass",
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "menu",
@@ -354,8 +362,10 @@
           "label": "Focus",
           "stage": "stock",
           "result": "stale",
-          "passed": 0,
-          "total": 1
+          "passed": 3,
+          "total": 4,
+          "milestone": true,
+          "detail": "3 of 4"
         },
         {
           "id": "stock/lens",
@@ -363,7 +373,8 @@
           "stage": "stock",
           "result": "stale",
           "passed": 0,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/film-simulations",
@@ -371,7 +382,8 @@
           "stage": "stock",
           "result": "stale",
           "passed": 0,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/playback-picture",
@@ -388,15 +400,18 @@
           "stage": "stock",
           "result": "stale",
           "passed": 0,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "stock/develop-raw",
           "label": "Develop RAW",
           "stage": "stock",
           "result": "stale",
-          "passed": 0,
-          "total": 1
+          "passed": 1,
+          "total": 3,
+          "milestone": true,
+          "detail": "1 of 3"
         },
         {
           "id": "stock/sd",
@@ -412,8 +427,9 @@
           "label": "SD boot v2: autostart starts in the emulator",
           "stage": "sd-boot-v2-autostart-starts-in-emulator",
           "result": "stale",
-          "passed": 0,
-          "total": 0
+          "passed": 1,
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "sd-boot-v2-patch-triggers-fire-in-emulator",
@@ -430,8 +446,7 @@
           "stage": "sd-boot-v1-stock-boots-in-emulator",
           "result": "pass",
           "passed": 1,
-          "total": 1,
-          "milestone": true
+          "total": 1
         },
         {
           "id": "firmware-update-stock-installs-in-emulator",
@@ -535,7 +550,8 @@
           "stage": "camera-identity",
           "result": "pass",
           "passed": 1,
-          "total": 1
+          "total": 1,
+          "milestone": true
         },
         {
           "id": "camera-read-gate",
@@ -642,7 +658,8 @@
           "stage": "camera-mods",
           "result": "pass",
           "passed": 1,
-          "total": 1
+          "total": 1,
+          "milestone": true
         }
       ]
     },
@@ -751,9 +768,8 @@
           "label": "SD boot v1: FujiMod SD image built",
           "stage": "sd-boot-v1-fujimod-built",
           "result": "stale",
-          "passed": 1,
-          "total": 1,
-          "milestone": true
+          "passed": 0,
+          "total": 0
         },
         {
           "id": "firmware-update-fujimod-built",
@@ -2166,8 +2182,7 @@
           "stage": "sd-boot-v1-fujimod-boots-on-camera",
           "result": "pass",
           "passed": 1,
-          "total": 1,
-          "milestone": true
+          "total": 1
         },
         {
           "id": "sd-boot-v2-fujimod-boots-on-camera",
@@ -2184,7 +2199,8 @@
           "stage": "sd-boot-v2-autostart-installs-on-camera",
           "result": "not-run",
           "passed": 0,
-          "total": 0
+          "total": 0,
+          "milestone": true
         },
         {
           "id": "firmware-update-stock-installs-on-camera",
@@ -2257,7 +2273,7 @@
       "total": 2
     },
     "control-layout": {
-      "result": "not-run"
+      "result": "pass"
     }
   },
   "mods": {

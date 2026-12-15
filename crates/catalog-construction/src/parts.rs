@@ -334,8 +334,11 @@ part! {
 part! {
     /// MT5931 module replies.
     "ConstructionMt5931" Mt5931 {
-        /// Capability reply bytes.
-        pub capability_reply: Vec<u8>,
+        /// Capability reply bytes. Absent when the body's reply is not
+        /// measured: the module then refuses the capability query (command
+        /// 0x80).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub capability_reply: Option<Vec<u8>>,
         /// MAC address bytes.
         pub mac_address: Vec<u8>,
     }

@@ -110,6 +110,7 @@ impl Cpu for Core {
             tighten_instruction_limit: true,
             backing_observation: self.execution.cpu.features().backing_observation,
             watched_stores: true,
+            completed_store_hooks: true,
             store_pc_control: true,
             ..Features::default()
         }

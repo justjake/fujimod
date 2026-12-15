@@ -173,10 +173,9 @@ Agreed design, 2026-10-18.
   match alone. Local-dev registrations stay, marked offline, so the queue keeps
   the same link.
 - **Battery is read by controllers, not by the sharing page.** FF80 has no
-  battery command; battery comes from firmware-specific RAM (X70 1.10:
-  `tools/x70_battery.py`). Controller tools read it when a session opens,
-  between jobs and periodically during long jobs, and send it to the owner as a
-  status message. The owner shows the latest reading with its age and includes
+  battery command. A controller that reads battery state from firmware-specific
+  RAM can send it to the owner as a status message. The owner shows the latest
+  reading with its age and includes
   it in the device list every controller sees. The owner's own console reads
   battery only when it is not sharing.
 - **Battery death is a normal disconnect.** The queue starts no job at or below
@@ -208,6 +207,12 @@ These operations are separate from battery reports and urgent camera alerts.
 Rust USB sessions expose `owner_status(message)` and `owner_attention(message)`,
 also available on native Python sessions. Local USB status does nothing; local
 USB attention fails because it has no owner page.
+
+### Planned controller battery checks
+
+Controller tools read it when a session opens,
+between jobs and periodically during long jobs, and send it to the owner as a
+status message.
 
 ## Persistent links and the native owner
 

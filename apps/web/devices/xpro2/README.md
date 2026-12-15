@@ -16,8 +16,8 @@ toolchain. Fetch the scene assets through Git LFS. Supply these local inputs:
   `xpro2-511` and the stock DAT digest from the firmware versions catalog.
 - A compatible XPP graph bundle containing `camera.mjs`, `camera.wasm` and
   `build.json` with `loader_sha256` and `wasm_sha256`. Build the bundle from
-  an XPP engine that implements the graph's devices. The current upstream
-  EXR II graph constructor is a separate implementation.
+  an XPP engine that implements the graph's devices. The EXR II graph
+  constructor is a separate implementation.
 
 From `apps/web`, stage the profile and start Vite:
 
@@ -34,5 +34,4 @@ date screens with MENU/OK. Live view displays the shared RGB scene. The
 staging command preserves existing catalog entries in the runtime directory.
 An optional fourth argument selects a different base catalog.
 
-The graph, runtime bundle and proprietary firmware are supplied by the
-operator. This branch carries the web integration and staging tool.
+The operator supplies the graph, runtime bundle and firmware.

@@ -11,6 +11,8 @@ import {
   type CardCamera,
 } from './plan';
 
+import { initialCameraSelection } from './selection';
+
 const digest = (c: string) => c.repeat(64);
 const release = (id: string, mods: number, sha: string) =>
   ({
@@ -199,4 +201,49 @@ test('a firmware’s own SD card files never join other cameras’ cards', () =>
   expect(plan.problems).toEqual([]);
   expect(plan.files.map((entry) => entry.path)).not.toContain('FUJIMOD/SETTINGS.JSN');
   expect(plan.files.map((entry) => entry.path)).toContain('FUJIMOD/NOTES.TXT');
+});
+
+test('home and release downloads start with every compatible camera, including later processors', () => {
+  const cameras = [
+    camera('X70'),
+    camera('X-E2'),
+    camera('X-E2S'),
+    camera('X-T20', 'Pro'),
+    camera('X-T5', 'XP5'),
+  ];
+  const files = [
+    file('FFBOOT.BIN', digest('a'), 'EXR Processor II'),
+    file('FFBOOT.BIN', digest('b'), 'Pro'),
+    file('OTHER.BIN', digest('c'), 'XP5'),
+  ];
+  for (const params of [undefined, new URLSearchParams('view=notes')]) {
+    expect([...initialCameraSelection(cameras, files, params).ids]).toEqual([
+      'X70',
+      'X-E2',
+      'X-E2S',
+      'X-T5',
+    ]);
+  }
+  const select = (query: string) =>
+    initialCameraSelection(cameras, files, new URLSearchParams(query));
+  expect([...select('body=xe2s').ids]).toEqual(['X-E2S']);
+  expect([...select('body=x70&body=xe2s').ids]).toEqual(['X70', 'X-E2S']);
+  expect([...select('body=xt20&body=xt5').ids]).toEqual(['X-T20', 'X-T5']);
+  for (const query of ['body=x70&body=unknown', 'body=xt20&body=x70']) {
+    expect(select(query).ids.size).toBe(0);
+    expect(select(query).error).toBeTruthy();
+  }
+});
+
+test('a model folder binds the manifest to one firmware version', () => {
+  const cameras = [camera('X100VI-131'), camera('X100VI-132')];
+  const releases = new Map(cameras.map(({ id }) => [id, { firmware: id, version: '1', fs: {} }]));
+  expect(conflicting(cameras, [cameras[0]], [])).toEqual(new Set(['X100VI-132']));
+  const { files, problems } = sdBootV2Plan({ cameras, card: [], releases, excluded: new Set() });
+  expect(problems).toContain('Choose one firmware version for X100VI-132.');
+  const manifests = files.filter((file) => file.path === 'FUJIMOD/SYSTEM/X100VI/A.JSN');
+  expect(manifests).toHaveLength(1);
+  const [manifest] = manifests;
+  if (manifest.from !== 'data') throw Error('Expected an inline manifest.');
+  expect(JSON.parse(new TextDecoder().decode(manifest.data)).firmware).toBe('X100VI-131');
 });

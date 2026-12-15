@@ -1,5 +1,10 @@
 import { runtimeHeaders } from './src/security.ts';
-import { releaseRoute, validateReleaseInfo, type ReleaseInfo } from './src/patch/releases.ts';
+import {
+  releasePageTag,
+  releaseRoute,
+  validateReleaseInfo,
+  type ReleaseInfo,
+} from './src/patch/releases.ts';
 import { createAuth } from './src/auth/runtime.ts';
 import type { AuthEnv } from './src/auth/options.ts';
 import { serveDeviceToken, serveGoogleToken, type ProviderTokenApi } from './src/devices/routes.ts';
@@ -603,6 +608,15 @@ async function route(
       fetch,
       env.GITHUB_TOKEN,
     );
+  const tag = releasePageTag(url.pathname);
+  if (tag) {
+    const page = await env.ASSETS.fetch(request);
+    if (page.status !== 404 || tag === 'latest') return page;
+    // A release may have been published since the last static site build.
+    // The same client shell resolves the tag from the original browser URL.
+    url.pathname = '/releases/latest/';
+    return env.ASSETS.fetch(new Request(url, request));
+  }
   if (url.pathname === '/releases/' || !url.pathname.startsWith('/releases/'))
     return env.ASSETS.fetch(request);
   return serveRelease(

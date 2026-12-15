@@ -94,6 +94,8 @@ export async function loadWasm(
       wasmBinary,
       (path) => new URL(path, new URL(manifest.wasm, new URL('wasm.json', bundle))).href,
       {
+        tcgJit:
+          manifest.jitThreshold === undefined ? undefined : { threshold: manifest.jitThreshold },
         executionPolicy: manifest.executionPolicy,
         dmpCpuRenderer,
       },
@@ -314,20 +316,15 @@ export class WasmWorkerRuntime {
       if (!(await this.completeDmpRequests())) return report;
     }
   }
-  private supplyOn() {
-    const supplyOn = this.require().status().supplyOn;
-    // The local X-Pro2 graph bundle predates the separate CPU supply signal.
-    return this.config?.firmwareId === 'xpro2-511'
-      ? (supplyOn ?? this.state?.poweredOn ?? false)
-      : supplyOn;
+  private poweredOff() {
+    return this.require().status().supplyOn === false;
   }
   private observe(state: SessionState) {
-    this.state = state;
-    this.send({ type: 'state', state, supplyOn: this.supplyOn() });
+    this.state = { ...state, poweredOff: this.poweredOff() };
+    this.send({ type: 'state', state: this.state });
   }
   private observeCurrent() {
-    if (this.manifest && this.manifest.construction !== 'resolved')
-      this.observe(this.require().state());
+    if (this.manifest) this.observe(this.require().state());
   }
   private async dispatch(request: WasmRequest): Promise<unknown> {
     if (request.action === 'prepare') {
@@ -346,7 +343,7 @@ export class WasmWorkerRuntime {
     if (request.action === 'error_report') return this.errorReport();
     const s = this.require();
     if (
-      this.manifest?.usb &&
+      (this.manifest?.usb || this.manifest?.rewind === false) &&
       [
         'checkpoint',
         'restore_checkpoint',
@@ -356,7 +353,11 @@ export class WasmWorkerRuntime {
         'rollback',
       ].includes(request.action)
     )
-      throw Error('A USB-connected execution cannot rewind external host transactions.');
+      throw Error(
+        this.manifest?.usb
+          ? 'A USB-connected execution cannot rewind external host transactions.'
+          : 'Rewind is unavailable for this camera bundle.',
+      );
     switch (request.action) {
       case 'export_snapshot':
         return s.exportSnapshot().snapshot;
@@ -627,7 +628,7 @@ export class WasmWorkerRuntime {
       create = () =>
         createCamera(
           module,
-          manifest.construction === 'resolved'
+          manifest.construction === 'resolved' || manifest.construction === 'application'
             ? manifest.session
             : {
                 schema: 1,
@@ -663,16 +664,23 @@ export class WasmWorkerRuntime {
       this.observeCurrent();
     } else if (files.length || config.camera || Object.keys(config.initialPositions ?? {}).length)
       throw Error('Resolved ABI has no storage or initial positions.');
+    // A first-start sequence belongs only to fresh stock storage. Never
+    // replay it over restored settings, a service chord or a custom SD card.
+    const firstBoot =
+      !saved && !files.length && !config.bootInputs?.length ? manifest.firstBoot : undefined;
     this.send({
       type: 'progress',
       message: 'Booting camera…',
-      assets: [loadingStep('build', 'complete'), bootProgress(0, bootTotal(manifest))],
+      assets: [
+        loadingStep('build', 'complete'),
+        bootProgress(0, firstBoot?.ticks ?? bootTotal(manifest)),
+      ],
     });
     if (scene && 'raf' in scene) {
       showScene(session, scene);
       scene = undefined;
     }
-    await this.coldBoot(config.bootInputs);
+    await this.coldBoot(config.bootInputs, firstBoot);
     if (config.execution?.initialSteps?.length) {
       this.stop();
       for (const step of config.execution.initialSteps) await this.replayStep(step);
@@ -705,7 +713,7 @@ export class WasmWorkerRuntime {
       throw error;
     }
   }
-  private async coldBoot(held: BootInput[] = []) {
+  private async coldBoot(held: BootInput[] = [], firstBoot?: EmulatorManifest['firstBoot']) {
     const s = this.require();
     this.points = [];
     this.failed = false;
@@ -715,7 +723,8 @@ export class WasmWorkerRuntime {
     if (this.scene) showScene(s, this.scene);
     if (this.state?.poweredOn !== false) {
       let lastProgress = -Infinity;
-      const start = Number(s.status().ticks);
+      const origin = s.status().ticks;
+      const start = Number(origin);
       const reportProgress = (ticks: number) => {
         const now = performance.now();
         if (now - lastProgress < 100) return;
@@ -723,7 +732,7 @@ export class WasmWorkerRuntime {
         this.send({
           type: 'progress',
           message: 'Booting camera…',
-          assets: [bootProgress(ticks - start, bootTotal(this.manifest!))],
+          assets: [bootProgress(ticks - start, firstBoot?.ticks ?? bootTotal(this.manifest!))],
         });
       };
       if (this.manifest!.bootTicks)
@@ -739,14 +748,28 @@ export class WasmWorkerRuntime {
         (this.manifest!.construction === 'session' && this.manifest!.session.preview)
       )
         s.preview();
-      if (held.some((input) => input.position === undefined)) s.releaseBootInputs(held);
+      // Application starts connect the physical input driver after stock calibration loads.
+      if (
+        (this.manifest!.construction === 'application' && this.manifest!.bootTicks > 0) ||
+        held.some((input) => input.position === undefined)
+      )
+        s.releaseBootInputs(held);
+      if (firstBoot) {
+        for (const press of firstBoot.presses) {
+          await this.runUntil(origin + BigInt(press.at), reportProgress);
+          s.press(press.id);
+          await this.runUntil(origin + BigInt(press.release), reportProgress);
+          s.release(press.id);
+        }
+        await this.runUntil(origin + BigInt(firstBoot.ticks), reportProgress);
+      }
     }
     this.observeCurrent();
     this.started = performance.now();
     this.startedTicks = s.status().ticks;
     this.speedSamples = [{ wall: this.started, ticks: this.startedTicks }];
     this.rebase();
-    if (this.manifest!.construction !== 'resolved' && !this.manifest!.usb) this.captureCheckpoint();
+    if (this.recordHistory()) this.captureCheckpoint();
     this.publish(true);
     this.start();
   }
@@ -791,11 +814,7 @@ export class WasmWorkerRuntime {
             if (target > now && this.state?.poweredOn !== false) {
               // A whole presentation quantum avoids tiny history transactions at the pacing edge.
               await this.timings.measureAsync('run', () => this.runUntil(maximum));
-              if (
-                this.manifest!.construction !== 'resolved' &&
-                !this.manifest!.usb &&
-                s.status().ticks >= this.nextCheckpoint
-              )
+              if (this.recordHistory() && s.status().ticks >= this.nextCheckpoint)
                 this.captureCheckpoint();
               if (performance.now() >= this.nextSave) await this.autoSave();
               if (s.status().ticks >= this.nextPresentation) {
@@ -825,8 +844,14 @@ export class WasmWorkerRuntime {
       ),
     );
   }
+  private recordHistory() {
+    const manifest = this.manifest!;
+    // The first checkpoint also enables automatic undo snapshots on every
+    // exact-mode input. Some boards only fit the running and cold images.
+    return manifest.construction !== 'resolved' && !manifest.usb && manifest.rewind !== false;
+  }
   private captureCheckpoint(): Checkpoint | undefined {
-    if (!this.supplyOn()) {
+    if (this.poweredOff()) {
       this.points = [];
       return;
     }
@@ -855,7 +880,8 @@ export class WasmWorkerRuntime {
   private inspectSource(tick: bigint) {
     if (this.manifest!.construction === 'resolved' || tick < this.nextInspection) return;
     this.sourceFrames =
-      this.manifest!.construction === 'prepared' || this.manifest!.session.preview
+      this.manifest!.construction === 'prepared' ||
+      (this.manifest!.construction === 'session' && this.manifest!.session.preview)
         ? this.require().previewState().frames
         : undefined;
     this.sourceTicks = tick;
@@ -873,11 +899,7 @@ export class WasmWorkerRuntime {
       while (s.status().ticks < end) {
         const next = s.status().ticks + quantum;
         await this.runUntil(next < end ? next : end);
-        if (
-          this.manifest!.construction !== 'resolved' &&
-          !this.manifest!.usb &&
-          s.status().ticks >= this.nextCheckpoint
-        )
+        if (this.recordHistory() && s.status().ticks >= this.nextCheckpoint)
           this.captureCheckpoint();
         if (s.status().ticks >= this.nextPresentation) {
           this.observeCurrent();

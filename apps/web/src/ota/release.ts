@@ -25,16 +25,23 @@ export function sdBootV2Firmware(id: string) {
 }
 
 /**
- * A release's card directory under `FUJIMOD/SYSTEM/`: an 8.3 name, which the
+ * A release's SD card directory under `FUJIMOD/SYSTEM/`: an 8.3 name, which the
  * camera's own file system needs. It is the release identity when that has at
  * most eight characters, otherwise the identity without its hyphens
- * (`X100T-111` uses `X100T111`).
+ * (`X100T-111` uses `X100T111`). Longer names use the model alone
+ * (`X100VI-131` uses `X100VI`) and keep the full identity in each manifest.
  */
-export function sdBootV2SystemFolder(firmware: string) {
+function systemLocation(firmware: string) {
   const folder = firmware.length <= 8 ? firmware : firmware.replaceAll('-', '');
-  if (!folder || folder.length > 8 || folder.includes('.'))
+  if (folder.length > 8 && /^[A-Za-z0-9][A-Za-z0-9_]{5,7}-[0-9]{3}$/.test(firmware))
+    return { folder: firmware.slice(0, -4), firmware };
+  if (folder.length > 8 || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,30}$/.test(firmware))
     throw Error(`The ${firmware} release has no SD card folder name.`);
-  return folder;
+  return { folder };
+}
+
+export function sdBootV2SystemFolder(firmware: string) {
+  return systemLocation(firmware).folder;
 }
 
 /** The 8.3 store name: the first eight SHA-256 hex digits, a dot and the next three, upper case. */
@@ -112,6 +119,7 @@ export async function loadOtaRelease(
 export function sdBootV2FirstInstallManifest(release: SdBootV2Release) {
   return {
     gen: 1,
+    firmware: systemLocation(release.firmware).firmware,
     version: release.version,
     ...(release.date && { date: release.date }),
     ...(release.commit && { commit: release.commit }),

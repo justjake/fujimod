@@ -4439,6 +4439,14 @@
     "part_id": "x70-image-sensor",
     "connection_id": "sensor-input"
   },
+  "power_supply": {
+    "resource": "main_supply",
+    "hold_clock": "clocks",
+    "switch": {
+      "control": "power_switch",
+      "on": "ON"
+    }
+  },
   "card_slot": {
     "part_id": "sd-card",
     "connection_id": "sd-card-slot",
@@ -4449,6 +4457,16 @@
     {
       "id": "sd_card",
       "basis": "X100T specifications: one SD card slot (UHS-I)."
+    }
+  ],
+  "durable_media": [
+    {
+      "kind": "card",
+      "resource": "sd"
+    },
+    {
+      "kind": "nand",
+      "resource": "nand"
     }
   ],
   "control_bus_chips": [

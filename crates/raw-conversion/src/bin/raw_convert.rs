@@ -1,6 +1,7 @@
 //! `fujimod-raw-convert`: develop RAFs on a camera in USB RAW CONV. mode
 //! (crates/raw-conversion/README.md).
-use fujimod_raw_conversion::{card, chart_slot, ptp::Session, run};
+use fujimod_ptp::{Session, UsbTransport};
+use fujimod_raw_conversion::{card, chart_slot, run};
 use fujimod_usb::connection::{self, BulkPipe, Connection, DeviceFilter, TransferOptions};
 use std::{collections::BTreeMap, num::NonZeroU32, path::PathBuf, time::Duration};
 
@@ -90,13 +91,12 @@ async fn main_async(args: Vec<String>) -> Result<(), String> {
     let result = run::execute(&mut session, &file, &options, |line| eprintln!("{line}")).await;
     // Close only after a clean run; after a failure the link state is unknown.
     if result.is_ok() {
-        let pipe = session.close().await.map_err(|e| e.to_string())?;
-        pipe.close().await.map_err(|e| e.to_string())?;
+        close(session).await?;
     }
     result
 }
 
-async fn open() -> Result<Session<BulkPipe>, String> {
+async fn open() -> Result<Session<UsbTransport<BulkPipe>>, String> {
     // FUJIMOD_USB_PROXY_URL selects a shared camera; otherwise local USB.
     let devices = connection::discover(DeviceFilter::Fujifilm)
         .await
@@ -126,9 +126,11 @@ async fn open() -> Result<Session<BulkPipe>, String> {
     )
     .await
     .map_err(|e| e.to_string())?;
-    Session::open(connection.into_bulk().map_err(|e| e.to_string())?)
-        .await
-        .map_err(|e| e.to_string())
+    Session::open(UsbTransport::new(
+        connection.into_bulk().map_err(|e| e.to_string())?,
+    ))
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// USB CARD READER mode: list the SD card's RAFs, or download chosen ones.
@@ -182,8 +184,7 @@ async fn card(args: &[String]) -> Result<(), String> {
         }
         _ => return Err(USAGE.into()),
     }
-    let pipe = session.close().await.map_err(|e| e.to_string())?;
-    pipe.close().await.map_err(|e| e.to_string())
+    close(session).await
 }
 
 /// An X100VI 1.31 custom-setting slot for shooting a test chart
@@ -252,7 +253,7 @@ async fn chart(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-async fn close(session: Session<BulkPipe>) -> Result<(), String> {
+async fn close(session: Session<UsbTransport<BulkPipe>>) -> Result<(), String> {
     let pipe = session.close().await.map_err(|e| e.to_string())?;
-    pipe.close().await.map_err(|e| e.to_string())
+    pipe.into_inner().close().await.map_err(|e| e.to_string())
 }

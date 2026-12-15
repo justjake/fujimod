@@ -20,7 +20,7 @@ mod model;
 mod records;
 
 pub use model::family;
-pub use model::{PinLevels, Pins, Port, Timing, UNDRIVEN_BYTE};
+pub use model::{ApertureStateLayout, PinLevels, Pins, Port, Timing, UNDRIVEN_BYTE};
 pub use records::write_generated_records;
 
 /// A read-only data bank selected by command30/tag0.

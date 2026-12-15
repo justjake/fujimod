@@ -155,7 +155,15 @@ impl XMountLens {
             return Err("X-mount ready requires unique per-core interrupt controllers".into());
         }
         let port = lens
-            .map(|(spec, timing)| x_mount::Port::with_timing(spec, timing, 12_000_000))
+            .map(|(spec, timing)| {
+                // The X-E2 4.11 compares the state it reads with the drive target it set.
+                x_mount::Port::with_timing(
+                    spec,
+                    timing,
+                    x_mount::ApertureStateLayout::DriveField,
+                    12_000_000,
+                )
+            })
             .transpose()?;
         let wire: Box<dyn Wire> = match &port {
             Some(port) => Box::new(port.clone()),

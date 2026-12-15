@@ -70,14 +70,12 @@ pub(crate) fn place(
     Ok(Value::Array(placed))
 }
 
-/// Place a complete stock profile in a freshly prepared update and its loader handoff.
+/// Place complete stock profile records in a fresh update and return the header for the board.
 pub(crate) fn place_catalog_profile(
     resolved: &ResolvedConfiguration,
     nor: &mut Vec<u8>,
-    handoff: &mut [u8],
-    header_offset: u64,
     requested: &BTreeMap<String, String>,
-) -> Result<Value, String> {
+) -> Result<(Value, Vec<u8>), String> {
     let layout = resolved
         .reference
         .settings
@@ -99,15 +97,6 @@ pub(crate) fn place_catalog_profile(
     let mut built = fujimod_settings::build(layout, nor, requested, None)?
         .profile
         .ok_or("the settings layout built no user profile")?;
-    let offset =
-        usize::try_from(header_offset).map_err(|_| "profile header offset is too large")?;
-    let end = offset
-        .checked_add(built.header.len())
-        .ok_or("profile header extent overflow")?;
-    handoff
-        .get_mut(offset..end)
-        .ok_or("profile header is outside the loader handoff")?
-        .copy_from_slice(&built.header);
     built.records.sort_by_key(|record| record.block);
     let mut placed = Vec::new();
     for record in built.records {
@@ -127,7 +116,7 @@ pub(crate) fn place_catalog_profile(
         nor[address..].copy_from_slice(&record.bytes);
         placed.push(json!({"built_at": address}));
     }
-    Ok(Value::Array(placed))
+    Ok((Value::Array(placed), built.header))
 }
 
 /// Where one record's sealed copies lie: back to back from the start of its block.

@@ -1,13 +1,16 @@
 # Fusing the playback demo and the custom settings editor
 
 The playback demo (`src/features/playback/`) and the custom settings editor
-(`src/docs/design/custom-settings-editor/`) become one prototype: playback is
-home, and EDIT on a frame opens the editor on that frame. Both
+(`src/docs/design/custom-settings-editor/`) share the editor in
+`src/features/playback/editor/unified-editor.tsx`. Playback is home in the
+combined demo, and EDIT on a frame opens the editor on that frame. Both
 follow the [interface guidelines](HIG.md); this is how the one kit under them
 is built and the order the work goes in. Neither prototype is the precedent;
 where they differ, the choice below takes the better of the two.
 
 ## The first drawing of each part
+
+This table specifies the shared design. The implementation and remaining work are described below.
 
 | Part                   | Shared design                                                                                                                                                                         |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -36,14 +39,15 @@ keyboard, number pad and QR code.
 
 ## How it is built
 
-One kit serves both prototypes. A screen says what is on it; a theme decides
+The shared kit is in `src/design/kit/`. A screen says what is on it; a theme decides
 how that is drawn, and may draw it with a different structure, not only
 different colors.
 
 ### What a screen says
 
 A screen never names a row, a strip or a dialog. It declares its contents in
-these terms:
+these terms. The vocabulary is shared across the design. The terms already
+in the kit are defined in `src/design/kit/terms.ts`.
 
 - **Menu**: a titled list of sections and items.
 - **Setting**: a named value the owner changes. It is one of a set of choices
@@ -100,15 +104,16 @@ sheets and dialogs with their motion, and showing the Legend.
 
 ### A screen
 
-A screen is a module that states four things: what it remembers, what each
-key does, what it declares in the terms above, and its Legend. Each view of
-playback and each section of the editor is one. A shell holds the stack of
-screens, the camera controls, the theme switch and the guided tour.
+In the kit, a screen is a module that states four things: what it remembers, what each
+key does, what it declares in the terms above, and its Legend. The kit's `ScreenStack` holds screens and their presentations.
+`PlaybackDemo.tsx` holds the camera controls, the theme switch and the guided
+tour, and the playback engine mounts views built from its screen model.
 
 Both prototypes read one sample SD card: its photos, the custom settings in
 C1 to C7 and the library, and its films.
 
-A gallery page shows every term in every theme and in each room it can have.
+The gallery at `/docs/design/kit/` shows the kit's terms in the available
+themes and rooms.
 A screen that needs something the terms cannot say adds a term to the kit; it
 does not draw its own.
 
@@ -121,17 +126,6 @@ editor on it.
 - **Saved as it changes.** There is no create, cancel or save step for the
   edit itself. BACK and PLAY leave at any time and lose nothing; coming back
   resumes the edit with its undo history and a return to as shot.
-- **Never replace a file the camera wrote.** The camera's JPEG is the version
-  AS SHOT and is never touched. The first edit of a RAW, with or without the
-  camera's JPEG, writes a new JPEG: the unsaved version, with the edited
-  mark. It follows the edit, rendered when the owner pauses or leaves, and
-  is the only file the editor rewrites.
-- **SAVE keeps a version.** SAVE freezes the unsaved version as a permanent
-  JPEG and the owner stays in the editor. The next change starts a new
-  unsaved version, so one RAW can have a color version and a black and white
-  one. Saving again never replaces an earlier saved version.
-- **JPEG-only frames** can be edited with what needs no RAW (crop and simple
-  tone); the result is a new JPEG.
 - **Crop** is part of the edit: a shape (AS SHOT, FREE or a ratio), rotate
   90°, mirror and straighten. On the picture it is a
   frame with handles over a dimmed outside: touch drags corners, edges and
@@ -151,15 +145,10 @@ down the left of the picture, one scroll of sections that fold open and
 closed in place; the rail beside it jumps to a section and shows where the
 focus is.
 
-- **THIS FRAME** heads the column, where RAW CONVERSION heads stock's: the
-  frame's row (its file number and the version being edited; OK opens UNDO,
-  REDO, BACK TO AS SHOT, COPY EDIT TO GROUP and EDIT FROM a saved version),
-  SAVE AS, REVERT TO AS SHOT, then how saved JPEGs are written (file type,
-  size, quality, color space, LMO).
-- **The version being edited is named.** A change to AS SHOT or to a saved
-  version starts the next version: the frame's row reads V2 and the save
-  row SAVE AS V2. SAVE AS keeps it and reads SAVED AS V2; the next change
-  starts V3. The numbers say what a change does without further copy.
+- **THIS FRAME AND VARIANTS** heads the column. The variants row is a
+  strip of the shot's variants (◀▶ choose one) with + NEW VARIANT at its
+  right, which OK also does. The prototype keeps variants in the demo
+  library and saves the current edit when leaving the editor.
 - **REVERT TO AS SHOT** returns the edit to the shot as taken, as stock's
   REFLECT SHOOTING COND. does; it can be undone. A shot's first version is
   AS SHOT everywhere.
@@ -199,10 +188,26 @@ focus is.
   the caption over the picture names the setting in focus, and the legend at
   the picture's corner says what OK does. Q compares A | B.
 
+### Planned JPEG output
+
+- **Never replace a file the camera wrote.** The camera's JPEG is the version
+  AS SHOT and is never touched. The first edit of a RAW, with or without the
+  camera's JPEG, writes a new JPEG for the active variant. It follows the
+  edit, rendered when the owner pauses or leaves, and is the only file the
+  editor rewrites.
+- File names carry only the number, never the film.
+- **JPEG-only frames** can be edited with what needs no RAW (crop and simple
+  tone); the result is a new JPEG.
+
+How a version is named on the SD card, so other devices and the stock
+playback see an ordinary photo while the editor knows its RAW, is still to be
+found.
+
 ## Versions
 
-A shot's versions are its JPEGs: AS SHOT if the camera wrote one, each saved
-version, and the unsaved one while there is an edit in progress.
+A shot's variants include AS SHOT and each numbered edit. The web prototype
+uses its sample library for these edits. The display and scope rules below
+are the design for that library and the planned SD card representation.
 
 - **Rating and pick belong to the shot**, shared by its versions.
 - **The library shows a shot's newest saved version**, with a version count.
@@ -221,11 +226,9 @@ version, and the unsaved one while there is an edit in progress.
 - **RECENT EDITS**, a place beside ALL and PICKS, lists every saved version
   across all shots and bursts, by when it was edited, newest first.
 
-How a version is named on the SD card, so other devices and the stock
-playback see an ordinary photo while the editor knows its RAW, is still to be
-found.
-
 ## Larger displays
+
+The layout rules below are the shared design for the display modes.
 
 A DISPLAY switch beside the theme chooses CAMERA, one screen at a time with
 the camera's keys, or PHONE, TABLET or DESKTOP, a window of that device used
@@ -260,7 +263,7 @@ contents flex to the room it has:
   crop frame and compare split) sit in the picture pane. Its sheets slide in
   over the tools column and leave the picture in view; only on the camera's
   screen, where the column floats over the photo, do they cover the photo
-  and push the editor back. EDIT from playback opens it there. The Collection and the panes beside it follow.
+  and push the editor back. EDIT from playback opens it there.
 - **TABLET and DESKTOP are the concepts' frame** (`concepts/library.webp`,
   `calendar.webp`, `editor.webp`): a title bar naming the place, its counts and
   the grid's options (STACKED or FLAT, the sort, N PER ROW, SELECT); the places
@@ -305,8 +308,12 @@ contents flex to the room it has:
   bar over the grid acts on the selection and names how many: PICK,
   REJECT, a rating, PROTECT, MOVE TO FOLDER and ERASE.
 - **Folders:** NEW FOLDER makes the next folder number (102_FUJI). Moving a
-  frame renames its files into that folder; its versions go with it. Erasing
-  asks first, as on the camera.
+  frame changes the folder of the frame and its variants in the sample library.
+  Erasing asks first, as on the camera.
+
+### Planned file organization
+
+Moving a frame renames its files into that folder; its versions go with it.
 
 ## Playback keys
 
@@ -321,8 +328,8 @@ them.
 - **◀▶ step shot to shot**; a burst is one shot. Inside a burst they step
   frame to frame and stop at its first and last frame.
 - **▲ goes into a burst:** the first press opens its strip along the
-  bottom, the second its grid. **▼ or DISP/BACK steps back out**, grid to
-  strip to the shot; in the grid ▼ leaves from the last row.
+  bottom, the second its grid. DISP/BACK steps back out. On a single frame,
+  ▼ opens the histogram.
 - **MENU/OK always raises THIS FRAME** (THIS CLIP on a movie), a drawer
   risen from the bottom edge, the photo still in view above it: one row of
   tools, each an icon over its name (PICK, RATING, PROTECT, REJECT, EDIT,
@@ -333,10 +340,9 @@ them.
   MENU opens the playback menu. On a burst Fn turns the tools to the whole
   burst. ▲ or DISP/BACK lowers the drawer, which stays up while the front
   dial or control ring changes the picture.
-- **DISP/BACK leaves first:** an open burst, zoom and menus. On the shot it
-  cycles as the X70's stock does: the photo, the clean photo, the info
-  pages (▲▼ turn them), then RATING's stars, after which it returns to the
-  photo.
+- **DISP/BACK leaves first:** an open burst and menus. On the shot it
+  cycles the photo, the clean photo and the info view. Zoom leaves through
+  the zoom control or its touch gestures.
 - **The front dial and control ring change the picture**, as on stock.
 - **Q edits**, as stock Q opens RAW CONVERSION: it opens the editor on the
   frame. A movie's edits are in THIS CLIP.
@@ -362,69 +368,56 @@ them.
 - One panel of camera controls beside the screen.
 - One page, with the theme switch.
 
-## Joining the playback pull request
+## Playback integration
 
-FujiMod pull request 1079 joins the editor to the playback demo on its own
-and is the base going forward. Once it lands, this editor moves into it one
-section at a time, rebuilt into its editor rather than merged: CROP, CUSTOM
-SETTINGS (C1–C7, APPLY, SAVE TO C…, COPY FROM FRAME…), THIS FRAME, the
-column's folding sections, dividers and rail icons, then the theme tables
-and gallery. Each section lands with its tests and a screenshot in the
-joined app; this branch's copy of playback and this document then retire.
+`src/features/playback/editor-bridge.ts` converts photo state into editor
+state and copies edited variants back to the demo library. `PlaybackDemo.tsx`
+connects that bridge to the playback engine and the editor. The guided tour
+includes CROP and CUSTOM SETTINGS.
 
-Where the two differ:
-
-- **Variants** are 1079's versions, and the editor calls them variants:
-  saved when the editor is left, editing the shot as taken starts one. The
-  section is THIS FRAME AND VARIANTS; its variants row is a strip of the
-  shot's variants (◀▶ choose one) with + NEW VARIANT at its right, which OK
-  also does. They replace this document's SAVE AS. Variants are numbered,
+- **Variants** are saved when the editor is left, editing the shot as taken
+  starts one. The section is THIS FRAME AND VARIANTS; its variants row is a
+  strip of the shot's variants (◀▶ choose one) with + NEW VARIANT at its
+  right, which OK also does. Variants are numbered,
   and the number only goes up: an erased variant's number is never reused.
   The film's short name follows it where a variant is listed (3 CC, 4 AST).
-  File names carry only the number, never the film.
-- **▲▼ in playback** are 1079's: ▼ shows the histogram, and ▲▼ start and
-  stop a movie.
-- **MENU/OK** is this document's: it always raises THIS FRAME, drawn as
-  1079 draws it; the front dial turns it to the burst.
-- **Looks:** playback keeps 1079's look and themes. Only the editor takes
-  this document's look. Playback's screens are still drawn with the kit's
-  components: 1079's three themes are theme tables of their own (playback,
-  playback fuji, playback glass), and in them the components draw exactly
-  as 1079's screens do, checked by comparing screenshots before and after.
-- **The guided tour** is 1079's. Its steps follow the keys above, and it
-  gains steps for CROP and CUSTOM SETTINGS.
-- **Controls:** the camera back under the screen is this document's, the
-  body's real rear controls; tapping a key in a legend presses it, as in 1079.
+- **Looks:** Playback's three themes are theme tables of their own. The
+  editor selects its own theme tables.
+- **Controls:** the camera back under the screen is the body's real rear
+  controls; tapping a key in a legend presses it.
 
 ### Playback's screens as components
 
-1079's playback engine builds each screen as HTML and swaps the screen's
-view with its own slide and fade transitions, swipe ghosts and touch
-handling, which find rows and the shade outside a popup by data attributes.
-The engine keeps all of that. Every screen is a component in
-`features/playback/views/`: the engine builds the screen's model, plain
-data, and mounts the component into the view, unmounting it when the view
-leaves. The components keep 1079's markup classes, styles and data
-attributes and draw pixel for pixel as its HTML did, checked by comparing
-screenshots of the same keys before and after. A popup takes the screen
-behind it as markup rendered from that screen's model.
+Every screen is a component in `src/features/playback/views/`: the engine
+builds the screen's model, plain data, and mounts the component into the
+view, unmounting it when the view leaves. The engine owns the slide and fade
+transitions and touch handling.
 
 ## Order of work
 
-1. Each theme as one table, and the typeface.
-2. The terms, their first drawings, and the gallery page.
+The theme tables and typeface are in `src/design/themes.ts`. The kit terms,
+drawings and gallery are in `src/design/kit/` and `src/docs/design/kit/`.
+Playback's single photo, frame strip, library, calendar, compare, zoom and
+movie views are part of the playback engine and its view components. Its
+page combines the shared editor and playback shell. The DISPLAY switch
+selects the camera, phone, tablet or desktop layouts. The desk browser uses
+one library for per-screen views, sorting, selection and folder management
+in the sample library.
+
+### Next
+
+The editor and playback views still draw some of their rows, menus and
+controls themselves.
+
 3. The custom settings editor declares its contents in the terms: the tab
    rail, setting rows, sliders and strips in every theme, then editing and
    versions as described above.
 4. Playback's menus: Q, the playback menu, the panel of choices, the erase
    dialogs and the slot list. What each key does stays; the drawing moves to
    the kit.
-5. Playback's pictures: single photo, frame strip, library, calendar, compare,
-   zoom and movie.
-6. One shell and one page; EDIT opens the editor.
-7. Larger displays: the editor at desk size (its screen size read from its
-   pane instead of fixed at 720 by 480, then the picture developed at the
-   pane's resolution, then the DISPLAY switch); then the library as one
-   store with per-screen views, the pane shell and focus between panes, the
-   Collection beside the Picture, and organization, sorting and file and
-   folder management.
+
+A gallery page shows every term in every theme and in each room it can have.
+
+- Apply the [planned JPEG output](#planned-jpeg-output) and
+  [planned file organization](#planned-file-organization) to files on the SD
+  card.

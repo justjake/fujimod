@@ -3,13 +3,13 @@
 `fujimod-raw-convert` has an X-Trans IV or V body (X-T4, X-S10, X-E4, X100V,
 X-H2S, X-T5, X100VI, …) develop RAFs with its own processor, the way
 FUJIFILM X RAW STUDIO does. It takes a job file. Each job names a RAF and
-the settings to apply. The tool writes the camera's JPEGs unchanged and adds
+the settings to apply. The tool writes the camera's rendered images unchanged and adds
 one manifest line per job.
 
 Set the camera to **CONNECTION SETTING > CONNECTION MODE > USB RAW
 CONV./BACKUP RESTORE** before connecting it. The tool changes only the
 conversion profile, starts conversions and deletes each converted image from
-the camera's RAM after downloading it. It does not write to the SD card or
+the camera's RAM after saving it. It does not write to the SD card or
 change any camera setting.
 
 ```sh
@@ -25,7 +25,7 @@ cargo run --release -p fujimod-raw-conversion --bin fujimod-raw-convert -- \
   says whether `OUT` already has the job. It does not touch USB.
 - A run skips jobs that `OUT/manifest.jsonl` already records, so after an
   interruption it continues from the first unfinished job. A converted job
-  counts as finished only while its JPEG is still there at the recorded
+  counts as finished only while its image is still there at the recorded
   size. A session left open by an interrupted run is reused.
 - Each RAF is uploaded once and converted for all of its consecutive jobs.
   `--upload-each` uploads again before every job.
@@ -35,6 +35,90 @@ cargo run --release -p fujimod-raw-conversion --bin fujimod-raw-convert -- \
   ([SHARING.md](../usb-proxy/SHARING.md)), the shared camera is used
   instead. On macOS, quit Image Capture and other apps that claim PTP
   cameras on the computer the camera is plugged into.
+
+## App sessions
+
+Use `development::Development` with an open PTP session in USB RAW conversion
+mode. The app supplies the RAF, storage and transport deadlines. Keep exclusive
+control of the connection and the camera's RAW processor until the last result
+is saved. A stale conversion or another controller producing a single new image
+cannot be distinguished from the requested conversion by handle alone.
+
+1. Call `Development::upload(&mut session, raf)` with a byte slice, or
+   `upload_from(&mut session, length, &mut reader)` for streaming transfers.
+   The SDK checks DeviceInfo, the Fujifilm manufacturer and USB mode 6 before
+   announcing the RAF. The streamed upload reads exactly the declared length.
+2. Use `as_shot()` to inspect the original profile. For each look, call
+   `preview(&settings)` for a draft JPEG or `start(&settings)` for the final image.
+   Both use the original profile and the same download lifecycle. A missing,
+   refused or changed requested word prevents the start command.
+3. Call `wait(timeout)` until it returns `Some(handle)`. A zero timeout polls
+   once. `None` leaves the same request pending. A second start is refused.
+   A changed existing handle set or multiple new handles stops the operation.
+   The wait interval bounds polling. The adapter must bound individual I/O.
+4. Use `download()` for an `Image` containing `format` and `bytes`, or
+   `download_to(&mut sink)` to receive chunks and return the detected `Format`.
+   Check the actual type against `settings.format()`. For large TIFFs, use
+   a streaming transport and enforce the app's size limit in `ChunkSink::begin`.
+   Keep streamed bytes in temporary storage until the operation succeeds.
+5. Once the image is durable, call `acknowledge_saved()`. This checks the
+   handle set again before deleting the temporary camera result. The next
+   look can now use the same RAF. Dropping the owner sends no commands.
+   Reconnect after interruption during I/O or `State::Uncertain`. Account for
+   any late result before issuing another conversion.
+
+`recipe::from_native_look` converts an inspected X100F, X-T3, X-T5 or X100VI backup look
+to `Settings` when its reported fields are resolved and supported by D185.
+If the inspector reports unresolved bytes, review those fields before using
+`recipe::to_settings` with a deliberately edited recipe.
+
+The batch CLI streams both RAF and rendered image transfers and hashes each as it passes.
+It synchronizes a temporary output before renaming it, then rechecks the
+camera handle before cleanup. Inspection uses the first 1 MiB of each JPEG.
+Later frame headers can cause an inspection error without truncating the file.
+
+## Output formats
+
+Set `Settings::output_format` or the JSON field `output_format`. For example,
+`{"film":"PROVIA","output_format":"TIFF16"}` requests a 16-bit TIFF. Jobs
+inherit the base format and can override it. JPEG is the default. Drafts only
+accept JPEG. The camera may reject a profile or substitute a different format.
+
+| JSON     | Rust             | D185 file type | Extension |
+| -------- | ---------------- | -------------- | --------- |
+| `JPEG`   | `Format::Jpeg`   | 7              | jpg       |
+| `TIFF8`  | `Format::Tiff8`  | 9              | tif       |
+| `TIFF16` | `Format::Tiff16` | 11             | tif       |
+| `HEIF`   | `Format::Heif`   | 18             | hif       |
+
+The [published conversion profile](https://github.com/zgrimz/fujifilm-ptp-reference/blob/d78c79b7558169bace8cace483daf6975eb148aa/docs/06-conversion-profile.md#parameter-table)
+describes these values and an X-T50 TIFF16 conversion. Actual camera support
+depends on the body and mode. `Format::identify` checks up to 64 KiB of a
+file header. `output::Probe` accepts consecutive chunks and also follows the
+first TIFF directory offset, keeping up to another 128 KiB around a late
+directory. Both app and batch transfers use this bounded reader. The checks
+identify a format without decoding pixels.
+
+- JPEG requires SOI and the next marker prefix.
+- TIFF requires classic TIFF with uniform 8-bit or 16-bit BitsPerSample in
+  IFD0. Values outside the retained regions and BigTIFF are unsupported.
+- HEIF requires a complete first `ftyp` box with a `heic` or `heix` brand.
+  Generic `mif1` alone is ambiguous. Dimensions come from the primary item's
+  associated `ispe` before rotation or cropping. The complete `meta` must
+  fit in the prefix for this optional measurement.
+
+The following commands reproduce the independent file checks with FFmpeg
+and macOS `sips`. The tests stream each image at multiple chunk sizes and
+also retrieve it through a scripted PTP camera.
+
+```sh
+export RENDER_FIXTURES="$(mktemp -d)"
+for item in rgb24:tiff8.tif rgb48le:tiff16.tif yuvj420p:jpeg.jpg; do
+  ffmpeg -f lavfi -i testsrc2=s=192x128:d=1 -frames:v 1 -pix_fmt "${item%:*}" "$RENDER_FIXTURES/${item#*:}"
+done
+sips -s format heic "$RENDER_FIXTURES/jpeg.jpg" --out "$RENDER_FIXTURES/heif.hif"
+cargo test -p fujimod-raw-conversion independent -- --ignored
+```
 
 ## RAFs on the camera's SD card
 
@@ -86,6 +170,9 @@ the slot's film, white balance and D range priority rules.
 
 ## Job file
 
+See [Shooting Condition and white balance](PROFILE_CONTROLS.md) for optional
+overrides, including the camera's three custom measurements and Auto priorities.
+
 ```json
 {
   "base": {
@@ -122,26 +209,26 @@ when the job leaves them unset.
 
 ## Manifest
 
-`manifest.jsonl` gets one JSON object per finished job: its id, the RAF's
-file name and SHA-256, the merged settings, and the camera's manufacturer,
-model and firmware version from GetDeviceInfo. It also lists profile files
-in `profiles/`: `as_shot` is what the camera reported after the upload, `sent`
-is what the job wrote, and `camera` is the read-back when it differs. The
-output entry gives the JPEG's file, SHA-256, size, frame dimensions and the
-integer tags of its Exif IFD (`exif`, such as ColorSpace `0xa001`) and of its
-Fujifilm MakerNote (`maker_note`, such as film mode `0x1401`). The JPEG
-is saved before it is read, so if it cannot be parsed the file is still
-kept, and `inspect_error` says why.
+`manifest.jsonl` records each job's ID, RAF file name and SHA-256, merged
+settings, camera identity and firmware. The saved profiles show the input
+(`as_shot`), host write (`sent`) and any different readback (`camera`).
+The output entry records the actual format, file name, SHA-256, size and
+dimensions. JPEG inspection also reports integer Exif and MakerNote tags.
+If metadata inspection fails, the image remains saved with an `inspect_error`.
 
-`status` is `converted`, `unsupported` or `failed`. A job is `unsupported`, and nothing
-is converted for it, in three cases: the body's profile has no word for a
-setting the job names (`missing`), the camera refuses the profile (`reason`),
-or the read-back differs from what was sent for a setting the job names
-(`adjusted`). A conversion the camera refuses or never finishes within
-the timeout is `failed`, with the `reason`; a later run with the same
-`--out` tries it again. After a timeout the run waits one more timeout and
-deletes an image that arrives late, so the next job cannot take it. Missing or changed base settings are recorded and the job still
-converts.
+| Status        | Meaning                                                                                                                                             |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `converted`   | Saved the requested format.                                                                                                                         |
+| `substituted` | Saved a different format under `ID.fallback.EXT` and recorded the reason. The job counts as finished while its file is intact.                      |
+| `unsupported` | The profile lacks an explicit field, the camera refused the profile, or readback changed an explicit setting or the output type. No render started. |
+| `failed`      | Conversion was refused or timed out. A subsequent run retries this job.                                                                             |
+
+A refusal lets the batch continue. A timeout stops it so a late result
+cannot be attributed to the next job. Resolve the pending conversion before
+restarting. If format identification fails, the temporary file and the
+camera result remain available. The batch stops before deleting anything.
+Missing or changed base settings other than output type are reported and
+the job can still convert.
 
 ## Protocol
 
@@ -157,7 +244,7 @@ with a zero-length packet. Fujifilm-specific parts:
 | Start conversion             | device property `0xD183` set to UINT16 `1`; `0` is a draft, which an X100VI (firmware 1.31) developed at 3888 × 2592 for every L 3:2 job | libfuji `fuji_process_raf` ("Set to 1 to get full resolution JPEGs"; it sends 0); fujicli `fujicore/src/features/render/manager.rs` sends `!draft` |
 | Result                       | a new object handle in GetObjectHandles(`0xFFFFFFFF`, 0, 0), downloaded with GetObject, then DeleteObject                                | libfuji `fuji_process_raf`                                                                                                                         |
 | Mode check                   | DeviceInfo lists `0xD183` and `0xD185`                                                                                                   | libfuji reads USB mode `0xD16E` = 6 for RAW CONV.                                                                                                  |
-| Profile layout               | UINT16 word count, UINT8 length and UTF-16 IOP code, zero padding to `0x201`, then one UINT32 per property                               | libfuji `fp/src/d185.c` `fp_parse_d185`, `fp_create_d185`                                                                                          |
+| Profile layout               | [D185 reads and writes](#d185-reads-and-writes) use a fixed table offset and a direction-dependent count                                 | libfuji `fp/src/d185.c` `fp_parse_d185`, `fp_create_d185`                                                                                          |
 | Property order and encodings | `Field` and `Settings::words` in `src/profile.rs`                                                                                        | libfuji `fp/src/d185.c` `enum D185Props`, `fp/src/fp.h`, `fp/src/data.c`                                                                           |
 
 libgphoto2 `camlibs/ptp2/ptp.h` independently names `0xD184` IOPCode and
@@ -200,3 +287,137 @@ Not yet confirmed on a camera:
 - That USB CARD READER is PTP, not USB mass storage, on each body.
 - Whether a loaded RAF converts more than once. `--upload-each` is the
   fallback if the second job on a RAF produces no image.
+
+## Import a portable camera recipe
+
+`look::Source::read` takes bytes and an explicit source format. It uses
+[`photo-metadata`](../photo-metadata/README.md) for JPEG, RAF, HEIF and TIFF,
+the [XRFC converter](XRAW_RECIPE.md) for FP1/FP2/FP3, and
+[`fuji-ptp`](../fuji-ptp/SETTINGS.md) for a FujiKit look, portable SDK recipe
+or a single X100F, X-T3, X-T5 or X100VI backup slot. Look and slot numbers start at 1.
+For an X-E5 film simulation dial position, use `Source::Xe5Dial` or
+`recipe_file xe5-dial FILE POSITION` with a position from 1 to 3. The dial
+uses its own [native file layout](../fuji-ptp/XE5_DIAL.md).
+Use `Source::LegacyBackup` or `recipe_file legacy FILE SLOT` for X100F and X-T3.
+The X-T3 and X-T5 imports check their respective sample checksum rules. For investigating
+other X-T5 files, use the read-only inspector directly. X100VI currently
+requires the 1.31 layout. Neither route authorizes restoring the source file.
+
+```rust
+use fujimod_raw_conversion::look::Source;
+let imported = Source::Photo.read(photo_bytes)?;
+let fields_to_review = imported.unresolved();
+let preview = imported.known();
+let recipe = imported.into_recipe()?;
+let portable_json = recipe.to_json()?;
+```
+
+`into_recipe` refuses empty results and unresolved controls. The application can
+instead select fields from `known()` after reviewing the report. A monochrome
+profile, for example, may still record color controls. Those values appear
+as inactive in the report. A missing prerequisite remains undecided until
+the destination is known. Explicit portable requests always retain every
+setting for [destination review](../fuji-ptp/REVIEW.md). Keep the source file
+to preserve any metadata or advice outside the portable recipe.
+
+The `recipe_file` example accepts `photo FILE`, `fp1 FILE`, `fp2 FILE`,
+`fp3 FILE`, `fujikit FILE LOOK`, `portable FILE`, `x100vi FILE FIRMWARE SLOT`
+and `xt5 FILE SLOT`. It reads up to 256 MiB for photos and 1 MiB for other
+files. Diagnostics go to stderr. Use `--accept-partial` before the format
+only after reviewing omissions. Use `--raw-settings` to convert the resulting
+portable fields to a D185 settings object. RAW-only source controls such as
+exposure bias are outside that conversion. To keep those controls when
+developing a RAF, use `xraw::parse(...).into_settings()` directly.
+
+See [MakerNote mappings](MAKERNOTES.md) for exact tags and limitations.
+
+## Recipe and X RAW Studio adapters
+
+To edit an existing FP1, FP2 or FP3 profile, see [X RAW Studio templates](XRAW_TEMPLATE.md).
+
+The library exposes `recipe::to_settings` for portable SDK recipes and
+`recipe::from_snapshot` for saved custom slots. The result is the same typed
+`profile::Settings` used by conversion jobs; `Settings::words` validates values
+before `Profile::patch` changes the camera-supplied D185 buffer. Image sizes
+cover L/M/S at 3:2, 16:9 and 1:1. FINE+RAW and NORMAL+RAW slot quality select the
+corresponding JPEG output quality; RAW-only slots require an explicit output
+quality instead of silently choosing one. Recipe names are descriptive metadata,
+not output file names or slot rename commands.
+
+`xraw::parse(xml, Format::Fp1/Fp2/Fp3)` imports X RAW Studio's XRFC XML vocabulary
+(version 1.10, 1.11 or 1.12). Pass the file format explicitly because FP2 and FP3
+can share an XML version. It reads the profile's body and label, translates the
+supported controls and lists unsupported active fields. `Imported::into_settings`
+refuses to discard those fields. Empty controls and `RejectedValue` are not
+applied; serial numbers and source file names are not retained. The parser
+limits input to 1 MiB, rejects DTDs and duplicate controls, and does not load
+external entities. Importing a profile does not establish that its settings
+exist on the connected camera: the camera-reported D185 layout still determines
+which fields can be patched.
+
+`recipe::from_metadata` accepts `fujimod_photo_metadata::Metadata` and an explicit
+MakerNote mapping for the caller's camera. It reports undecodable mapped tags.
+MakerNote enum numbers are deliberately separate from PTP property codes; an
+unrecognized value is never substituted with another film simulation.
+
+The XRFC vocabulary and size codes follow the public MIT-licensed
+[libfuji profile parser and tables](https://github.com/petabyt/libfuji/tree/master/fp/src)
+(copyright 2025 Daniel C). This importer is an independent Rust implementation;
+its tests use synthetic XML and do not embed source profile files or camera
+identifiers. In particular, it does not reproduce libfuji's fallback of
+Nostalgic Negative to Classic Chrome.
+
+`recipe::from_fujifilm_metadata` supplies a documented mapping for film mode,
+sharpness, saturation, white balance and highlight/shadow tones. It handles the
+separate Saturation encodings for monochrome and ACROS filters. Its tag facts
+follow the public [ExifTool Fujifilm tag documentation](https://exiftool.org/TagNames/FujiFilm.html);
+this independently written adapter includes no ExifTool implementation code.
+Absent values remain absent and unrecognized mapped values are reported.
+
+Use `Source::PhotoWithOptions` for a known white-balance shift encoding.
+The default photo reader leaves the pair unresolved. For example, a file with
+the documented twenty-units-per-step encoding can be read with
+`recipe_file --wb-shift-scale times20 photo PHOTO.JPG`. See the
+[MakerNote evidence and fixture tests](MAKERNOTES.md).
+
+## D185 reads and writes
+
+The first cell is at byte `0x1fd`. The SDK uses libfuji field numbers starting
+one cell later at `0x201`, so Film Simulation is field 7 at `0x21d`.
+`Profile::count()` reports the header value. Use `get` to check for a field
+because an echoed host count can exceed the number of words actually returned.
+`patch` preserves the original header and opaque words.
+
+`Profile::for_write` builds the 629-byte form for the matching IOP code,
+length and count below. Both development APIs use the initial form after a
+fresh upload and the edit form after an accepted profile write. This is an
+SDK policy based on the observed captures. Cell 29 has no established
+universal meaning. The additional cells never grant new settings to a short
+camera profile.
+
+| IOP code | Camera bytes / count | Source                           | Initial extension cells | Edit extension cells |
+| -------- | -------------------- | -------------------------------- | ----------------------- | -------------------- |
+| FF129506 | 601 / 23             | X-H1                             | 0 0 1 0 0 2 1           | same                 |
+| FF129504 | 601 / 23             | libfuji sample, body unconfirmed | seven zeros             | same                 |
+| FF159502 | 605 / 24             | X-T30 2.01                       | 0 1 0 0 2 1             | six zeros            |
+| FF159503 | 621 / 28             | X-Pro3                           | two zeros               | same                 |
+| FF189504 | 625 / 29             | X-T50                            | 1                       | 0                    |
+
+Other layouts keep the camera's length and header. The expanded form sets
+the header count to 29 and the IOP string length to 9. A post-write read
+can return the original length with the host count. A changed IOP code or
+unexpected shape stops conversion. Interactive development also requires
+every requested field to match before it starts rendering. The batch runner
+records adjusted defaults and skips jobs with adjusted explicit fields.
+
+The offsets and extension values follow the
+[conversion profile reference](https://github.com/zgrimz/fujifilm-ptp-reference/blob/d78c79b7558169bace8cace483daf6975eb148aa/docs/06-conversion-profile.md)
+and [X-T50 and X-T30 editor walks](https://github.com/zgrimz/fujifilm-ptp-reference/blob/d78c79b7558169bace8cace483daf6975eb148aa/captures/x-rawstudio-editor-walk-xt50-xt30.md)
+by zgrimz and contributors (CC BY 4.0). The table summarizes the observations
+using the SDK's field numbers and pass selection. To compare complete host
+writes with the three [libfuji capture pairs](https://github.com/petabyt/libfuji/tree/a3bd237ae3fbb76272e5e08887defabd4d6aefdc/fp/d185),
+point this test at that revision's directory.
+
+```sh
+LIBFUJI_D185="$LIBFUJI/fp/d185" cargo test -p fujimod-raw-conversion --test profile_forms -- --ignored
+```

@@ -1,6 +1,6 @@
 //! Checked board wiring for serial controllers and their attached parts.
-use fujimod_emulator_devices::xp5::power_rail::PowerRail;
 use fujimod_emulator_devices::{checkpoint::Checkpoint, xp5::pins::SharedPins};
+use fujimod_emulator_devices::{power_supply::SerialHold, xp5::power_rail::PowerRail};
 use fujimod_emulator_parts_io::{
     power_controller::PowerController,
     power_controller_programmer::{Config as ProgrammerConfig, Programmer as PowerProgrammer},
@@ -329,16 +329,27 @@ pub fn build(
     options: &toml::Table,
     counting_dial: Option<(u8, bool)>,
     rail: Option<&PowerRail>,
+    serial_hold: Option<&SerialHold>,
 ) -> Result<Spi, String> {
     let wiring: Wiring = toml::Value::Table(options.clone())
         .try_into()
         .map_err(|e| format!("SPI wiring: {e}"))?;
-    Spi::new(
+    let mut spi = Spi::new(
         base,
         pins.clone(),
         wiring.source_hz,
-        attachments(wiring.endpoints, counting_dial, Some(pins), rail)?,
-    )
+        attachments(
+            wiring.endpoints,
+            counting_dial,
+            Some(pins),
+            rail,
+            serial_hold,
+        )?,
+    )?;
+    if let Some(rail) = rail.filter(|_| serial_hold.is_some()) {
+        spi = spi.with_power_rail(rail.clone());
+    }
+    Ok(spi)
 }
 /// Parse `XT5_POWER_REGISTERS="REGISTER=VALUE,..."` (numbers decimal or `0x` hexadecimal):
 /// power-controller registers a run sets at power-on in place of the part's defaults. A host input
@@ -375,6 +386,7 @@ fn endpoint(
     counting_dial: Option<(u8, bool)>,
     pins: Option<SharedPins>,
     rail: Option<&PowerRail>,
+    serial_hold: Option<&SerialHold>,
 ) -> Result<Box<dyn Endpoint>, String> {
     Ok(match part {
         Part::PowerController {
@@ -409,9 +421,14 @@ fn endpoint(
                     part.set_register(address, value);
                 }
             }
+            let part_has_alarm = wake_alarm.is_some();
             if let Some(alarm) = wake_alarm {
                 part.configure_alarm(alarm.low, alarm.high, alarm.enable, alarm.enable_value);
-                if let Some(rail) = rail {
+            }
+            if let Some(rail) = rail {
+                if let Some(hold) = serial_hold {
+                    part.attach_serial_hold(rail.clone(), hold.clone())?;
+                } else if part_has_alarm {
                     part.attach_rail(rail.clone())?;
                 }
             }
@@ -491,13 +508,20 @@ fn attachments(
     counting_dial: Option<(u8, bool)>,
     pins: Option<SharedPins>,
     rail: Option<&PowerRail>,
+    serial_hold: Option<&SerialHold>,
 ) -> Result<Vec<Attachment>, String> {
     connections
         .into_iter()
         .map(|connection| {
             Ok(Attachment::new(
                 connection.select,
-                endpoint(connection.part, counting_dial, pins.clone(), rail)?,
+                endpoint(
+                    connection.part,
+                    counting_dial,
+                    pins.clone(),
+                    rail,
+                    serial_hold,
+                )?,
             ))
         })
         .collect()
@@ -506,7 +530,7 @@ pub(super) fn dedicated_wire(
     part: Part,
 ) -> Result<Box<dyn fujimod_emulator_parts_io::serial::Wire>, String> {
     Ok(Box::new(fujimod_emulator_parts_io::serial::Dedicated(
-        endpoint(part, None, None, None)?,
+        endpoint(part, None, None, None, None)?,
     )))
 }
 pub(super) fn gpio_wire(
@@ -515,7 +539,7 @@ pub(super) fn gpio_wire(
 ) -> Result<Box<dyn fujimod_emulator_parts_io::serial::Wire>, String> {
     Ok(Box::new(fujimod_emulator_xp5_io::spi::GpioWire::new(
         pins.clone(),
-        attachments(connections, None, Some(pins), None)?,
+        attachments(connections, None, Some(pins), None, None)?,
     )?))
 }
 
@@ -579,6 +603,7 @@ mod tests {
             Some((0x36, false)),
             None,
             None,
+            None,
         )
         .unwrap();
         assert_eq!(read(endpoint.as_mut(), 0x36), 0);
@@ -599,7 +624,7 @@ mod tests {
             "{ kind = 'serial-command-registers', bits = 8, mode = 0, read_flag = 1, miso_high = false }",
         )
         .unwrap();
-        let mut part = endpoint(burst.part, None, None, None).unwrap();
+        let mut part = endpoint(burst.part, None, None, None, None).unwrap();
         for word in [0x0a, 0x11, 0x22] {
             let frame = Frame {
                 bits: 8,
@@ -632,7 +657,7 @@ mod tests {
              wake_alarm = { low = 0x25, high = 0x26, enable = 0x12, enable_value = 257 }",
         )
         .unwrap();
-        let mut ep = endpoint(part, None, None, Some(&rail)).unwrap();
+        let mut ep = endpoint(part, None, None, Some(&rail), None).unwrap();
         let mut write = |register: u8, value: u16, now: u64| {
             let [hi, lo] = value.to_be_bytes();
             let command = register | 0x80;
@@ -673,6 +698,7 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             )
         };
         let mut default_part = power_controller("").unwrap();
@@ -709,6 +735,7 @@ mod tests {
                 },
                 Some((0x36, false)),
                 Some(pins.clone()),
+                None,
                 None,
             )
             .unwrap()

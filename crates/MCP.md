@@ -16,7 +16,7 @@ pays for a build and a boot.
 The server keeps virtual cameras alive between tool calls, so an agent boots
 once and then runs many experiments from checkpoints: press inputs, look at
 the screen, watch memory, profile execution, patch RAM, compare two cameras.
-The same control and observation tools work on a physical camera over USB.
+The planned physical camera path uses the same control and observation tools over USB.
 
 ## Agreed decisions
 
@@ -47,26 +47,34 @@ an edit to one module rebuilds that module and the binary.
 ## Hub
 
 The hub uses `rmcp`, the official Rust MCP SDK (3.11.0 when this was
-written). Its minimum Rust version is 1.88, the workspace's. It builds on
-tokio, and the lockfile already holds tokio, axum, hyper, tower and
-schemars. Adding it requires `mise run rust-hack`.
+written). Its minimum Rust version is 1.88, the workspace's. The server uses
+Tokio and serves stdio.
 
 - The hub implements `rmcp::ServerHandler` once. It owns the tool table and
   passes each call to the module that registered the tool.
 - A module implements a small object-safe trait: list its tools, call one.
   A module written with the `rmcp` `#[tool]` macros plugs in through an
   adapter holding the module's state and its typed `ToolRouter`.
-- Activation has three levels. Cargo features on the binary choose which
-  modules are compiled in. A `--modules` argument chooses which are active
-  at startup; this is the main switch. A core tool can enable or disable a
-  module at runtime, which sends `notifications/tools/list_changed`; client
-  support for that notification is uneven, so nothing may depend on it.
 - Tool names carry the module prefix: `camera_press`, `ghidra_decompile`.
-- Transport is stdio first. The hub is `Clone` over shared state so it can
-  also be mounted as a Streamable HTTP service later, when several agents
-  need to share one camera.
+- Transport is stdio first.
 
-A throwaway prototype (not in this repository) confirmed against `rmcp`
+### Planned Streamable HTTP transport
+
+The hub is `Clone` over shared state so it can also be mounted as a
+Streamable HTTP service later, when several agents need to share one camera.
+
+### Planned module activation
+
+Activation has three levels. Cargo features on the binary choose which
+modules are compiled in. A `--modules` argument chooses which are active
+at startup; this is the main switch. A core tool can enable or disable a
+module at runtime, which sends `notifications/tools/list_changed`; client
+support for that notification is uneven, so nothing may depend on it.
+
+The binary implements `--modules` at startup. The module-specific Cargo
+features and runtime activation tool are pending.
+
+A throwaway prototype confirmed against `rmcp`
 3.11.0 that modules with different state types compose behind one trait,
 that tools of an inactive module are refused, that enabling a module at
 runtime notifies the client, and that an upstream server's tools can be
@@ -114,54 +122,63 @@ the session's `contact_driver`).
 - `fujimod-emulator-controls` builds the wiring, composed across controls
   sharing a wire, and the input confirmation against the session's device
   graph, reading thresholds from the firmware's loaded configuration, and
-  installs both. Its `Keys` and `set_key` drive the same wiring for timed
-  key scripts, the CLI's `--keys` and `--press`, and boot's first-start
-  acceptance.
+  installs both. The CLI takes timed controls through `--actions`.
 
 On X70 1.10 every electronic control compiles, with thresholds read from
 the running firmware.
 
 ### Cameras and threads
 
-A camera is one opened target: an emulator session or a USB session. Every
-tool takes a camera id, so several cameras at once is the ordinary case.
+An opened camera is an emulator session, identified by name. Several
+cameras can be open at once. The planned physical camera path will use a
+USB session as a target.
 
 `Remote` futures have no `Send` bound and `Session` holds `RefCell` state,
-so each camera lives on its own OS thread with a current-thread executor.
-A tool sends the camera an action over a channel and awaits the reply. The
-hub and other modules stay `Send + Sync`; the `rmcp` `local` feature is not
-used.
+so each camera lives on its own OS thread. A tool sends the camera an action
+over a channel and awaits the reply. Ordinarily the thread waits between
+calls. A window opened with `camera_show` runs that camera live between calls.
+The hub and other modules stay `Send + Sync`; the `rmcp` `local` feature is
+not used.
 
 ### Primitives
 
-"USB" says whether the primitive can work on a physical camera.
+"USB" describes the design for a physical camera. The server implements the emulator target.
 
-| Group   | Tool                                                                    | Does                                                                                                               | Status      | USB           |
-| ------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ----------- | ------------- |
-| Cameras | `camera_open`                                                           | Open a firmware with a boot from [CAMERAS.md](CAMERAS.md), or restore a checkpoint file                            | implemented | planned       |
-|         | `camera_list`                                                           | Open cameras and how each was opened                                                                               | implemented | yes           |
-|         | `camera_close`                                                          | Release the camera                                                                                                 | implemented | yes           |
-|         | `camera_checkpoint`                                                     | Save the whole machine under a name, optionally to a file                                                          | implemented | no            |
-|         | `camera_restore`                                                        | Return to a named checkpoint or a checkpoint file                                                                  | implemented | no            |
-|         | `camera_fork`                                                           | Open a second camera from a checkpoint                                                                             | planned     | no            |
-| Time    | `camera_run`                                                            | Advance guest seconds, or until REC                                                                                | implemented | waits only    |
-| Inputs  | `camera_controls`                                                       | Control ids, kinds and positions `camera_press`, `camera_turn` and `camera_set` accept                             | implemented | yes           |
-|         | `camera_press`                                                          | Press and release a control, confirmed by the firmware, settle, return state and screen                            | implemented | yes           |
-|         | `camera_turn`                                                           | Turn a rotary control by detents                                                                                   | implemented | yes           |
-|         | `camera_set`                                                            | Move a dial, switch, ring or lever to a named position, confirmed by the firmware, settle, return state and screen | implemented | yes           |
-|         | `camera_set_picture`                                                    | Change the picture, its brightness or its focus, settle, return state and screen                                   | implemented | yes           |
-|         | `camera_touch`                                                          | Touch the screen                                                                                                   | planned     | yes           |
-|         | `camera_set_input`                                                      | Drive a hardware input level (GPIO, ADC, SD card)                                                                  | planned     | no            |
-| Observe | `camera_screen`                                                         | The current screen and state                                                                                       | implemented | yes           |
-|         | `camera_state`                                                          | Boot and UI state words, guest time, instructions                                                                  | implemented | yes           |
-|         | `camera_read_memory`                                                    | Physical memory as a hex dump or file                                                                              | implemented | yes           |
-|         | `camera_read_registers`                                                 | CPU registers of a stopped core                                                                                    | planned     | no            |
-|         | `camera_devices`                                                        | Device state: GPIO, serial, HDMI, SD card, scanout                                                                 | planned     | no            |
-| Probes  | `camera_profile_start`, `camera_profile_collect`, `camera_profile_show` | Instructions executed per basic block                                                                              | implemented | no            |
-|         | `camera_profile_diff`                                                   | Blocks whose instructions changed most between two profiles                                                        | implemented | no            |
-|         | memory access, calls, PC trace, bus traffic                             | The board's other bounded observations                                                                             | planned     | no            |
-| Mutate  | `camera_write_memory`, `camera_write_registers`                         | Write bytes (including code) or registers                                                                          | planned     | to be decided |
-| Helpers | symbol names                                                            | Resolve addresses in results to names                                                                              | planned     | n/a           |
+| Group   | Tool                                                                    | Does                                                                                                               | Status      | USB        |
+| ------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ----------- | ---------- |
+| Cameras | `camera_open`                                                           | Open a firmware with a boot from [CAMERAS.md](CAMERAS.md), or restore a checkpoint file                            | implemented | planned    |
+|         | `camera_list`                                                           | Open cameras and how each was opened                                                                               | implemented | yes        |
+|         | `camera_close`                                                          | Release the camera                                                                                                 | implemented | yes        |
+|         | `camera_checkpoint`                                                     | Save the whole machine under a name, optionally to a file                                                          | implemented | no         |
+|         | `camera_restore`                                                        | Return to a named checkpoint or a checkpoint file                                                                  | implemented | no         |
+| Time    | `camera_run`                                                            | Advance guest seconds, or until REC                                                                                | implemented | waits only |
+| Inputs  | `camera_controls`                                                       | Control ids, kinds and positions `camera_press`, `camera_turn` and `camera_set` accept                             | implemented | yes        |
+|         | `camera_press`                                                          | Press and release a control, confirmed by the firmware, settle, return state and screen                            | implemented | yes        |
+|         | `camera_turn`                                                           | Turn a rotary control by detents                                                                                   | implemented | yes        |
+|         | `camera_set`                                                            | Move a dial, switch, ring or lever to a named position, confirmed by the firmware, settle, return state and screen | implemented | yes        |
+|         | `camera_set_picture`                                                    | Change the picture, its brightness or its focus, settle, return state and screen                                   | implemented | yes        |
+| Observe | `camera_screen`                                                         | The current screen and state                                                                                       | implemented | yes        |
+|         | `camera_state`                                                          | Boot and UI state words, guest time, instructions                                                                  | implemented | yes        |
+|         | `camera_read_memory`                                                    | Physical memory as a hex dump or file                                                                              | implemented | yes        |
+| Probes  | `camera_profile_start`, `camera_profile_collect`, `camera_profile_show` | Instructions executed per basic block                                                                              | implemented | no         |
+|         | `camera_profile_diff`                                                   | Blocks whose instructions changed most between two profiles                                                        | implemented | no         |
+
+`camera_show` opens the desktop emulator window for a running camera.
+
+#### Planned primitives
+
+| Group   | Tool                                            | Does                                               | Status  | USB           |
+| ------- | ----------------------------------------------- | -------------------------------------------------- | ------- | ------------- |
+| Cameras | `camera_fork`                                   | Open a second camera from a checkpoint             | planned | no            |
+| Inputs  | `camera_touch`                                  | Touch the screen                                   | planned | yes           |
+| Inputs  | `camera_set_input`                              | Drive a hardware input level (GPIO, ADC, SD card)  | planned | no            |
+| Observe | `camera_read_registers`                         | CPU registers of a stopped core                    | planned | no            |
+| Observe | `camera_devices`                                | Device state: GPIO, serial, HDMI, SD card, scanout | planned | no            |
+| Probes  | memory access, calls, PC trace, bus traffic     | The board's other bounded observations             | planned | no            |
+| Mutate  | `camera_write_memory`, `camera_write_registers` | Write bytes (including code) or registers          | planned | to be decided |
+| Helpers | symbol names                                    | Resolve addresses in results to names              | planned | n/a           |
+
+#### Planned run conditions
 
 Planned `camera_run` conditions beyond time and REC: frame completed, memory
 range changed, address reached, input accepted, UI ready.
@@ -175,12 +192,13 @@ A portable snapshot (`emulator-session/src/checkpoint/portable.rs`) carries
 the session definition: the run configuration id, overlays, quantum, clock,
 languages, device graph and input identities. It does not carry the
 firmware update or boot ROM, and it only restores into a session built from
-the same inputs (`fujimod_emulator_boot::load_snapshot`). Import refuses
+the same inputs. Import refuses
 unless the receiving session's definition, firmware images, execution,
 devices and scene all match.
 
 `camera_open` from a file hides that step. It asks the builder for the
-unexecuted board from the same request (`open_unbooted`), then imports and restores the snapshot. The
+unexecuted board from the same request (`open_unbooted`), using the snapshot's
+CPU backend and execution policy, then imports and restores the snapshot. The
 builder's firmware library and resolved configuration are what make the
 snapshot's definition, firmware images, devices and scene match.
 
@@ -199,10 +217,10 @@ cloud machine with Mesa's software Vulkan driver:
 
 ### Opening cameras
 
-`camera_open` calls the shared builder in
-[`fujimod-emulator-camera`](emulator-camera/README.md) with `name` (the
-camera id later calls use) and `camera`, the camera description every front
-door takes (`catalog/schemas/emulator-camera.generated.schema.json`):
+`camera_open` calls the shared `fujimod-camera` builder with optional `name`
+(the camera id later calls use) and `camera`, the
+[camera description](emulator-camera/README.md#the-camera-description)
+(`catalog/schemas/emulator-camera.generated.schema.json`):
 
 - `body`: the catalog body, such as `x70`. Required.
 - `firmware`: a version (`1.10`), a firmware identity (`x70-110`) or `none`;
@@ -238,6 +256,13 @@ configuration, GPIO levels or key scripts.
   what changed since the previous observation. The common case is one call.
 - Probes stay armed across calls. An agent arms one, makes any number of
   input and run calls, then collects.
+- A primitive that a target cannot support refuses with that reason. It
+  never degrades silently.
+- Runs that will be compared use the exact execution policy, so a restored
+  checkpoint replays identically.
+
+#### Planned probe results
+
 - Results are handles. A probe collection or observation gets an id; the
   reply carries a bounded, ranked summary and the full record goes to a
   file. `result_diff` and later queries take ids.
@@ -248,12 +273,8 @@ configuration, GPIO levels or key scripts.
   because of the input. Two profiles from a stock camera and a FujiMod
   camera show where time went. Two device states show what hardware
   changed. Two screens show a pixel difference.
-- A primitive that a target cannot support refuses with that reason. It
-  never degrades silently.
-- Runs that will be compared use the exact execution policy, so a restored
-  checkpoint replays identically.
 
-### Changes to existing crates
+### Planned changes to existing crates
 
 - The Python binding has a string-to-operation dispatcher
   (`bindings/python/remote/src/lib.rs`, `Camera.operation`). It moves into
@@ -268,17 +289,14 @@ configuration, GPIO levels or key scripts.
 
 ## Recipes
 
-Recipes live as skills beside the tools, each a short list of primitive
-calls an agent can adapt. The first ones:
+These workflows are short lists of primitive calls an agent can adapt:
 
 - Find the code that handles an input: checkpoint, profile an idle run,
   restore, profile the same run with the input, diff.
-- Find what writes a value: arm a memory-access probe on its range, do the
-  action, collect.
 - Compare stock with FujiMod: open both, bring each to the same UI state,
   run the same inputs, diff the timings and the profiles.
 
-## Ghidra module (later)
+## Planned Ghidra module
 
 At startup the module connects to an upstream GhidraMCP as an `rmcp`
 client, lists its tools and treats each one of three ways: re-export it
@@ -292,16 +310,14 @@ adding `reqwest`.
 1. The remote's optional input task layout and parameter-independent
    inputs. They should come from firmware locators, not written-down
    addresses.
-2. How a build is made. The likely answer is that `camera_open` takes a
-   built SD card directory and the agent runs the build itself.
-3. Opening a physical camera: whether an agent may hold an interactive USB
+2. Opening a physical camera: whether an agent may hold an interactive USB
    session open, or only run prepared jobs against the camera.
-4. Whether guest time is a useful performance measure beyond instruction
+3. Whether guest time is a useful performance measure beyond instruction
    counts. This design assumes instruction counts and guest ticks are
    reliable for comparison and that host time is not.
-5. Whether a rebuilt mod can be loaded into a running session. The RAM mod
+4. Whether a rebuilt mod can be loaded into a running session. The RAM mod
    loader in `fujimod-emulator-boot` attaches hooks once during boot.
-6. Whether memory writes over USB belong in this module at all.
+5. Whether memory writes over USB belong in this module at all.
 
 ## First slice (implemented)
 
@@ -321,7 +337,10 @@ implemented tool against X70 1.10:
 
 ## Next
 
+- Find what writes a value: arm a memory-access probe on its range, do the
+  action, collect.
+
 1. Names for profile and memory addresses from a build's linked symbols.
-2. `camera_touch` and moving positional controls.
+2. `camera_touch`.
 3. Memory-access, call and PC-trace probes.
 4. `camera_run` stop conditions beyond time and REC.

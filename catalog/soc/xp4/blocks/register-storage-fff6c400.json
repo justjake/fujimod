@@ -7,6 +7,6 @@
   "kind": "address-window",
   "device": {
     "model": "register_storage",
-    "basis": "Register words with no modeled behavior: imaging command words after the sensor command window and its trigger channels (0xfff6c000..0xfff6c400)."
+    "basis": "Imaging command words with no modeled behavior. The board removes words owned by the sensor command block when it builds that block."
   }
 }

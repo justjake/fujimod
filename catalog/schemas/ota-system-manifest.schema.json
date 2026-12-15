@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://fujimod.com/schemas/ota-system-manifest.schema.json",
   "title": "FujiMod OTA system manifest",
-  "description": "A.JSN and B.JSN are the two interchangeable system manifests under FUJIMOD/SYSTEM/<firmware>/. The loader and file layer use the higher gen that parses; an unparseable manifest leaves the other slot active.",
+  "description": "A.JSN and B.JSN are the two interchangeable system manifests under FUJIMOD/SYSTEM/<folder>/. The loader and file layer use the higher gen that parses; an unparseable manifest leaves the other slot active.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -15,6 +15,12 @@
       "minimum": 0,
       "maximum": 2147483647,
       "description": "Generation number. A commit writes the next generation into the older slot."
+    },
+    "firmware": {
+      "type": "string",
+      "maxLength": 31,
+      "default": "",
+      "description": "Full release identity, required when the SD card folder omits the firmware version."
     },
     "version": {
       "type": "string",

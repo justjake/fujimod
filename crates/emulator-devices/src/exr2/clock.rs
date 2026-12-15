@@ -17,6 +17,7 @@
 //! (sleep control, read-modify-written). Their zero power-on values are
 //! unmeasured inputs; they are kept apart from the boot registers so stock
 //! runs that never sleep keep their saved state unchanged.
+use crate::power_supply::SwitchSupply;
 use crate::{Cx, Device};
 use serde::{Deserialize, Serialize};
 use std::sync::{
@@ -39,11 +40,18 @@ const SLEEP_CONTROL: u64 = BASE + 0x8c;
 /// observed stock release (at most 13,430 ticks from ROM release to loader
 /// re-hold) and well below a multi-megabyte card load (5,370,052 ticks).
 pub const POWER_HOLD_RELEASE_LIMIT_TICKS: u64 = 100_000;
+
+#[derive(Clone)]
+enum PowerPeer {
+    Alarm(Arc<Mutex<super::wake_alarm::WakeAlarm>>),
+    Switch(Arc<Mutex<SwitchSupply>>),
+}
+
 /// Register-derived output pins; observing them never settles the clock.
 #[derive(Clone, Default)]
 pub struct Output(
     Arc<AtomicU32>,
-    Arc<Mutex<Option<Arc<Mutex<super::wake_alarm::WakeAlarm>>>>>,
+    Arc<Mutex<Option<PowerPeer>>>,
     Arc<AtomicBool>,
     Arc<AtomicBool>,
 );
@@ -66,6 +74,13 @@ impl Output {
         &self,
         power: Arc<Mutex<super::wake_alarm::WakeAlarm>>,
     ) -> Result<(), String> {
+        self.attach_power_peer(PowerPeer::Alarm(power))
+    }
+    /// Attach the supply for a body whose hold output controls a switch-wake part.
+    pub fn attach_switch_supply(&self, power: Arc<Mutex<SwitchSupply>>) -> Result<(), String> {
+        self.attach_power_peer(PowerPeer::Switch(power))
+    }
+    fn attach_power_peer(&self, power: PowerPeer) -> Result<(), String> {
         let mut slot = self.1.lock().map_err(|_| "power connection poisoned")?;
         if slot.is_some() {
             return Err("power controller already connected".into());
@@ -75,6 +90,12 @@ impl Output {
     }
     /// The explicitly attached power controller, if this board has one.
     pub fn power_alarm(&self) -> Result<Option<Arc<Mutex<super::wake_alarm::WakeAlarm>>>, String> {
+        Ok(match self.power_peer()? {
+            Some(PowerPeer::Alarm(alarm)) => Some(alarm),
+            _ => None,
+        })
+    }
+    fn power_peer(&self) -> Result<Option<PowerPeer>, String> {
         Ok(self
             .1
             .lock()
@@ -336,18 +357,24 @@ impl Device for Clocks {
             self.publish();
         }
         if self.state.power_off_due.is_some_and(|at| at <= cx.now()) {
-            match self.output.power_alarm() {
-                Ok(Some(power)) => {
-                    let result = power.lock().map_err(|_| "power alarm poisoned".to_string())
-                        .and_then(|mut alarm| alarm.advance(cx.now()));
-                    if let Err(error) = result { cx.fail(error); return; }
-                    if let Err(error) = cx.power_off() { cx.fail(error); return; }
-                    self.state.power_off_due = None;
-                }
-                Ok(None) => cx.fail(format!(
+            let result = match self.output.power_peer() {
+                Ok(Some(PowerPeer::Alarm(alarm))) => alarm
+                    .lock()
+                    .map_err(|_| "power alarm poisoned".to_string())
+                    .and_then(|mut alarm| alarm.advance(cx.now())),
+                Ok(Some(PowerPeer::Switch(supply))) => supply
+                    .lock()
+                    .map_err(|_| "power supply poisoned".to_string())
+                    .map(|mut supply| supply.drop_supply()),
+                Ok(None) => Err(format!(
                     "supply off: power hold FFF88084 bit 0 released for {POWER_HOLD_RELEASE_LIMIT_TICKS} ticks"
                 )),
-                Err(error) => cx.fail(error),
+                Err(error) => Err(error),
+            };
+            if let Err(error) = result.and_then(|()| cx.power_off()) {
+                cx.fail(error);
+            } else {
+                self.state.power_off_due = None;
             }
         }
     }

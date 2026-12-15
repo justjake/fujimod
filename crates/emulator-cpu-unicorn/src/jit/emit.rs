@@ -1,5 +1,5 @@
 //! Wasm emission from admitted TCI. Host functions are imports, never JS objects.
-use super::{BasicBlock, Binary, Compiler, Environment, PreparedBlock, Registers, ir::*};
+use super::{Binary, Compiler, Environment, PreparedBlock, Registers, ir::*};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Debug)]
@@ -128,7 +128,7 @@ impl Body {
         &mut self,
         instruction: &Instruction,
         targets: &BTreeMap<u32, u32>,
-        modified: Registers,
+        publish: Option<Registers>,
         environment: &Environment,
     ) -> Result<bool, String> {
         let r = |n| Register::new(n).expect("fixed TCI register");
@@ -210,32 +210,22 @@ impl Body {
                 offset,
             } => {
                 self.address(*base, *offset);
-                match op {
-                    HostMemory::Load32 | HostMemory::Load8Unsigned => {
-                        self.mem(
-                            if *op == HostMemory::Load32 {
-                                0x28
-                            } else {
-                                0x2d
-                            },
-                            0,
-                            0,
-                        );
-                        self.put(*data);
-                    }
-                    HostMemory::Store32 | HostMemory::Store16 | HostMemory::Store8 => {
-                        self.reg(*data);
-                        self.mem(
-                            match op {
-                                HostMemory::Store32 => 0x36,
-                                HostMemory::Store16 => 0x3b,
-                                HostMemory::Store8 => 0x3a,
-                                _ => unreachable!(),
-                            },
-                            0,
-                            0,
-                        );
-                    }
+                let (opcode, load) = match op {
+                    HostMemory::Load32 => (0x28, true),
+                    HostMemory::Load8Signed => (0x2c, true),
+                    HostMemory::Load8Unsigned => (0x2d, true),
+                    HostMemory::Load16Signed => (0x2e, true),
+                    HostMemory::Load16Unsigned => (0x2f, true),
+                    HostMemory::Store32 => (0x36, false),
+                    HostMemory::Store8 => (0x3a, false),
+                    HostMemory::Store16 => (0x3b, false),
+                };
+                if !load {
+                    self.reg(*data);
+                }
+                self.mem(opcode, 0, 0);
+                if load {
+                    self.put(*data);
                 }
             }
             Operation::Compare {
@@ -363,6 +353,42 @@ impl Body {
                 }
                 return Ok(true);
             }
+            Operation::Retire {
+                base,
+                count,
+                offset,
+            } => {
+                self.address(*base, *offset);
+                self.address(*base, *offset);
+                self.mem(0x29, 0, 0);
+                self.wide(u64::from(*count));
+                self.emit(&[0x7c]); // i64.add
+                self.mem(0x37, 0, 0);
+            }
+            Operation::Debit {
+                base,
+                count,
+                local,
+                target: address,
+            } => {
+                let layout = environment
+                    .helper
+                    .as_ref()
+                    .ok_or("missing TCI budget layout")?;
+                if self.forward_block.is_none() {
+                    self.constant(target(address)?);
+                    self.constant(target(&instruction.next)?);
+                }
+                self.budget_miss(*base, *count, *local, layout);
+                if self.forward_block.is_some() {
+                    self.forward_branch(target(address)?, true)?;
+                } else {
+                    self.emit(&[0x1b]);
+                    self.set(DISPATCH);
+                    self.emit(&[0x0c, 1]);
+                }
+                return Ok(true);
+            }
             Operation::BranchIf {
                 lhs,
                 rhs,
@@ -408,12 +434,27 @@ impl Body {
                 return Ok(true);
             }
             Operation::Goto { link } => {
-                self.spill(modified.iter());
                 let offset = self.source_offset(*link)?;
+                if let Some(registers) = publish {
+                    self.spill(registers.iter());
+                }
                 self.get(CODE_BASE);
                 self.mem(0x28, 0, offset);
+                if publish.is_none() {
+                    // Zero continues locally. A patched link starts a fresh
+                    // TB, whose only initialized TCI registers are the fixed
+                    // environment and stack (tcg_qemu_tb_exec in tci.c).
+                    self.set(ADDRESS);
+                    self.get(ADDRESS);
+                    self.emit(&[0x04, 0x40]);
+                    self.get(ADDRESS);
+                }
                 self.source_address(link.checked_add(4).ok_or("TCI link address overflow")?)?;
                 self.emit(&[0x6a, 0xad, 0x0f]);
+                if publish.is_none() {
+                    self.emit(&[0x0b]);
+                    return Ok(false);
+                }
                 return Ok(true);
             }
             Operation::Exit { .. } => {
@@ -516,8 +557,9 @@ fn function_body(prepared: &PreparedBlock, environment: &Environment) -> Result<
                 body.emit(&[0x0b]);
             }
             body.forward_block = Some(index as u32);
+            let publish = block.successors.is_empty().then_some(prepared.modified);
             for instruction in &prepared.instructions[block.instructions.clone()] {
-                if body.operation(instruction, &targets, prepared.modified, environment)? {
+                if body.operation(instruction, &targets, publish, environment)? {
                     break;
                 }
             }
@@ -528,13 +570,14 @@ fn function_body(prepared: &PreparedBlock, environment: &Environment) -> Result<
     body.constant(0);
     body.set(DISPATCH);
     body.emit(&[0x03, 0x40]);
-    for (n, BasicBlock { instructions, .. }) in prepared.blocks.iter().enumerate() {
+    for (n, block) in prepared.blocks.iter().enumerate() {
+        let publish = block.successors.is_empty().then_some(prepared.modified);
         body.get(DISPATCH);
         body.constant(n as u32);
         body.emit(&[0x46, 0x04, 0x40]);
         let mut terminated = false;
-        for instruction in &prepared.instructions[instructions.clone()] {
-            terminated = body.operation(instruction, &targets, prepared.modified, environment)?;
+        for instruction in &prepared.instructions[block.instructions.clone()] {
+            terminated = body.operation(instruction, &targets, publish, environment)?;
             if terminated {
                 break;
             }
@@ -588,15 +631,19 @@ impl Compiler {
         let mut types = Binary::default();
         types.unsigned(6);
         signature(&mut types, &[0x7f; 4], &[0x7e]);
-        signature(&mut types, &[0x7f; 4], &[0x7e]);
-        signature(&mut types, &[0x7f, 0x7f, 0x7e, 0x7f, 0x7f], &[]);
+        let (address, names) = match self.guest {
+            Guest::Arm => (0x7f, ["load", "store", "helper"]),
+            Guest::Aarch64 => (0x7e, ["load64", "store64", "helper64"]),
+        };
+        signature(&mut types, &[0x7f, address, 0x7f, 0x7f], &[0x7e]);
+        signature(&mut types, &[0x7f, address, 0x7e, 0x7f, 0x7f], &[]);
         signature(&mut types, &[0x7f; 7], &[0x7f]);
         signature(&mut types, &[0x7f], &[0x7e]);
         signature(&mut types, &[0x7f, 0x7f, 0x7f, 0x7e], &[]);
         module.section(1, types)?;
         let mut imports = Binary::default();
         imports.unsigned(5);
-        for (name, index) in [("load", 1), ("store", 2), ("helper", 3)] {
+        for (name, index) in names.into_iter().zip(1..) {
             import(&mut imports, name, 0)?;
             imports.unsigned(index);
         }

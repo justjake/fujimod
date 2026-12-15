@@ -46,9 +46,22 @@ pub struct Names {
     /// The eye sensor control and the control bus node and target address of its proximity
     /// sensor.
     pub eye_sensor: Option<((String, String), (String, u8))>,
+    /// The mounted lens's aperture ring, when the catalog binds its positions.
+    pub lens_aperture_ring: Option<LensRing>,
     pub rear_dial: Option<(String, String)>,
     pub front_dial: Option<(String, String)>,
     pub fn_dial: Option<(String, String)>,
+}
+
+/// A ring control whose positions set the mounted lens's aperture ring.
+pub struct LensRing {
+    pub id: String,
+    pub label: String,
+    /// Each position and the F-number in tenths it sets (`0` is A).
+    pub positions: Vec<(String, u16)>,
+    /// The session node whose device carries the mounted lens; `connect`
+    /// resolves it, and the panel has no ring without one.
+    pub node: Option<String>,
 }
 
 /// What a running session reads to start the panel.
@@ -313,6 +326,43 @@ pub fn compile(
         });
         controls.push(control);
     }
+    for dial in &options.coded_dials {
+        let (id, label) = names
+            .positions
+            .get(&dial.name)
+            .ok_or_else(|| format!("dial {} has no catalog control", dial.name))?;
+        let initial = dial
+            .position_at(idle.adc)
+            .ok_or_else(|| format!("{id} reads no position on ADC channels {:?}", dial.channels))?;
+        controls.push(Control {
+            id: id.clone(),
+            label: label.clone(),
+            kind: "dial".into(),
+            positions: dial.positions.iter().map(|p| p.label.clone()).collect(),
+            initial: initial.label.clone(),
+            unavailable: None,
+        });
+        circuits.push(Circuit {
+            controls: vec![id.clone()],
+            cases: dial
+                .positions
+                .iter()
+                .map(|p| Case {
+                    positions: vec![p.label.clone()],
+                    signals: dial
+                        .channels
+                        .iter()
+                        .zip(&p.levels)
+                        .map(|(&channel, &high)| Signal::Analog {
+                            node: nodes.adc.clone(),
+                            channel: usize::from(channel),
+                            value: if high { dial.high } else { dial.low },
+                        })
+                        .collect(),
+                })
+                .collect(),
+        });
+    }
     for switch in &options.switches {
         let (id, label) = names
             .positions
@@ -445,6 +495,40 @@ pub fn compile(
                 .collect(),
         });
     }
+    if let Some(LensRing {
+        id,
+        label,
+        positions,
+        node: Some(node),
+    }) = &names.lens_aperture_ring
+    {
+        // The ring starts at A, as the lens model powers on.
+        let initial = positions
+            .iter()
+            .find(|(_, f_tenths)| *f_tenths == 0)
+            .ok_or_else(|| format!("{id} has no A position"))?;
+        controls.push(Control {
+            id: id.clone(),
+            label: label.clone(),
+            kind: "ring".into(),
+            positions: positions.iter().map(|(p, _)| p.clone()).collect(),
+            initial: initial.0.clone(),
+            unavailable: None,
+        });
+        circuits.push(Circuit {
+            controls: vec![id.clone()],
+            cases: positions
+                .iter()
+                .map(|(position, f_tenths)| Case {
+                    positions: vec![position.clone()],
+                    signals: vec![Signal::LensApertureRing {
+                        node: node.clone(),
+                        value: *f_tenths,
+                    }],
+                })
+                .collect(),
+        });
+    }
     // Firmware scanner records are not located for these controls, so a
     // press holds for a few key scans instead of waiting for an acknowledgment.
     let hold_ticks = (ticks_per_second / 10).max(1);
@@ -469,6 +553,7 @@ pub fn compile(
                     .collect()
             }),
             initial: (!momentary).then(|| control.initial.clone()),
+            power_on_position: None,
             relative: None,
             width: None,
             height: None,
@@ -513,6 +598,7 @@ pub fn compile(
             unavailable: None,
             positions: None,
             initial: None,
+            power_on_position: None,
             relative: Some(true),
             width: None,
             height: None,
@@ -594,6 +680,20 @@ pub fn connect(
         });
         if !wired {
             names.eye_sensor = None;
+        }
+    }
+    // The aperture ring belongs to the lens mount's device.
+    if let Some(ring) = &mut names.lens_aperture_ring {
+        use fujimod_emulator_devices::capability::LensApertureRing;
+        let mut mounts = session.nodes.iter().filter(|&(_, &node)| {
+            session
+                .board
+                .inspect_capability::<dyn LensApertureRing, _>(node, |ring| ring.aperture_ring())
+                .is_ok()
+        });
+        ring.node = mounts.next().map(|(name, _)| name.clone());
+        if mounts.next().is_some() {
+            return Err("more than one XP5 lens mount offers an aperture ring".into());
         }
     }
     let adc = format!("{:#x}", fujimod_emulator_xp5_io::adc::BASE);
@@ -878,6 +978,49 @@ mod tests {
                 ("front_command_dial", "front-dial", -1),
             ]
         );
+    }
+
+    #[test]
+    fn xm5_aperture_ring_positions_set_the_mounted_lens_ring() {
+        let resolved = ResolvedConfiguration::bundled("xm5-130").unwrap();
+        let options = crate::ladder_controls::ladders(&resolved).unwrap().unwrap();
+        let mut names = crate::ladder_controls::panel_names(&resolved).unwrap();
+        let ring = names.lens_aperture_ring.as_mut().unwrap();
+        assert_eq!(ring.id, "aperture_ring");
+        assert_eq!(ring.positions.len(), 29);
+        let nodes = Nodes {
+            adc: "adc".into(),
+            gpio: "gpio".into(),
+            power: ("spi".into(), 0),
+            rear_dial: None,
+            front_dial: None,
+            fn_dial: None,
+        };
+        // The body's power-on samples: mode dial at its stock position, film dial at PROVIA.
+        let idle = Idle {
+            adc: &[
+                2713, 4095, 4095, 4095, 4095, 0, 0, 4095, 0, 0, 4095, 4095, 4095, 4095, 4095,
+            ],
+            register: &|_| Ok(0),
+        };
+        // Without a lens mount node the body has no ring control.
+        let panel = compile(&options, &names, &nodes, &idle, 1_000_000_000).unwrap();
+        assert!(
+            !panel
+                .wiring
+                .controls
+                .iter()
+                .any(|c| c.id == "aperture_ring")
+        );
+        names.lens_aperture_ring.as_mut().unwrap().node = Some("lens".into());
+        let panel = compile(&options, &names, &nodes, &idle, 1_000_000_000).unwrap();
+        let switches = SwitchPanel::new(panel.wiring.clone()).unwrap();
+        assert_eq!(switches.positions()["aperture_ring"], "A");
+        let stop = switches.transition("aperture_ring", "2.8").unwrap();
+        assert!(stop.signals().unwrap().contains(&Signal::LensApertureRing {
+            node: "lens".into(),
+            value: 28
+        }));
     }
 
     #[test]
@@ -1306,7 +1449,7 @@ mod tests {
             dials,
             [
                 ("rear_command_dial", "spi", 1),
-                ("front_command_dial", "front-dial", 1)
+                ("front_command_dial", "front-dial", 4)
             ]
         );
     }

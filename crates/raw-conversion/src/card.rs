@@ -1,7 +1,7 @@
 //! RAFs on the camera's SD card, read in USB CARD READER mode, where the SD
 //! card is a PTP store: list them with their ISO and capture date, then
 //! download the chosen ones. Reads only.
-use crate::ptp::{self, Pipe, Reader, Session};
+use fujimod_ptp::{self as ptp, Reader, Session, Transport};
 
 const GET_OBJECT_INFO: u16 = 0x1008;
 const GET_PARTIAL_OBJECT: u16 = 0x101b;
@@ -20,14 +20,18 @@ pub struct CardRaf {
     pub iso: Option<u32>,
 }
 
-async fn call<P: Pipe>(s: &mut Session<P>, code: u16, params: &[u32]) -> Result<Vec<u8>, String> {
+async fn call<T: Transport>(
+    s: &mut Session<T>,
+    code: u16,
+    params: &[u32],
+) -> Result<Vec<u8>, String> {
     Ok(s.call(code, params, None)
         .await
         .map_err(|e| e.to_string())?
         .data)
 }
 
-pub async fn list<P: Pipe>(session: &mut Session<P>) -> Result<Vec<CardRaf>, String> {
+pub async fn list<T: Transport>(session: &mut Session<T>) -> Result<Vec<CardRaf>, String> {
     let data = call(session, ptp::GET_OBJECT_HANDLES, &[0xffff_ffff, 0, 0]).await?;
     let handles = Reader::new(&data).u32_array().map_err(|e| e.to_string())?;
     let mut rafs = Vec::new();
@@ -66,7 +70,7 @@ pub async fn list<P: Pipe>(session: &mut Session<P>) -> Result<Vec<CardRaf>, Str
 
 /// ISO from the RAF's preview Exif, read with two partial reads; None when
 /// the camera or the file does not allow it.
-async fn raf_iso<P: Pipe>(session: &mut Session<P>, handle: u32) -> Option<u32> {
+async fn raf_iso<T: Transport>(session: &mut Session<T>, handle: u32) -> Option<u32> {
     let header = call(session, GET_PARTIAL_OBJECT, &[handle, 0, RAF_HEADER])
         .await
         .ok()?;
@@ -85,7 +89,7 @@ async fn raf_iso<P: Pipe>(session: &mut Session<P>, handle: u32) -> Option<u32> 
     crate::jpeg::exif_iso(&preview)
 }
 
-pub async fn fetch<P: Pipe>(session: &mut Session<P>, handle: u32) -> Result<Vec<u8>, String> {
+pub async fn fetch<T: Transport>(session: &mut Session<T>, handle: u32) -> Result<Vec<u8>, String> {
     call(session, ptp::GET_OBJECT, &[handle]).await
 }
 
@@ -93,6 +97,7 @@ pub async fn fetch<P: Pipe>(session: &mut Session<P>, handle: u32) -> Result<Vec
 mod tests {
     use super::*;
     use crate::fake_camera::FakeCamera;
+    use fujimod_ptp::UsbTransport;
     use futures_lite::future::block_on;
 
     #[test]
@@ -101,7 +106,7 @@ mod tests {
         let raf = camera.add_card_raf("DSCF0005.RAF", 3200, "20261110T120000");
         camera.add_card_file("DSCF0005.JPG", vec![0xff, 0xd8]);
         block_on(async {
-            let mut session = Session::open(camera).await.unwrap();
+            let mut session = Session::open(UsbTransport::new(camera)).await.unwrap();
             let rafs = list(&mut session).await.unwrap();
             assert_eq!(rafs.len(), 1);
             assert_eq!(rafs[0].name, "DSCF0005.RAF");
@@ -109,7 +114,7 @@ mod tests {
             assert_eq!(rafs[0].captured, "20261110T120000");
             assert_eq!(rafs[0].size as usize, raf.len());
             assert_eq!(fetch(&mut session, rafs[0].handle).await.unwrap(), raf);
-            let camera = session.close().await.unwrap_or_else(|_| panic!("close"));
+            let camera = session.close().await.unwrap().into_inner();
             assert_eq!(camera.objects.len(), 2, "nothing deleted");
         });
     }

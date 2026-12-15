@@ -1,8 +1,8 @@
 //! Four-byte, MSB-first power-controller protocol with explicit checksum and
 //! register effects.
 //! This is an emulated register file, not an identified external PMIC.
-use fujimod_emulator_devices::checkpoint::Checkpoint;
 use fujimod_emulator_devices::xp5::power_rail::PowerRail;
+use fujimod_emulator_devices::{checkpoint::Checkpoint, power_supply::SerialHold};
 use serde::{Deserialize, Serialize};
 
 impl super::serial::Endpoint for PowerController {
@@ -58,8 +58,10 @@ impl super::serial::Endpoint for PowerController {
     fn restore_checkpoint(&mut self, saved: &Checkpoint) -> Result<(), String> {
         self.validate_checkpoint(saved)?;
         let rail = self.rail.take();
+        let serial_hold = self.serial_hold.take();
         *self = saved.decode(self.name())?;
         self.rail = rail;
+        self.serial_hold = serial_hold;
         self.publish();
         Ok(())
     }
@@ -75,8 +77,10 @@ impl super::serial::Endpoint for PowerController {
             return Err("invalid power controller checkpoint".into());
         }
         let rail = self.rail.take();
+        let serial_hold = self.serial_hold.take();
         *self = decoded;
         self.rail = rail;
+        self.serial_hold = serial_hold;
         self.publish();
         Ok(())
     }
@@ -119,6 +123,8 @@ pub struct PowerController {
     /// wake alarm on. Wiring, not state: a checkpoint does not carry it.
     #[serde(skip)]
     rail: Option<PowerRail>,
+    #[serde(skip)]
+    serial_hold: Option<SerialHold>,
 }
 impl Default for PowerController {
     fn default() -> Self {
@@ -143,6 +149,7 @@ impl PowerController {
             alarm: None,
             inputs: vec![0; 128],
             rail: None,
+            serial_hold: None,
         }
     }
     /// Wire this controller to the supply rail: its register bank is what the
@@ -160,6 +167,36 @@ impl PowerController {
         self.publish();
         Ok(())
     }
+    /// Restore only the backed words on a controller whose checksum write
+    /// releases the XP5 rail.
+    pub fn attach_serial_hold(&mut self, rail: PowerRail, hold: SerialHold) -> Result<(), String> {
+        let registers = &hold.retained_registers;
+        if self.rail.is_some()
+            || hold.register >= 0x80
+            || registers.iter().any(|&index| index >= 0x80)
+            || registers
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                != registers.len()
+        {
+            return Err("invalid checksum power supply wiring".into());
+        }
+        if let Some(words) = rail.take_restored() {
+            if words.len() != registers.len() {
+                return Err("retained power-controller registers differ in size".into());
+            }
+            for (&index, word) in registers.iter().zip(words) {
+                self.set_register(index, word);
+            }
+        }
+        rail.retain_registers(registers.clone());
+        self.rail = Some(rail);
+        self.serial_hold = Some(hold);
+        self.publish();
+        Ok(())
+    }
+
     fn publish(&self) {
         if let Some(rail) = &self.rail {
             rail.publish_registers(&self.registers);
@@ -285,6 +322,13 @@ impl PowerController {
                     let value = u16::from_be_bytes([self.request[1], self.request[2]]);
                     let old = self.register(command);
                     self.set_register(command, (value & !held) | (old & held));
+                    if let Some(hold) = &self.serial_hold
+                        && command & 0x7f == hold.register
+                        && value & !held == hold.off_value & !held
+                        && let Some(rail) = &self.rail
+                    {
+                        rail.request_serial_release();
+                    }
                     expected
                 } else {
                     !command
@@ -412,6 +456,53 @@ impl crate::i2c::Registers for FuelGauge {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fujimod_emulator_devices::power_supply::Supply;
+
+    #[test]
+    fn checksum_hold_releases_the_rail_and_switch_wake_restores_backed_words() {
+        let rail = PowerRail::new();
+        rail.enable_switch_wake();
+        let hold = SerialHold {
+            register: 0x11,
+            off_value: 0x5700,
+            retained_registers: vec![0x1f],
+        };
+        let mut controller = PowerController::new();
+        controller
+            .attach_serial_hold(rail.clone(), hold.clone())
+            .unwrap();
+        let _ = [0x9f, 0x12, 0x34, 0x1a].map(|byte| controller.exchange(byte));
+        assert_eq!(controller.register(0x1f), 0x1234);
+        controller.set_register(0x30, 0x4321);
+        let _ = [0x91, 0x57, 0x00, 0x00].map(|byte| controller.exchange(byte));
+        assert!(!rail.finish_serial_transfer(20).unwrap());
+        assert_eq!(rail.supply().lock().unwrap().supply(), Supply::On);
+        for byte in [0x91, 0x57, 0x00] {
+            controller.exchange(byte);
+            assert!(!rail.finish_serial_transfer(30).unwrap());
+        }
+        controller.exchange(0x17);
+        assert!(rail.finish_serial_transfer(31).unwrap());
+        assert!(!rail.finish_serial_transfer(32).unwrap());
+
+        let shared = rail.supply();
+        let mut supply = shared.lock().unwrap();
+        assert_eq!(supply.supply(), Supply::Off);
+        supply.switch(40, false).unwrap();
+        assert_eq!(supply.supply(), Supply::Off);
+        supply.switch(50, true).unwrap();
+        assert_eq!(supply.supply(), Supply::Wake);
+        let cold = PowerRail::cold(&supply.retained().unwrap()).unwrap();
+        let mut controller = PowerController::new();
+        controller.attach_serial_hold(cold.clone(), hold).unwrap();
+        assert_eq!(cold.supply().lock().unwrap().supply(), Supply::On);
+        assert_eq!(controller.register(0x1f), 0x1234);
+        assert_eq!(
+            controller.register(0x30),
+            PowerController::new().register(0x30)
+        );
+    }
+
     #[test]
     fn external_input_bits_change_only_their_mask() {
         use crate::serial::Endpoint;

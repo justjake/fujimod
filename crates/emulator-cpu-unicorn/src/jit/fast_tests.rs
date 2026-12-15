@@ -6,7 +6,7 @@ fn memory_operations(store: bool, memop: u32) -> Vec<Operation> {
         Operation::GuestMemory {
             store,
             data: Data::Double([r(0), r(1)]),
-            address: r(2),
+            address: Data::Word(r(2)),
             memop,
         },
         self::store(0, 160),
@@ -43,13 +43,13 @@ fn direct_memory_preserves_flags_hooks_alignment_and_live_tlb() {
             Operation::GuestMemory {
                 store: false,
                 data: Data::Double([r(0), r(1)]),
-                address: r(2),
+                address: Data::Word(r(2)),
                 memop: 2 << 4,
             },
             Operation::GuestMemory {
                 store: false,
                 data: Data::Double([r(0), r(1)]),
-                address: r(3),
+                address: Data::Word(r(3)),
                 memop: 2 << 4,
             },
             store(0, 160),
@@ -58,15 +58,39 @@ fn direct_memory_preserves_flags_hooks_alignment_and_live_tlb() {
         ]],
         &environment,
     );
+    let wide_operations = [false, true]
+        .into_iter()
+        .map(|store| {
+            let mut operations = memory_operations(store, 3 << 4);
+            let Operation::GuestMemory { address, .. } = &mut operations[0] else {
+                unreachable!()
+            };
+            *address = Data::Double([r(2), r(3)]);
+            operations
+        })
+        .collect();
+    let wide = compile_for(
+        Guest::Aarch64,
+        wide_operations,
+        &Environment {
+            memory: Some(
+                MemoryLayout::new(&[
+                    1, 10, 256, 8, 4, 5, 0, 8, 24, 128, 0, 4, 8, 12, 3, 4, 8, 4, 112, 0, 112, 2,
+                ])
+                .unwrap(),
+            ),
+            ..Default::default()
+        },
+    );
     run(
         "fast-memory",
         compile_in(operations, &environment),
-        &[("alignment", alignment), ("reload", reload)],
+        &[("alignment", alignment), ("reload", reload), ("wide", wide)],
     );
 }
 fn helper_environment() -> Environment {
     Environment {
-        helper: Some(HelperLayout::new(&[1, 0x4100, 128, 0, 132, 4, 8, 0]).unwrap()),
+        helper: Some(HelperLayout::new(&[2, 0x4100, 128, 0, 132, 4, 8, 0, 12, 16, 24]).unwrap()),
         helpers: [
             (1, HelperKind::Other),
             (2, HelperKind::Other),
@@ -119,7 +143,7 @@ fn typed_helpers_preserve_precise_pc_pending_exit_and_all_carry_counts() {
 }
 #[test]
 fn refuses_malformed_typed_arguments_and_layouts() {
-    let compiler = Compiler::new(&[] as &[&str]).unwrap();
+    let compiler = Compiler::new(Guest::Arm, &[] as &[&str]).unwrap();
     for (words, mask) in [(7, 0), (1, 4)] {
         assert!(
             compiler
@@ -151,4 +175,44 @@ fn refuses_malformed_typed_arguments_and_layouts() {
         assert!(HelperLayout::new(raw).is_err());
     }
     assert!(MemoryLayout::new(&[]).is_err());
+}
+
+#[test]
+fn budget_guard_preserves_hook_fallback_and_full_width_accounting() {
+    let mut cases = Vec::new();
+    for backward in [false, true] {
+        for local in [false, true] {
+            let mut ops = vec![
+                Operation::Debit {
+                    base: r(14),
+                    count: 7,
+                    local,
+                    target: 0x5020,
+                },
+                Operation::Exit { value: 1 },
+                Operation::Exit { value: 2 },
+            ];
+            if backward {
+                // The helper block precedes the guard so the general dispatcher
+                // must resolve its taken edge, unlike the forward-only body.
+                ops = vec![
+                    Operation::Branch { target: 0x5020 },
+                    Operation::Exit { value: 2 },
+                    Operation::Debit {
+                        base: r(14),
+                        count: 7,
+                        local,
+                        target: 0x5010,
+                    },
+                    Operation::Exit { value: 1 },
+                ];
+            }
+            cases.push(ops);
+        }
+    }
+    run(
+        "budget",
+        compile_for(Guest::Aarch64, cases, &helper_environment()),
+        &[],
+    );
 }

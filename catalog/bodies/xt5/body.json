@@ -252,6 +252,24 @@
       }
     ]
   },
+  "power_supply": {
+    "resource": "power-controller",
+    "serial_hold": {
+      "controller": "spi8",
+      "register": 17,
+      "off_value": 22272,
+      "retained_registers": [
+        31,
+        32,
+        33,
+        34
+      ]
+    },
+    "switch": {
+      "control": "power_switch",
+      "on": "ON"
+    }
+  },
   "storage_slots": [
     {
       "id": "sd_card",
@@ -262,6 +280,20 @@
       "id": "sd_card_2",
       "label": "2",
       "basis": "X-T5 specifications: two SD card slots (UHS-II)."
+    }
+  ],
+  "durable_media": [
+    {
+      "kind": "card",
+      "resource": "0xff9b0000"
+    },
+    {
+      "kind": "card",
+      "resource": "0xff9b4000"
+    },
+    {
+      "kind": "flash",
+      "resource": "0xf0000000"
     }
   ],
   "connections": [

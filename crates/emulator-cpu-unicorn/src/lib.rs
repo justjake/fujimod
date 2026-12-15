@@ -8,6 +8,7 @@ pub mod aprofile;
 mod available_memory;
 pub mod memory;
 mod observers;
+mod pager;
 pub mod rprofile;
 #[cfg(test)]
 mod test_support;
@@ -212,7 +213,7 @@ impl Library {
             memory_region_queries: Cell::new(0),
             mmio: RefCell::new(BTreeMap::new()),
             mmio_contexts: RefCell::new(Vec::new()),
-            unmapped: Box::new(Cell::new(None)),
+            unmapped: Box::default(),
             guest_profile: RefCell::new(None),
         };
         frozen::register_engine(core.identity, raw as usize);
@@ -258,17 +259,15 @@ impl Library {
                 .ok_or("CPU backend has no block guard refusal diagnostics")?;
             check(&core.api, unsafe { enable(raw, true) })?;
         }
-        // UC_HOOK_MEM_{READ,WRITE,FETCH}_UNMAPPED: record, never handle.
+        // UC_HOOK_MEM_{READ,WRITE,FETCH}_UNMAPPED: handle declared RAM first.
         let mut key = 0;
         check(&core.api, unsafe {
             (core.api.uc_hook_add)(
                 raw,
                 &mut key,
                 0x70,
-                (record_unmapped as *const ()).cast_mut().cast(),
-                (&*core.unmapped as *const Cell<Option<u64>>)
-                    .cast_mut()
-                    .cast(),
+                (pager::unmapped as *const ()).cast_mut().cast(),
+                (&*core.unmapped as *const pager::Faults).cast_mut().cast(),
                 1,
                 0,
             )
@@ -348,7 +347,7 @@ pub struct Core {
     mmio_contexts: RefCell<Vec<Box<MmioData>>>,
     mmio: RefCell<BTreeMap<u64, MmioMapping>>,
     // The address of the latest unmapped access, which failure messages name.
-    unmapped: Box<Cell<Option<u64>>>,
+    unmapped: Box<pager::Faults>,
     /// The block-entry profile of an active guest profile run.
     guest_profile: RefCell<Option<guest_profile::Active>>,
 }
@@ -1195,6 +1194,7 @@ impl Cpu for Core {
                 && e.features & ffi::FEATURE_THUMB_BLOCK_RECOVERY != 0
                 && e.features & ffi::FEATURE_THUMB_PAGE_BITMAP != 0,
             watched_stores: e.hook_watched.is_some() && e.watch.is_some(),
+            completed_store_hooks: false,
             backing_observation: e.observe_backings.is_some(),
             store_pc_control: e.write_hook_pc_sync.is_some(),
             code_store_observation: e.set_code_store.is_some(),
@@ -1313,7 +1313,19 @@ impl Cpu for Core {
         self.check(status)?;
         Ok(raw.val)
     }
+    unsafe fn install_ram_pager(&self, pager: Rc<dyn RamPager>) -> Result<(), String> {
+        self.unmapped.install(pager, |cpu, view| unsafe {
+            cpu.map_physical(
+                view.address,
+                view.physical,
+                view.bytes,
+                view.permissions,
+                view.backing,
+            )
+        })
+    }
     fn read_memory(&self, address: u64, bytes: &mut [u8]) -> Result<(), String> {
+        self.prepare_ram(address, bytes.len())?;
         self.inspect(|| unsafe {
             (self.api.uc_mem_read)(
                 self.raw,
@@ -1324,6 +1336,7 @@ impl Cpu for Core {
         })
     }
     fn translate(&self, address: u64, access: Access) -> Result<u64, String> {
+        self.sync_resident_ram()?;
         let mut physical = 0;
         self.inspect(|| unsafe {
             (self.api.uc_vmem_translate)(self.raw, address, protection(access), &mut physical)
@@ -1352,6 +1365,7 @@ impl Cpu for Core {
             let end = physical
                 .checked_add(n as u64 - 1)
                 .ok_or("physical read range overflow")?;
+            self.prepare_ram(physical, n)?;
             // The cached map is borrowed for this check only, not copied.
             if !self.cached_memory_regions()?.iter().any(|r| {
                 r.begin <= physical && end <= r.end && r.permissions & protection(access) != 0
@@ -1367,6 +1381,7 @@ impl Cpu for Core {
     }
     fn write_memory(&self, address: u64, bytes: &[u8]) -> Result<(), String> {
         self.check_tlbi_mutation()?;
+        self.prepare_ram(address, bytes.len())?;
         frozen::check(self.identity, address, bytes.len())?;
         self.check(unsafe {
             (self.api.uc_mem_write)(self.raw, address, bytes.as_ptr().cast(), bytes.len() as u64)
@@ -1581,6 +1596,7 @@ impl Cpu for Core {
         if request.instructions == Some(0) {
             return Ok(Exit::Stopped);
         }
+        self.sync_resident_ram()?;
         if request.until != self.run_until.get() {
             let address = request.until.unwrap_or(0);
             self.check(unsafe {
@@ -1608,7 +1624,8 @@ impl Cpu for Core {
             tracking.before_run(self)?;
         }
         self.callback_error.borrow_mut().take();
-        self.unmapped.set(None);
+        self.unmapped.last.set(None);
+        let _active = self.unmapped.enter(self);
         let status = unsafe {
             (self.api.uc_emu_start)(
                 self.raw,
@@ -1628,7 +1645,7 @@ impl Cpu for Core {
                 Ok(_) => format!("{message} at PC {:#x}", u32::from_le_bytes(pc)),
                 Err(_) => message,
             };
-            let message = match (status, self.unmapped.get()) {
+            let message = match (status, self.unmapped.last.get()) {
                 (6..=8, Some(address)) => format!("{message}, address {address:#x}"),
                 _ => message,
             };
@@ -2195,17 +2212,6 @@ unsafe extern "C" fn memory(
     }
 }
 unsafe fn memory_restart_boundary_noop(_: Access, _: u64, _: i32, _: i64, _: *mut c_void) {}
-unsafe extern "C" fn record_unmapped(
-    _raw: ffi::Engine,
-    _kind: i32,
-    address: u64,
-    _size: i32,
-    _value: i64,
-    data: *mut c_void,
-) -> bool {
-    unsafe { &*data.cast::<Cell<Option<u64>>>() }.set(Some(address));
-    false
-}
 unsafe extern "C" fn fault(
     raw: ffi::Engine,
     kind: i32,

@@ -35,6 +35,7 @@ export function createHomeState() {
     catalog,
     release: undefined as Release | undefined,
     cameras: supportedCameras(catalog),
+    catalogReady: false,
     savedCameras: [] as CameraRecord[],
     savedCamerasRead: false,
     activeCamera: undefined as CameraRecord | undefined,

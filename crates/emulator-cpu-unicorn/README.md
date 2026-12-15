@@ -29,8 +29,8 @@ installs a translation filter owns accounting explicitly.
 The exact accounting ring packs a 32-bit guest address and instruction count.
 Blocks outside that address range return to the owner's block hook rather than
 truncating their addresses; coarse accounting supports full 64-bit addresses.
-Opaque in-process snapshots work; durable AArch64 snapshot export and
-architectural interrupt delivery are still unsupported by this raw backend.
+The raw backend supports in-process and portable AArch64 snapshots. The
+A-profile board adapter handles architectural interrupt delivery.
 
 `cargo run --release -p fujimod-emulator-cpu-unicorn --example span -- INPUT.json`
 measures a caller-supplied AArch64 span from verified images and explicit startup

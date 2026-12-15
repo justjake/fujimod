@@ -13,9 +13,8 @@ export const FORMAT_STEPS: Record<System, string[]> = {
   ],
   Windows: [
     BACK_UP,
-    'Use a card of 32 GB or less; Windows formats larger cards as exFAT only.',
     'In File Explorer, right-click the SD card and choose Format.',
-    'Choose File system: FAT32, then Start.',
+    'Under File system, choose FAT32 and select Start. If FAT32 isn’t listed, cancel and use a FAT32 formatting tool or a 32 GB SD card.',
   ],
   Linux: [
     BACK_UP,

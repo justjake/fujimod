@@ -1,0 +1,31 @@
+[package]
+name = "fujimod-fuji-wireless"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Fujifilm Wi-Fi connections, camera state and PC AUTO SAVE imports"
+
+[lib]
+doctest = false
+
+[dependencies]
+fujimod-photo-metadata.workspace = true
+fujimod-ptp.workspace = true
+futures-lite.workspace = true
+futures-timer.workspace = true
+serde = { workspace = true, features = ["derive"] }
+
+[target.'cfg(any(unix, windows))'.dependencies]
+async-net = "2"
+serde_json.workspace = true
+sha2.workspace = true
+tempfile = "3"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[dev-dependencies]
+serde_json.workspace = true

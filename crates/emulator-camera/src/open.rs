@@ -29,6 +29,7 @@ use std::{
     collections::BTreeMap,
     fmt, fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 /// Largest instruction budget an open run may execute.
@@ -53,7 +54,7 @@ pub enum FirmwareInput {
 /// How a camera starts.
 #[derive(Clone, Debug)]
 pub enum Start {
-    /// The boot ROM with nothing held.
+    /// Start with nothing held, using the boot ROM when supplied.
     Rom,
     /// The boot ROM with a catalog power-on combination held: a name from the
     /// body's controls document such as `sd`, `firmware_update` or `service`.
@@ -446,7 +447,7 @@ pub struct Opened {
     /// Every file the request put on the first SD card.
     pub card_files: Vec<(String, Vec<u8>)>,
     /// The catalog resolution the camera was built from.
-    pub resolved: ResolvedConfiguration,
+    pub resolved: Arc<ResolvedConfiguration>,
     /// Whether the camera was restored from the boot cache instead of booted.
     pub cached: bool,
     /// The controls the start holds from power-on.
@@ -564,7 +565,7 @@ impl Opened {
 /// The controls a start holds from power-on, and what releasing them needs.
 #[derive(Clone)]
 pub struct BootHolds {
-    resolved: ResolvedConfiguration,
+    resolved: Arc<ResolvedConfiguration>,
     holds: Vec<fujimod_catalog_controls::BootHold>,
     ticks_per_second: u64,
 }
@@ -602,7 +603,11 @@ pub fn plan(library: &Library, request: &Request) -> Result<Plan, OpenError> {
              does not hold yet; name one in application_plan"
         )));
     }
-    let boot_rom = boot::boot_rom_use(&resolved).map_err(refuse)?;
+    let boot_rom = if path == StartupPath::Exr2 && matches!(request.start, Start::Held { .. }) {
+        BootRomUse::Required
+    } else {
+        boot::boot_rom_use(&resolved).map_err(refuse)?
+    };
     if boot_rom == BootRomUse::Required && resolved.reference.firmware.boot_rom.is_none() {
         return Err(refuse(format!(
             "firmware {firmware} starts from the boot ROM, and the catalog has no boot ROM identity for it"
@@ -813,7 +818,7 @@ pub fn open(library: &Library, state: &StateDir, request: Request) -> Result<Ope
     // lines to follow.
     let key = match request.cache {
         BootCache::Reuse if request.data_cache_checked.is_empty() => {
-            Some(crate::cache::Key::new(state, &request, &plan)?)
+            Some(crate::cache::Key::new(library, state, &request, &plan)?)
         }
         BootCache::Reuse | BootCache::Bypass => None,
     };
@@ -1061,6 +1066,12 @@ pub(crate) fn construct(
     if let Flash::Image(bytes) = &request.flash {
         flash::write(&mut camera.session, library.nand_boot(&firmware)?, bytes)?;
     }
+    if request.nand_image.is_some()
+        || request.kept.nand.is_some()
+        || matches!(request.flash, Flash::Image(_))
+    {
+        boot::reload_exr2_internal_flash_stage(&mut camera.session).map_err(refuse)?;
+    }
     if path == StartupPath::Exr2 {
         apply_card_contacts(&mut camera.session, &first)?;
     }
@@ -1075,8 +1086,9 @@ pub(crate) fn construct(
             Stage::BootRom,
         )?;
     }
+    let resolved = Arc::new(resolved);
     let holds = BootHolds {
-        resolved: resolved.clone(),
+        resolved: Arc::clone(&resolved),
         holds: boot_holds(&request.start, &resolved)?,
         ticks_per_second: camera.ticks_per_second,
     };

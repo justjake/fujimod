@@ -65,6 +65,17 @@ export function runtimeBundleFiles(manifest: unknown) {
   return [...new Set(files)];
 }
 
+/** The binary a flash-reader's metadata names; metadata-only readers have none. */
+export function flashReaderImage(document: unknown): string | null {
+  if (document === null || typeof document !== 'object')
+    throw Error('Flash reader metadata is not an object.');
+  const image: unknown = Reflect.get(document, 'image');
+  if (image === undefined || image === null) return null;
+  if (typeof image !== 'string' || !/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(image))
+    throw Error('Flash reader has an invalid image filename.');
+  return image;
+}
+
 export async function stageSite(inputs: SiteInputs, destination = 'public') {
   const catalog = validateCatalog(
     JSON.parse(await readFile(join(inputs.runtime, 'catalog.json'), 'utf8')) as Catalog,
@@ -161,6 +172,30 @@ export async function stageSite(inputs: SiteInputs, destination = 'public') {
       if (firmware.service_workflow !== path)
         throw Error(`Unexpected service workflow location: ${firmware.id}`);
       await copy(join(inputs.runtime, firmware.id, 'service-workflow.generated.json'), path);
+    }
+    for (const firmware of catalog.firmwares) {
+      if (!firmware.flash_reader) continue;
+      const path = `runtime/${firmware.id}/flash-reader.json`;
+      if (firmware.flash_reader !== path)
+        throw Error(`Unexpected flash reader location: ${firmware.id}`);
+      const directory = join(inputs.runtime, firmware.id);
+      const metadata = await readFile(join(directory, 'flash-reader.json'));
+      await put(metadata, path);
+      const document: unknown = JSON.parse(metadata.toString('utf8'));
+      const image = flashReaderImage(document);
+      if (!image) continue;
+      const bytes = await readFile(join(directory, image));
+      const payload: unknown = Reflect.get(document as object, 'payload');
+      const declared: unknown =
+        payload !== null && typeof payload === 'object'
+          ? Reflect.get(payload, 'sha256')
+          : undefined;
+      if (
+        typeof declared === 'string' &&
+        createHash('sha256').update(bytes).digest('hex') !== declared
+      )
+        throw Error(`Flash reader image differs from its declared hash: ${firmware.id}`);
+      await put(bytes, `runtime/${firmware.id}/${image}`);
     }
     const catalogBytes = Buffer.from(JSON.stringify(catalog));
     await writeFile(join(temporary, 'runtime/catalog.json'), catalogBytes);

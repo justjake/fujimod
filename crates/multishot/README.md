@@ -442,7 +442,7 @@ the decoded planes must agree with the camera's own JPEGs.
 - on one frame, 52 of 60 random single-bit flips in the stream were
   refused; the 8 that decoded changed 1 to 4 sites.
 
-## Limits and next steps
+## Limits
 
 - Lossy compressed RAFs are refused.
 - Sharpness weighting (`--sharpness`) is opt-in and measures block-scale
@@ -458,5 +458,8 @@ the decoded planes must agree with the camera's own JPEGs.
 - The exposure stage merges brackets of single frames from CFA; merging
   bursts per exposure step first (an image stage) and the focus stage are
   declared in `plan.rs` and not built.
+
+## Next
+
 - The tested brackets span only 2.67 EV and never clip; a wider bracket of a
   scene with clipped highlights is the next real test.

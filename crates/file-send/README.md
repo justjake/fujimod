@@ -68,7 +68,12 @@ snapshots. Each snapshot is an ordinary manifest/wants/chunks/committed round
 on the same data channel; the server offers the next one only when its scan sees
 a change.
 
-## Browser receivers
+## Share links
+
+Use the printed Dev Tools capability URL as the link argument to
+`fujimod-send receive` or `fujimod-send sync`.
+
+## Planned browser receivers
 
 The printed link is the existing Dev Tools capability URL. It is currently a
 rendezvous ticket for `fujimod-send sync`; a browser page that speaks these

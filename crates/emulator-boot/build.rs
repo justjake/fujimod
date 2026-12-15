@@ -1,4 +1,4 @@
-//! Bundle native XP5 startup facts alongside each firmware catalog record.
+//! Bundle XP5 startup facts alongside each firmware catalog record.
 use std::{env, fmt::Write, fs, path::Path};
 
 fn directories(path: &Path) -> Vec<std::path::PathBuf> {
@@ -21,9 +21,7 @@ fn include_from_checkout(path: &Path) -> String {
 }
 
 fn main() {
-    if env::var_os("CARGO_FEATURE_XP5_STARTUP").is_none()
-        || env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32")
-    {
+    if env::var_os("CARGO_FEATURE_XP5_LOADER").is_none() {
         return;
     }
     let catalog = Path::new("../../catalog/firmware");

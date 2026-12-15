@@ -1,22 +1,15 @@
 //! A PC on the virtual network that registers the station camera for PC
 //! AUTO SAVE and accepts its imports.
 //!
-//! The camera broadcasts `DISCOVER` on UDP 51542 (register) or 51541
-//! (import). The PC answers by connecting to the camera's TCP 51540 and
-//! sending `NOTIFY`; the camera then connects to the PC's 51542 or 51541
-//! and sends `REGISTER` or `IMPORT`, which the PC acknowledges the way
-//! Fujifilm's importer does. The PC is the network's configured host
-//! address. It consumes only the camera's frames, never camera state.
+//! The messages are `fujimod_fuji_wireless::discovery`'s; this module carries
+//! them over the virtual network's frames. The PC is the network's configured
+//! host address. It consumes only the camera's frames, never camera state.
 use crate::phone_tcp::{BridgeOptions, Connection, Endpoints, Listener};
 use crate::virtual_network::{ipv4, ipv4_frame};
+use fujimod_fuji_wireless::discovery::{Discover, NOTIFY_PORT, Purpose, Request, complete};
 use serde::{Deserialize, Serialize};
 use smoltcp::wire::{IpProtocol, TcpPacket, TcpSeqNumber};
 
-/// UDP ports the camera's DISCOVER reaches, and the PC's TCP servers on them.
-pub const REGISTER_PORT: u16 = 51542;
-pub const IMPORT_PORT: u16 = 51541;
-/// The camera's TCP port that takes NOTIFY.
-const NOTIFY_PORT: u16 = 51540;
 /// The PC's local port for its NOTIFY connections.
 const NOTIFY_LOCAL_PORT: u16 = 50000;
 /// The PC's first local port for bridged connections.
@@ -101,16 +94,20 @@ impl Pc {
         })
     }
 
-    /// A UDP datagram the camera sent to a PC port: on DISCOVER, the PC
-    /// connects to the camera's NOTIFY port.
+    /// A UDP datagram the camera sent to the PC's `port`: on a DISCOVER for
+    /// this PC, the PC connects to the camera's NOTIFY port.
     pub fn datagram(
         &mut self,
         options: &PcOptions,
         pc: ([u8; 6], [u8; 4]),
         camera: ([u8; 6], [u8; 4]),
+        port: u16,
         payload: &[u8],
     ) -> Vec<Vec<u8>> {
-        if !payload.starts_with(b"DISCOVER") {
+        let Ok(discover) = Discover::parse(port, payload) else {
+            return Vec::new();
+        };
+        if !discover.is_for(&options.name) {
             return Vec::new();
         }
         self.discovers += 1;
@@ -122,18 +119,9 @@ impl Pc {
             host_mac: camera.0,
             host: camera.1,
         };
-        let notify = format!(
-            "NOTIFY * HTTP/1.1\r\nHOST: {}.{}.{}.{}:{NOTIFY_PORT}\r\nIMPORTER: {}\r\n",
-            camera.1[0], camera.1[1], camera.1[2], camera.1[3], options.name
-        );
+        let notify = discover.notify(&options.name);
         let local_port = NOTIFY_LOCAL_PORT.wrapping_add(self.notifies.len() as u16);
-        let (connection, syn) = Connection::open(
-            endpoints,
-            NOTIFY_PORT,
-            local_port,
-            notify.into_bytes(),
-            None,
-        );
+        let (connection, syn) = Connection::open(endpoints, NOTIFY_PORT, local_port, notify, None);
         self.notifies.push(connection);
         self.pending.push((None, syn));
         Vec::new()
@@ -215,9 +203,7 @@ impl Pc {
             return Some(replies);
         }
         let port = tcp.dst_port();
-        if port != REGISTER_PORT && port != IMPORT_PORT {
-            return None;
-        }
+        Purpose::from_port(port)?;
         let index = self.servers.iter().position(|server| {
             server.camera == camera.1 && server.camera_port == tcp.src_port() && server.port == port
         });
@@ -256,24 +242,20 @@ impl Pc {
             }
             replies.push(server_segment(pc, camera, server, Flags::ACK, &[]));
         }
-        // The camera's requests end after their last header line, without
-        // a blank line; the importer answers a request of whole lines.
-        if !server.answered && !server.request.is_empty() && server.request.ends_with(b"\r\n") {
+        if !server.answered && complete(&server.request) {
             server.answered = true;
             let request = String::from_utf8_lossy(&server.request).into_owned();
-            let line = request.lines().next().unwrap_or_default().to_owned();
-            let answer: &[u8] = if line.starts_with("REGISTER") {
-                b"HTTP/1.1 200 OK\r\nFOLDER: guest\r\nServiceName: PCAUTOSAVE/1.0\r\n"
-            } else {
-                b"HTTP/1.1 200 OK\r\n"
-            };
-            replies.push(server_segment(pc, camera, server, Flags::ACK_PSH, answer));
-            server.next = server.next.wrapping_add(answer.len() as u32);
-            // The importer closes the connection once it has answered.
+            // A request the PC cannot read gets no answer; the PC closes.
+            if let Ok(request) = Request::parse(&server.request) {
+                let answer = request.answer();
+                replies.push(server_segment(pc, camera, server, Flags::ACK_PSH, answer));
+                server.next = server.next.wrapping_add(answer.len() as u32);
+            }
             replies.push(server_segment(pc, camera, server, Flags::ACK_FIN, &[]));
             server.next = server.next.wrapping_add(1);
             if self.requests.len() < REQUESTS_KEPT {
-                self.requests.push(line);
+                self.requests
+                    .push(request.lines().next().unwrap_or_default().to_owned());
             }
         }
         Some(replies)

@@ -1,0 +1,68 @@
+.camera-drawing {
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  fill: #010101;
+  stroke: #c7c7cc;
+  stroke-width: 0.78;
+}
+.camera-drawing .out {
+  stroke: #ddd;
+  stroke-width: 0.98;
+}
+.camera-drawing .mid {
+  stroke: #a7a7ac;
+  stroke-width: 0.7;
+}
+.camera-drawing .shade {
+  stroke: #606065;
+  stroke-width: 0.63;
+}
+.camera-drawing .thin {
+  stroke: #85858a;
+  stroke-width: 0.44;
+}
+.camera-drawing .light {
+  stroke: #e3e3e7;
+  stroke-width: 0.6;
+}
+.camera-drawing .solid {
+  fill: #d1d1d6;
+  stroke: none;
+}
+.camera-drawing .dot {
+  fill: #959599;
+  stroke: none;
+}
+.camera-drawing .ink {
+  fill: none;
+}
+.camera-drawing .fine {
+  stroke: #87878d;
+  stroke-width: 0.36;
+  fill: none;
+}
+.camera-drawing .halo {
+  display: none;
+}
+.camera-drawing text {
+  font-family: Arial, Helvetica, sans-serif;
+  fill: #eee;
+  stroke: none;
+  font-weight: 600;
+  letter-spacing: 0.14px;
+  text-anchor: middle;
+}
+.camera-drawing [data-active] :is(path, rect, circle, ellipse, polygon):not(.solid, .dot) {
+  stroke: var(--red, #ff453a);
+}
+.camera-drawing [data-active] :is(.mid, .out, .need, .light, .shade):not(.ink) {
+  fill: #640e0a;
+}
+.camera-drawing [data-active] :is(.dot, .solid) {
+  fill: var(--red, #ff453a);
+}
+.camera-drawing [data-active] > .halo {
+  display: block;
+  pointer-events: none;
+  stroke-width: 0.85;
+}

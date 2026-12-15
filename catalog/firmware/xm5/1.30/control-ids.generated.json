@@ -1694,7 +1694,8 @@
       "event": 51,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "connection",
+        "connection_id": "lens-detect"
       },
       "scanner": {
         "index": 0,
@@ -1732,7 +1733,8 @@
       "event": 15,
       "debug_key": "CARD",
       "target": {
-        "kind": "unclaimed"
+        "kind": "connection",
+        "connection_id": "sd-card-detect"
       },
       "scanner": {
         "index": 2,
@@ -2076,7 +2078,8 @@
       "event": 20540,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "film_simulation_dial"
       },
       "scanner": {
         "index": 20,
@@ -2095,7 +2098,8 @@
       "event": 20551,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "film_simulation_dial"
       },
       "scanner": {
         "index": 21,
@@ -2114,7 +2118,8 @@
       "event": 20550,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "film_simulation_dial"
       },
       "scanner": {
         "index": 22,
@@ -2133,7 +2138,8 @@
       "event": 20549,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "film_simulation_dial"
       },
       "scanner": {
         "index": 23,
@@ -2152,7 +2158,8 @@
       "event": 20548,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "film_simulation_dial"
       },
       "scanner": {
         "index": 24,
@@ -2171,7 +2178,8 @@
       "event": 20547,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "film_simulation_dial"
       },
       "scanner": {
         "index": 25,
@@ -2190,7 +2198,8 @@
       "event": 20546,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "film_simulation_dial"
       },
       "scanner": {
         "index": 26,
@@ -2209,7 +2218,8 @@
       "event": 20545,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "film_simulation_dial"
       },
       "scanner": {
         "index": 27,
@@ -2228,7 +2238,8 @@
       "event": 20544,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "film_simulation_dial"
       },
       "scanner": {
         "index": 28,
@@ -2247,7 +2258,8 @@
       "event": 20543,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "film_simulation_dial"
       },
       "scanner": {
         "index": 29,
@@ -2266,7 +2278,8 @@
       "event": 20542,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "film_simulation_dial"
       },
       "scanner": {
         "index": 30,
@@ -2285,7 +2298,8 @@
       "event": 20541,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "film_simulation_dial"
       },
       "scanner": {
         "index": 31,
@@ -2532,7 +2546,8 @@
       "event": 98,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "movie_recording_button"
       },
       "scanner": {
         "index": 44,
@@ -2571,7 +2586,8 @@
       "event": 69,
       "debug_key": "CMD2_PUSH",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "front_command_dial"
       },
       "scanner": {
         "index": 46,
@@ -2650,7 +2666,8 @@
       "event": 68,
       "debug_key": "8DIR_PUSH",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "focus_stick"
       },
       "scanner": {
         "index": 50,

@@ -50,6 +50,7 @@ export function startHome(
     lcd: HTMLCanvasElement;
   },
   library: FirmwareLibrary,
+  model?: string,
 ) {
   performance.mark('camera-module-ready');
   let catalog: Catalog = state.catalog,
@@ -462,8 +463,8 @@ export function startHome(
         reconcile(records, 'id')(s.savedCameras);
       });
   }
-  /** Download the camera's official firmware, then resume or create its Fujimod camera. */
-  async function launch(firmware: Firmware) {
+  /** Download the camera's official firmware, then resume or create the matching camera. */
+  async function launch(firmware: Firmware, enabled: boolean) {
     manualSelection = true;
     if (state.cameraBusy) return;
     setState((s) => {
@@ -488,11 +489,11 @@ export function startHome(
       );
       progress('Downloading firmware…', undefined, [download(firmware.bytes)]);
       if (current !== generation) return;
-      const camera = latestCamera(await cameras.list(), entry.sha256, true);
+      const camera = latestCamera(await cameras.list(), entry.sha256, enabled);
       // One read from storage: the camera takes these bytes, the File keeps a copy for restarts.
       const bytes = await cameras.firmwareBytes(entry.sha256);
       const read = async () => new File([await cameras.firmware(entry.sha256)], entry.fileName);
-      await processFile(new File([bytes], entry.fileName), false, bytes, read, camera, true);
+      await processFile(new File([bytes], entry.fileName), false, bytes, read, camera, enabled);
     } catch (error) {
       if (current === generation) {
         ++generation;
@@ -568,11 +569,23 @@ export function startHome(
         build = release.release;
       }
       const loadedCameras = supportedCameras(catalog, release);
+      // A release patch alone doesn't give an emulator adapter SD card boot support.
+      if (model)
+        for (const camera of loadedCameras) {
+          const { firmware } = camera;
+          if (!camera.mod || !camera.emu || firmware.model !== model) continue;
+          const device =
+            firmware.device ?? (firmware.body ? await loadDevice(firmware.body) : undefined);
+          camera.mod = !!device && 'sdCardBoot' in device && !!device.sdCardBoot;
+        }
+      if (disposed) return;
       if (JSON.stringify(loadedCameras) !== JSON.stringify(state.cameras))
         setState((s) => {
           s.cameras = loadedCameras;
         });
-      const cameras = supportedCameras(catalog, release);
+      setState((s) => {
+        s.catalogReady = true;
+      });
       performance.mark('camera-catalog-ready');
       // A configured development DAT must not create a camera on page load.
       // Only an explicit replay URL starts firmware without a user selection.
@@ -583,7 +596,9 @@ export function startHome(
               () => cachedFetch(replayScenario!.firmwarePath),
             )
           : undefined;
-      const first = cameras.find((camera) => camera.firmware.model_asset);
+      const first = loadedCameras.find(
+        (camera) => (!model || camera.firmware.model === model) && camera.firmware.model_asset,
+      );
       if (first?.firmware.model_asset) {
         const device = await loadDevice(first.firmware.model_asset);
         if (device)

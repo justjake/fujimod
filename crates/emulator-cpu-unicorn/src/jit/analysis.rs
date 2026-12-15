@@ -44,7 +44,11 @@ fn effects(operation: &Operation) -> Result<Effects, String> {
         Operation::HostMemory { op, data, base, .. } => {
             e.reads.insert(*base);
             match op {
-                HostMemory::Load32 | HostMemory::Load8Unsigned => e.writes.insert(*data),
+                HostMemory::Load32
+                | HostMemory::Load8Unsigned
+                | HostMemory::Load8Signed
+                | HostMemory::Load16Unsigned
+                | HostMemory::Load16Signed => e.writes.insert(*data),
                 HostMemory::Store32 | HostMemory::Store16 | HostMemory::Store8 => {
                     e.reads.insert(*data)
                 }
@@ -64,6 +68,7 @@ fn effects(operation: &Operation) -> Result<Effects, String> {
             }
             e.writes.insert(*dst);
         }
+        Operation::Debit { base, .. } | Operation::Retire { base, .. } => e.reads.insert(*base),
         Operation::BranchIf { lhs, rhs, .. } => {
             e.reads.insert(*lhs);
             e.reads.value(*rhs);
@@ -116,7 +121,13 @@ fn effects(operation: &Operation) -> Result<Effects, String> {
             address,
             ..
         } => {
-            e.reads.insert(*address);
+            match address {
+                Data::Word(low) => e.reads.insert(*low),
+                Data::Double([low, high]) => {
+                    e.reads.insert(*low);
+                    e.reads.insert(*high);
+                }
+            }
             let registers = match data {
                 Data::Word(r) => &[*r][..],
                 Data::Double(pair) => &pair[..],
@@ -194,6 +205,9 @@ impl PreparedBlock {
             modified.0 |= effects(&instruction.operation)?.writes.0;
             match instruction.operation {
                 Operation::Branch { target: address }
+                | Operation::Debit {
+                    target: address, ..
+                }
                 | Operation::BranchIf {
                     target: address, ..
                 }
@@ -205,6 +219,7 @@ impl PreparedBlock {
             if matches!(
                 instruction.operation,
                 Operation::Branch { .. }
+                    | Operation::Debit { .. }
                     | Operation::BranchIf { .. }
                     | Operation::BranchIfDouble { .. }
                     | Operation::Exit { .. }
@@ -247,12 +262,25 @@ impl PreparedBlock {
             let mut successors = Vec::new();
             match *last {
                 Operation::Branch { target: address }
+                | Operation::Debit {
+                    target: address, ..
+                }
                 | Operation::BranchIf {
                     target: address, ..
                 }
                 | Operation::BranchIfDouble {
                     target: address, ..
                 } => successors.push(owner[target(address)?]),
+                // A direct TCI link resets to the first instruction after its
+                // aligned displacement. Keep that path in the same function.
+                Operation::Goto { link }
+                    if instructions.get(end).is_some_and(|next| {
+                        link.checked_add(4) == Some(next.address)
+                            && instructions[end - 1].next == next.address
+                    }) =>
+                {
+                    successors.push(owner[end])
+                }
                 _ => {}
             }
             if !matches!(
@@ -271,20 +299,21 @@ impl PreparedBlock {
             }
             block.successors = successors;
         }
-        // Backward liveness includes the existing goto publication contract:
-        // every possibly modified bank register must have a valid value there,
-        // even on a path that skipped its write. Exit tokens do not publish it.
+        // A link with a decoded reset path uses its successor's live set.
+        // Only open-ended gotos return to arbitrary bytecode, so retain the
+        // full bank there, including writes skipped on a conditional path.
         let mut queue: VecDeque<_> = (0..blocks.len()).rev().collect();
         let mut queued = vec![true; blocks.len()];
         while let Some(index) = queue.pop_front() {
             queued[index] = false;
             let block = &blocks[index];
             let last = &instructions[block.instructions.end - 1].operation;
-            let mut live_out = if matches!(last, Operation::Goto { .. }) {
-                modified.0
-            } else {
-                0
-            };
+            let mut live_out =
+                if matches!(last, Operation::Goto { .. }) && block.successors.is_empty() {
+                    modified.0
+                } else {
+                    0
+                };
             for successor in &block.successors {
                 live_out |= blocks[*successor].live_in.0;
             }

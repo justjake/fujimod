@@ -749,6 +749,7 @@ fn block_register_layouts(
             | BlockDevice::GicV3 { .. }
             | BlockDevice::StillEngine { .. }
             | BlockDevice::FilterEngine { .. }
+            | BlockDevice::KbEngine { .. }
             | BlockDevice::Dsp { .. }
             | BlockDevice::CountdownTimer { .. }
             | BlockDevice::ControlGroup { .. }

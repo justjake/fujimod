@@ -466,7 +466,26 @@ impl Catalog {
                 continue;
             }
             let high = crate::spi_selection::fixed_spi_level(pin)?;
-            if let Some(power) = pin.get("power_registers") {
+            if let Some(link) = pin.get("stabilizer_link") {
+                if pin.get("power_registers").is_some()
+                    || pin.get("power_checksum_registers").is_some()
+                {
+                    return Err("XP4 SPI port selects both power and stabilizer peers".into());
+                }
+                let mut peer = link
+                    .as_object()
+                    .ok_or("invalid XP4 stabilizer link")?
+                    .clone();
+                peer.remove("basis");
+                peer.insert("base".into(), json!(block.base()));
+                peer.insert("idle".into(), json!(high));
+                if out
+                    .insert("stabilizer_link".into(), Value::Object(peer))
+                    .is_some()
+                {
+                    return Err("XP4 board selects more than one stabilizer link".into());
+                }
+            } else if let Some(power) = pin.get("power_registers") {
                 let cs = &power["chip_select"];
                 out.insert(
                     "power_spi".into(),
@@ -502,6 +521,9 @@ impl Catalog {
                         power["retained_registers"]
                     ]),
                 );
+                if let Some(masks) = power.get("input_masks") {
+                    out.insert("checksum_power_inputs".into(), masks.clone());
+                }
                 if let Some(alarm) = power.get("alarm") {
                     out.insert(
                         "checksum_power_alarm".into(),
@@ -631,6 +653,9 @@ impl Catalog {
                         more.len()
                     ));
                 }
+            }
+            if let Some(line) = command.interrupt(Some("unit-complete")) {
+                out.insert("imaging_unit_irq".into(), json!(line));
             }
         }
         let usb_input = &board["usb_input"];
@@ -1378,6 +1403,43 @@ mod tests {
     }
 
     #[test]
+    fn xt4_spi2_drives_the_stabilizer_instead_of_a_fixed_input() {
+        // In the X-T4 2.12 shooting display a fixed low SPI2 input produces
+        // the power-cycle warning and blocks MENU/OK.
+        let resolved = ResolvedConfiguration::bundled("xt4-212").unwrap();
+        let mut catalog = Catalog::new(&resolved).unwrap();
+        let fields = catalog.body_fields().unwrap();
+        let link: fujimod_emulator_xp4_io::stabilizer_link::Config =
+            serde_json::from_value(fields["stabilizer_link"].clone()).unwrap();
+        assert_eq!(link.base, 0xfff3_4000);
+        assert!(!link.idle);
+        assert_eq!(link.boot_ticks, 540_000);
+        assert_eq!((link.ready.port, link.ready.pin), (0, 4));
+        assert!(
+            fields["spi_inputs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|pin| pin[0] != link.base)
+        );
+        assert!(!xt3().body_fields().unwrap().contains_key("stabilizer_link"));
+
+        let ports = &mut catalog.board["spi_inputs"];
+        ports["3"]["stabilizer_link"] = ports["2"]["stabilizer_link"].clone();
+        let error = catalog.body_fields().unwrap_err();
+        assert!(error.contains("more than one stabilizer"));
+
+        let ports = &mut catalog.board["spi_inputs"];
+        ports["3"]
+            .as_object_mut()
+            .unwrap()
+            .remove("stabilizer_link");
+        ports["2"]["power_registers"] = json!({});
+        let error = catalog.body_fields().unwrap_err();
+        assert!(error.contains("both power and stabilizer"));
+    }
+
+    #[test]
     fn selected_unknown_spi_keeps_other_bundled_xt3_inputs() {
         let mut resolved = ResolvedConfiguration::bundled("xt3-511").unwrap();
         let before = Catalog::new(&resolved).unwrap().body_fields().unwrap();
@@ -1445,32 +1507,42 @@ mod tests {
     }
 
     #[test]
-    fn native_board_uses_declared_shutter_and_touch_bus() {
+    fn native_board_uses_declared_shutter_battery_and_touch_buses() {
         let mut catalog = xt3();
         let xt2 = ResolvedConfiguration::bundled("xt2-441").unwrap();
         catalog.board["shutter"] =
             serde_json::to_value(xt2.hardware_inputs().unwrap().shutter.as_ref().unwrap()).unwrap();
         let fields = catalog.body_fields().unwrap();
         assert_eq!(fields["xpp_shutter"]["sensors"], json!([[0, 3], [10, 2]]));
-        assert_eq!(fields["byte_i2c"][0]["base"], json!(0xfff3_f000u64));
-        assert_eq!(fields["byte_i2c"][0]["peer"]["Touch"]["address"], json!(85));
+        let buses = fields["byte_i2c"].as_array().unwrap();
+        assert_eq!(buses.len(), 2);
+        let gauge = &buses[0];
+        assert_eq!(gauge["base"], json!(0xfff3_e000u64));
+        assert_eq!(gauge["irq"], json!(66));
+        assert_eq!(gauge["peer"]["Register"]["address"], json!(0x36));
+        assert_eq!(gauge["peer"]["Register"]["registers"]["4"], json!(0x60));
+        assert_eq!(gauge["peer"]["Register"]["registers"]["5"], json!(0));
+        assert_eq!(buses[1]["base"], json!(0xfff3_f000u64));
+        assert_eq!(buses[1]["peer"]["Touch"]["address"], json!(85));
+        assert!(catalog.builds(catalog.block("byte-i2c-1").unwrap()));
         assert!(catalog.builds(catalog.block("byte-i2c-2").unwrap()));
-        assert_eq!(fields["byte_i2c"].as_array().unwrap().len(), 1);
     }
 
     #[test]
     fn byte_i2c_channel_one_without_a_bus_keeps_register_storage() {
-        // X-T3 5.11 and X-E4 2.01 boot write 0xfff3e018 and declare no bus 1.
-        let held = |id: &str| {
-            let catalog = Catalog::new(&ResolvedConfiguration::bundled(id).unwrap()).unwrap();
+        // X-E4 2.01 boot writes 0xfff3e018 without declaring a bus 1.
+        let held = |catalog: &Catalog| {
             catalog
                 .register_storage()
                 .unwrap()
                 .iter()
                 .any(|&(lo, hi)| lo <= 0xfff3_e018 && hi >= 0xfff3_e01c)
         };
-        assert!(held("xt3-511"));
-        assert!(!held("xs10-311"));
+        let xe4 = ResolvedConfiguration::from_records("xe4-201").unwrap();
+        assert!(held(&Catalog::new(&xe4).unwrap()));
+        assert!(!held(&xt3()));
+        let xs10 = ResolvedConfiguration::bundled("xs10-311").unwrap();
+        assert!(!held(&Catalog::new(&xs10).unwrap()));
     }
 
     #[test]
@@ -1968,5 +2040,28 @@ mod tests {
         let mut invalid = config;
         invalid.retained_commit_group = Some(vec![31, 32, 33, 99]);
         assert!(make(invalid).is_err());
+    }
+
+    #[test]
+    fn gfx100s_reset_inputs_compile_into_valid_xp4_definition() {
+        let resolved = ResolvedConfiguration::bundled("gfx100s-213-cpu-entry").unwrap();
+        let cores = resolved.reference.soc.processors.len();
+        let registers = vec![vec![(fujimod_emulator_cpu::Register::Pc, 0x40000)]; cores];
+        // The production compiler owns the definition-only fields (`boot_sram`
+        // -> `memory_regions`, `discovery`, the imaging scene text) and the
+        // caller-side registers. Parse its unmodified output.
+        let compiled = definition(&resolved, registers, &[]).expect("definition compiles");
+        let parsed: crate::Definition =
+            serde_json::from_value(compiled).expect("definition parses");
+        assert_eq!(parsed.ram_size, 2_147_483_648);
+        assert!(parsed.sensor_single_read_descriptor);
+        assert_eq!(parsed.gpio_pad_readback.unwrap()[10], 272);
+        assert_eq!(parsed.xp4_dotlcd.unwrap().transfer_bytes, 19488);
+        assert_eq!(parsed.unknown_spi_inputs, vec![0xfff3_5000]);
+        let (_, _, _, _, _, _, _, rtc, _) = parsed.checksum_power_spi.unwrap();
+        assert_eq!(
+            rtc.unwrap().retained_commit_group.unwrap(),
+            vec![31, 32, 33, 34]
+        );
     }
 }

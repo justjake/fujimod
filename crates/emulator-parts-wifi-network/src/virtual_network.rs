@@ -5,6 +5,7 @@
 //! loopback port. Ethernet frames are consumed from the chip's data FIFO and
 //! produced for its receive FIFO. Packet headers and checksums use smoltcp's
 //! wire layer; the server state is our own and serializes with the device.
+use fujimod_fuji_wireless::discovery::Purpose;
 use serde::{Deserialize, Serialize};
 use smoltcp::wire::{
     DhcpMessageType, DhcpPacket, DhcpRepr, EthernetAddress, EthernetFrame, IpAddress, IpProtocol,
@@ -483,13 +484,16 @@ impl Network {
             return self.receive_ntp(ap, ntp, source, destination, source_port, payload, now_ms);
         }
         if let Some(options) = &ap.pc
-            && (destination_port == crate::pc::REGISTER_PORT
-                || destination_port == crate::pc::IMPORT_PORT)
+            && Purpose::from_port(destination_port).is_some()
         {
             let camera = (self.guest_mac.unwrap_or([0xff; 6]), source);
-            return self
-                .pc
-                .datagram(options, (options.mac, ap.host), camera, payload);
+            return self.pc.datagram(
+                options,
+                (options.mac, ap.host),
+                camera,
+                destination_port,
+                payload,
+            );
         }
         Vec::new()
     }
@@ -1615,6 +1619,30 @@ mod tests {
             network.fingerprint()["pc"]["requests"],
             serde_json::json!(["REGISTER * HTTP/1.1"])
         );
+    }
+
+    #[test]
+    fn pc_ignores_an_import_discover_for_another_pc() {
+        let mut ap = ap();
+        ap.pc = Some(crate::pc::PcOptions {
+            name: "FUJIMOD-PC".into(),
+            mac: [2, 0x50, 0x43, 0, 0, 2],
+            bridge: Vec::new(),
+        });
+        let mut network = Network::default();
+        let discover = b"DISCOVER OTHER-PC HTTP/1.1\r\nMX:3\r\nHOST:192.168.4.255:$\r\nDSCADDR:192.168.4.100\r\nSERVICE:PCAUTOSAVE/1.0\r\n";
+        let datagram = udp_frame(
+            &[0xff; 6],
+            &[2, 0, 0, 0, 0, 2],
+            [192, 168, 4, 100],
+            [192, 168, 4, 255],
+            52491,
+            51541,
+            discover,
+        );
+        assert!(network.receive(&ap, &datagram, 0).is_empty());
+        assert!(network.poll(&ap, 1000).is_empty());
+        assert_eq!(network.fingerprint()["pc"]["discovers"], 0);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Continuous integration
 
-[CI](.github/workflows/ci.yml) runs on every push to `main` and can also be started by
+Each push to `main` requests [CI](.github/workflows/ci.yml). You can also start it by
 hand. It shares its [checks](.github/workflows/checks.yml) with
 [PR CI](.github/workflows/pr-ci.yml). Its jobs check Python, JavaScript/TypeScript and Rust
 independently and run the native and browser suites. The Rust tests build once
@@ -19,9 +19,9 @@ PR CI tests a pull request into `main` on request:
 | A push to a ready pull request                         | Starts nothing; the new commit waits for `ci:run`                          |
 
 Each run tests the pull request merged into the current `main`, so a branch
-behind `main` needs no rebase to be tested as it would land. GitHub refreshes its
-merge (`refs/pull/N/merge`) only when asked, so PR CI's first job asks and waits
-for a merge onto `main`'s head; a pull request with conflicts fails there. The result is the
+behind `main` is tested as it would land. The first job checks for conflicts
+by merging the pull request head with the fetched `main` head. Each check
+job repeats the merge with those two commits. The result is the
 `CI required` commit status on the pull request's head:
 pending while untested or running, then passed or failed, linked to the run.
 There is no per-author run limit: runs use GitHub's hosted runners, which cost
@@ -63,17 +63,29 @@ Three workflows keep a pull request's code away from write access:
 A pull request can change its own checks, so a reviewer reads workflow changes
 before approving.
 
-Every run restores caches and saves its own: Rust compiles through sccache, downloaded
-crates, mise tools, and uv and pnpm packages keyed on their lockfiles. GitHub
+## Compiler cache
+
+Each build runs sccache with a 1 GiB local disk cache. Linux x64 builds restore
+one archive keyed on `Cargo.lock` and `mise.toml`. An older archive can seed a
+new key because sccache checks each compilation's inputs locally. Only the
+Rust test build on `main` saves a missing archive. Other platforms start with
+an empty disk cache. A cold build can finish without the compiler cache.
+
+This keeps per-compilation requests off GitHub's cache service. Downloaded
+crates, mise tools, and uv and pnpm packages have separate caches. GitHub
 evicts the least recently used entries beyond the repository's 10 GB.
-Runs share only the Rust test archive between their own jobs, kept for a day.
+The Rust test archive is a separate artifact shared within a run for one day.
 
 ## Main branch packages
 
-A passing main run publishes an exact-revision GitHub prerelease tagged
-`build-<full Git commit>`. One main run runs at a time, including its publish
-step. Linux ARM64, Linux x86-64 and macOS ARM64 build in parallel. A manual
-CI run on a topic branch rehearses the package builds with read-only access.
+A build of `main` runs to completion, including publication if all checks pass.
+While it runs, GitHub keeps one waiting run for `main`. A new request replaces
+the waiting run, so intermediate commits may have no package.
+
+Each successful run on `main` publishes a GitHub prerelease tagged
+`build-<full Git commit>` for the revision it tested. Linux ARM64, Linux x86-64
+and macOS ARM64 build in parallel. Manual rehearsals on topic branches have
+separate queues per branch and read-only access.
 
 Each release includes a native Python wheel and CLI archive for each host,
 one JavaScript package with its WebAssembly runtimes, and
@@ -86,6 +98,41 @@ The publisher verifies every uploaded digest before exposing the draft.
 Rerunning a published commit checks the existing release. GitHub Actions
 artifacts used to transfer files between jobs expire after three days.
 The public release assets remain addressable by their commit.
+
+## Firmware for emulator tests
+
+Emulator integration tests read firmware from a library named by
+`FUJIMOD_FIRMWARE_LIBRARY` and return early without one. CI runs them with a
+library holding X70 1.10 and X100T 1.11.
+
+- `configurations/firmware-downloads.json` maps each firmware id to a public
+  download link for its update file. The web app and the fetch command both
+  read it; the catalog record's update size and SHA-256 check what arrives.
+- `fujimod-emulator firmware fetch --library DIR ID...` downloads each update,
+  checks it against the catalog and writes it with its source record
+  (`firmware/<model>/<version>/firmware.json`). A firmware already present and
+  matching is left alone. `mise run firmware-fetch` fetches CI's set into
+  `target/ci-firmware`.
+- The library holds no boot ROM: a boot ROM is read from a camera, never
+  downloaded. The public-update tests verify both updates and build their
+  EXR II SD-boot inputs. Tests that start an EXR II camera need an owner-supplied
+  ROM and skip with the CI library.
+
+Each Rust test shard restores the shared firmware cache directly. A missing
+cache result can mean GitHub throttled the request, even when the restore
+step succeeded. Shards retry twice with staggered delays, then fail if the
+library is unavailable. They can reuse an older catalog's library when the
+update hashes still match. Neither PR nor main CI contacts the firmware mirror.
+
+### Recover a missing firmware cache
+
+If GitHub is throttling restores, rerun the failed jobs after it recovers.
+If the cache was evicted, run [Populate firmware cache](.github/workflows/firmware-cache.yml)
+on `main` from Actions, then rerun the failed jobs. This manual workflow checks
+GitHub's cache inventory before fetching the two updates, verifies them and
+checks that the saved entry is visible. An inventory error stops the workflow
+before any download. For a corrupt entry, inspect the failed checksum and
+remove the affected cache entry before repopulating it.
 
 ## Planned structure
 

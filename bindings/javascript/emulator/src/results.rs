@@ -49,6 +49,7 @@ pub struct SessionState {
     pub input_queue: Option<QueueState>,
     pub card: CardState,
     pub powered_on: bool,
+    pub powered_off: bool,
 }
 /// Portable committed storage of an owned camera.
 #[derive(Serialize, Tsify)]

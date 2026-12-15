@@ -334,11 +334,15 @@ struct State {
     aperture_ring_changed: bool,
     reported_focus: Option<i16>,
     logged: BTreeSet<u32>,
+    /// Off the mount: the body's clocks reach no lens and read the idle line.
+    #[serde(default)]
+    detached: bool,
 }
 
 struct Unit {
     spec: Spec,
     timing: Timing,
+    aperture_state: ApertureStateLayout,
     ticks_per_second: u64,
     discovery: bool,
     state: State,
@@ -349,6 +353,7 @@ impl Unit {
     fn new(
         spec: Spec,
         timing: Timing,
+        aperture_state: ApertureStateLayout,
         ticks_per_second: u64,
         discovery: bool,
     ) -> Result<Self, String> {
@@ -367,6 +372,7 @@ impl Unit {
         Ok(Self {
             spec,
             timing,
+            aperture_state,
             ticks_per_second,
             discovery,
             state,
@@ -398,6 +404,7 @@ impl Unit {
             aperture_ring_changed: changed,
             reported_focus: None,
             logged,
+            detached: false,
         }
     }
     fn axis(&self, focus: bool) -> Axis {
@@ -568,9 +575,11 @@ impl Unit {
                 position as u16
             }
             APERTURE_STATE => {
-                // The stop index shares APERTURE_DRIVE's low six fraction bits;
-                // stock compares the state it reads back with the target it set.
-                (self.aperture_position(now) as u16 & 0x3f) << 6
+                let index = self.aperture_position(now) as u16 & 0x3f;
+                match self.aperture_state {
+                    ApertureStateLayout::DriveField => index << 6,
+                    ApertureStateLayout::StopByte => index << 8,
+                }
             }
             ZOOM_STATE => 0,
             STATUS => {
@@ -894,25 +903,67 @@ const EVENT_REPLY_OVERFLOW: u32 = 0x1_0004;
 const EVENT_FIRST_FOCUS: u32 = 0x1_0006;
 const EVENT_FIRST_APERTURE: u32 = 0x1_0007;
 
+/// Where an APERTURE_STATE reply carries the iris stop index. The lens answers
+/// the same request on every body; which layout a body's firmware decodes is
+/// the host's declaration, because the body-side setting that selects it on a
+/// real lens is not located.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ApertureStateLayout {
+    /// The index in APERTURE_DRIVE's six-bit field (bit 6). The X-E2 4.11
+    /// compares the state it reads with the drive target it set.
+    DriveField,
+    /// The index in the high byte, a fraction in the low byte. X-M5 1.30
+    /// 0x01685c48 and X-T5 4.31 take the stop from the reply's high byte.
+    StopByte,
+}
+
+/// The serial token of a frame begun with no lens on the mount.
+const DETACHED_TOKEN: u64 = u64::MAX;
+
 #[derive(Clone)]
 pub struct Port(Arc<Mutex<Unit>>);
 
 impl Port {
-    /// Build a lens at `ticks_per_second` from its description's timing.
-    pub fn new(spec: Spec, ticks_per_second: u64) -> Result<Self, String> {
-        spec.validate()?;
-        let timing = Timing::from_description(spec.timing, ticks_per_second)?;
-        Self::with_timing(spec, timing, ticks_per_second)
-    }
-    /// Build a lens with body-side timing overrides.
-    pub fn with_timing(spec: Spec, timing: Timing, ticks_per_second: u64) -> Result<Self, String> {
+    /// Build a lens with body-side timing, answering APERTURE_STATE in the
+    /// layout the body decodes.
+    pub fn with_timing(
+        spec: Spec,
+        timing: Timing,
+        aperture_state: ApertureStateLayout,
+        ticks_per_second: u64,
+    ) -> Result<Self, String> {
         spec.validate()?;
         Ok(Self(Arc::new(Mutex::new(Unit::new(
             spec,
             timing,
+            aperture_state,
             ticks_per_second,
             false,
         )?))))
+    }
+    /// Put another lens in this port's place, unpowered, keeping the body-side
+    /// layout, rate and discovery setting. Every clone of the port, such as the
+    /// serial wire, then talks to the new lens.
+    pub fn replace(&self, spec: Spec) -> Result<(), String> {
+        spec.validate()?;
+        let mut unit = self.0.lock().unwrap();
+        let timing = Timing::from_description(spec.timing, unit.ticks_per_second)?;
+        *unit = Unit::new(
+            spec,
+            timing,
+            unit.aperture_state,
+            unit.ticks_per_second,
+            unit.discovery,
+        )?;
+        Ok(())
+    }
+    /// Take the lens off the mount: it loses power, and until a lens is fitted
+    /// with `replace` the body's clocks read the idle line.
+    pub fn detach(&self) -> Result<(), String> {
+        let spec = self.0.lock().unwrap().spec.clone();
+        self.replace(spec)?;
+        self.0.lock().unwrap().state.detached = true;
+        Ok(())
     }
     /// Answer every undeclared request with zero and log it, as discovery mode
     /// treats other unmodeled hardware.
@@ -1121,6 +1172,9 @@ impl Wire for Port {
             return Err("X-mount lens requires byte-wide SPI mode 3".into());
         }
         let unit = self.0.lock().unwrap();
+        if unit.state.detached {
+            return Ok(DETACHED_TOKEN);
+        }
         if !unit.state.power.serving() {
             return Err("X-mount lens is not powered and ready".into());
         }
@@ -1128,6 +1182,10 @@ impl Wire for Port {
     }
     fn finish(&mut self, token: u64, frame: Frame, now: u64) -> Result<u16, String> {
         let mut unit = self.0.lock().unwrap();
+        if unit.state.detached || token == DETACHED_TOKEN {
+            // No lens on the mount, or it was taken off while the byte shifted.
+            return Ok(UNDRIVEN_BYTE);
+        }
         unit.settle(now);
         if token >> 32 != unit.state.epoch as u64 {
             // The camera cut power or held reset while the byte shifted: the

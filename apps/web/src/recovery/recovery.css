@@ -92,3 +92,38 @@
 .recovery .recovery-led-download:hover:not(:disabled) {
   background: rgb(118 118 128 / 35%);
 }
+
+.recovery-action {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 24px;
+}
+.recovery-action span {
+  font-size: 13px;
+  color: var(--dim);
+}
+.body-tools .recovery-lead {
+  margin-bottom: 16px;
+}
+.body-tools .recovery .recovery-download {
+  margin: 0;
+}
+.body-tools .recovery .launcher-button {
+  cursor: pointer;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 0;
+  font-size: 14px;
+  font-weight: 600;
+  background: #0065d1;
+  color: white;
+}
+.body-tools .recovery .launcher-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.body-tools .recovery .recovery-led-download {
+  background: var(--key2);
+}

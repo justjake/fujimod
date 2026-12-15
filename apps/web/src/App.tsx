@@ -1,13 +1,17 @@
 // First, so errors during hydration are logged.
 import './error-log';
+import { releasePageTag } from './patch/releases';
+import { bodyAt } from './bodies/routes';
 import { Errored, lazy, Loading } from 'solid-js';
 import { getRequestEvent, type JSX } from '@solidjs/web';
 import { isDevToolsPath } from './dev-tools/routes';
-import { fluidKitRoot } from './docs/sdk-routes';
+import { cameraIconsRoot, fluidKitRoot } from './docs/sdk-routes';
 import { isManualPath } from './docs/manual-routes';
 import { textPagePath } from './text/routes';
 import { CrashPage, ErrorPage } from './error-pages/ErrorPage';
 import { servedErrorStatus } from './error-pages/routes';
+const ReleasePage = lazy(() => import('./releases/Page'));
+const Body = lazy(() => import('./bodies/Page'));
 const Home = lazy(() => import('./home/Page'));
 const DevTools = lazy(() => import('./dev-tools/Page'));
 const BugReport = lazy(() => import('./bug/Page'));
@@ -16,6 +20,7 @@ const Device = lazy(() => import('./device/Page'));
 const ReleasePersonalNotePreview = import.meta.env.DEV
   ? lazy(() => import('./development/release-personal-note'))
   : undefined;
+const CameraIcons = lazy(() => import('./docs/CameraIcons'));
 const SdkDocs = lazy(() => import('./docs/Page'));
 const FluidKitCompare = lazy(() => import('./docs/FluidKitCompare'));
 const Manual = lazy(() => import('./docs/Manual'));
@@ -46,6 +51,10 @@ export default function App() {
   const path = new URL(getRequestEvent()?.request.url ?? window.location.href).pathname;
   const error = servedErrorStatus(path);
   if (error) return <ErrorPage status={error} />;
+  const tag = releasePageTag(path);
+  if (tag) return <Guarded page={() => <ReleasePage tag={tag} />} />;
+  const body = bodyAt(path);
+  if (body) return <Guarded page={() => <Body body={body} />} />;
   const textRoute = textPagePath(path);
   if (textRoute) {
     const TextPage = textRoutes[textRoute];
@@ -53,6 +62,9 @@ export default function App() {
   }
   if (ReleasePersonalNotePreview && path === '/__dev/release-personal-note') {
     return <Guarded page={() => <ReleasePersonalNotePreview />} />;
+  }
+  if (path === cameraIconsRoot || path + '/' === cameraIconsRoot) {
+    return <Guarded page={() => <CameraIcons />} />;
   }
   const Page = isDevToolsPath(path)
     ? DevTools

@@ -20,6 +20,14 @@ const imports = {
   env: {
     memory,
     table,
+    load64: (...args: (number | bigint)[]) => {
+      calls.push(['load64', ...args]);
+      return onLoad();
+    },
+    store64: (...args: (number | bigint)[]) => {
+      calls.push(['store64', ...args]);
+    },
+    helper64: () => assert.fail('unexpected helper'),
     load: (...args: number[]) => {
       calls.push(['load', ...args]);
       return onLoad();
@@ -72,6 +80,29 @@ function run(fn: Fn, address = guest, value = 0x0123456789abcdefn) {
   assert.equal(fn(env, regs, 0x6000, 0x5000), 0x123400000000n);
   return v.getBigUint64(env + 160, true);
 }
+// Two guest addresses can share the entire low word of a page tag.
+// A mismatch must invoke the slow path with both words intact.
+const wide = loadModule(join(dirname(filename), 'wide.wasm'));
+reset();
+const wideEntry = tag(guest, 0),
+  upper = 1n << 32n,
+  address = upper + BigInt(guest);
+v.setBigUint64(wideEntry, address & -1024n, true);
+v.setBigUint64(wideEntry + 8, address & -1024n, true);
+v.setUint32(regs + 12, 1, true);
+const sentinel = 0xfeedfacedeadc0den;
+run(wide.b1, guest, sentinel);
+assert.equal(calls.length, 0);
+assert.equal(run(wide.b0), sentinel);
+assert.equal(calls.length, 0);
+v.setUint32(regs + 12, 2, true);
+assert.equal(run(wide.b0), onLoad());
+assert.deepEqual(calls, [['load64', env, upper + address, 48, 0x5002]]);
+run(wide.b1, guest, sentinel);
+assert.deepEqual(calls, [
+  ['store64', env, upper + address, BigInt.asIntN(64, sentinel), 48, 0x5002],
+]);
+
 let n = 0,
   cases = 0;
 for (let shift = 0; shift <= 3; shift++)

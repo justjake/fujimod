@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { chromium, webkit, devices } from 'playwright';
 import { unzipSync, strFromU8 } from 'fflate';
 import { manualPageAt } from '../src/docs/manual-data.ts';
+import { personalNoteDate } from '../src/personal-note.ts';
 import { loadRelease } from '../src/patch/release.ts';
 import {
   loadOtaRelease,
@@ -47,6 +48,26 @@ for (const engine of [chromium, webkit]) {
       });
       assert.equal((await page.goto(base))?.status(), 200);
       await page.locator('.sd-camera').first().waitFor();
+      const nav = page.getByRole('navigation', { name: 'Pages' });
+      const more = nav.getByRole('button', { name: 'More' });
+      const secondary = nav.getByRole('link', { name: 'Recovery' });
+      if (mobile) {
+        assert.ok(await more.isVisible());
+        assert.equal(await secondary.isVisible(), false);
+        const tops = await nav
+          .locator('a:visible, button:visible')
+          .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().top));
+        assert.equal(tops.length, 5);
+        assert.equal(new Set(tops).size, 1);
+        await more.tap();
+        assert.equal(await nav.getByRole('link').count(), 8);
+        assert.ok(await secondary.isVisible());
+        await more.tap();
+        assert.equal(await secondary.isVisible(), false);
+      } else {
+        assert.equal(await more.isVisible(), false);
+        assert.ok(await secondary.isVisible());
+      }
       const sections = await page.locator('main').evaluate((main) => {
         const selectors = [
           '.release-personal-note',
@@ -76,8 +97,10 @@ for (const engine of [chromium, webkit]) {
       else assert.ok(cardGeometry.x > sectionGeometry.x);
       assert.equal(
         await page.locator('.release-personal-note time').getAttribute('datetime'),
-        await page.locator('.home-release-title time').getAttribute('datetime'),
+        personalNoteDate,
       );
+      const published = await page.locator('.home-release-title time').getAttribute('datetime');
+      assert.ok(published && Number.isFinite(Date.parse(published)));
       assert.ok(
         await page
           .locator('.home-release-notes .release-notes')
@@ -178,22 +201,10 @@ for (const engine of [chromium, webkit]) {
       const camera = page.locator('.sd-camera input');
       assert.equal(await camera.count(), release.firmwares.length);
       assert.ok(await camera.first().isChecked());
-      const recipeGroup = page.getByRole('group', { name: 'Recipes' });
-      const recipeToggle = recipeGroup.getByRole('checkbox', { name: /^Recipes/ });
-      const recipeList = recipeGroup.locator('.home-recipe-list input');
       assert.match(
         await page.locator('.home-reels').innerText(),
         new RegExp(`\\b${recipes.length} RECIPES\\b`),
       );
-      assert.equal((await recipeGroup.locator('small').innerText()).trim(), String(recipes.length));
-      assert.ok(await recipeToggle.isChecked());
-      assert.equal(await recipeToggle.evaluate((el: HTMLInputElement) => el.indeterminate), false);
-      assert.equal(await recipeList.count(), recipes.length);
-      assert.equal(
-        await recipeGroup.locator('.home-recipe-list input:checked').count(),
-        recipes.length,
-      );
-
       if (engine === chromium && !mobile) {
         for (const [selector, name] of [
           ['.home-reels', 'reels-and-sd-card'],
@@ -205,16 +216,6 @@ for (const engine of [chromium, webkit]) {
           await page.screenshot({ path: resolve(output, `${name}@2x.png`) });
         }
       }
-      await recipeToggle.uncheck();
-      assert.equal(await recipeGroup.locator('.home-recipe-list input:checked').count(), 0);
-      await recipeToggle.check();
-      assert.equal(
-        await recipeGroup.locator('.home-recipe-list input:checked').count(),
-        recipes.length,
-      );
-      await recipeList.first().uncheck();
-      assert.ok(await recipeToggle.evaluate((el: HTMLInputElement) => el.indeterminate));
-
       for (const selector of [
         '.release-personal-note .manual-feature-link',
         '.home-reels .manual-feature-link',
@@ -236,9 +237,63 @@ for (const engine of [chromium, webkit]) {
         await tooltip.waitFor({ state: 'detached' });
       }
 
+      for (const input of await camera.all()) await input.check();
+      await page.locator('.home-release-link').click();
+      await page.waitForURL((url) => url.pathname === '/releases/latest/');
+      assert.equal(
+        new URL(page.url()).searchParams.getAll('body').length,
+        release.firmwares.length,
+      );
+      const notes = page.locator('.home-release-notes');
+      await notes.waitFor();
+      const install = page.locator('#installation');
+      assert.ok((await notes.boundingBox())!.y < (await install.boundingBox())!.y);
+      await page.locator('.release-heading a').click();
+      assert.ok(await install.evaluate((el) => el.getBoundingClientRect().top < 30));
+      await page.locator('.release-options').click();
+      assert.equal(
+        await page.locator('.sd-camera input:checked').count(),
+        release.firmwares.length,
+      );
+      assert.equal(await page.locator('dialog[open]').count(), 0);
+      if (release.firmwares.length > 1) {
+        await camera.first().uncheck();
+        await page.waitForURL(
+          (url) => url.searchParams.getAll('body').length === release.firmwares.length - 1,
+        );
+        await page.reload();
+        await page.locator('.release-options').click();
+        assert.equal(await camera.first().isChecked(), false);
+        await camera.first().check();
+        await page.waitForURL(
+          (url) => url.searchParams.getAll('body').length === release.firmwares.length,
+        );
+      }
+      const recipeGroup = page.getByRole('group', { name: 'Recipes' });
+      const recipeToggle = recipeGroup.getByRole('checkbox', { name: /^Recipes/ });
+      const recipeList = recipeGroup.locator('.home-recipe-list input');
+      assert.equal((await recipeGroup.locator('small').innerText()).trim(), String(recipes.length));
+      assert.ok(await recipeToggle.isChecked());
+      assert.equal(await recipeToggle.evaluate((el: HTMLInputElement) => el.indeterminate), false);
+      assert.equal(await recipeList.count(), recipes.length);
+      assert.equal(
+        await recipeGroup.locator('.home-recipe-list input:checked').count(),
+        recipes.length,
+      );
+
+      await recipeToggle.uncheck();
+      assert.equal(await recipeGroup.locator('.home-recipe-list input:checked').count(), 0);
+      await recipeToggle.check();
+      assert.equal(
+        await recipeGroup.locator('.home-recipe-list input:checked').count(),
+        recipes.length,
+      );
+      await recipeList.first().uncheck();
+      assert.ok(await recipeToggle.evaluate((el: HTMLInputElement) => el.indeterminate));
+
+      assert.ok(await notes.isVisible());
+      await page.locator('.release-options').click();
       if (engine === chromium && !mobile) {
-        for (const input of await camera.all()) await input.check();
-        await page.locator('.home-download-button').click();
         const button = page.getByRole('button', { name: /Download SD card files/ });
         const downloaded = page.waitForEvent('download');
         await button.click();
