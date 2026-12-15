@@ -1,0 +1,156 @@
+{
+  "schema": 1,
+  "body": "xt1",
+  "detentSounds": {
+    "sensitivity_dial": "firm",
+    "shutter_speed_dial": "firm",
+    "exposure_compensation_dial": "crisp",
+    "drive_dial": "firm",
+    "metering_dial": "firm",
+    "front_command_dial": "compact",
+    "rear_command_dial": "compact"
+  },
+  "layout": [
+    {
+      "kind": "grid",
+      "className": "g2",
+      "children": [
+        { "kind": "control", "id": "sensitivity_dial", "variant": "dial", "caption": "ISO" },
+        { "kind": "control", "id": "shutter_speed_dial", "variant": "dial", "caption": "SPEED" },
+        { "kind": "control", "id": "drive_dial", "variant": "dial", "caption": "DRIVE" },
+        { "kind": "control", "id": "metering_dial", "variant": "dial", "caption": "METER" },
+        {
+          "kind": "control",
+          "id": "exposure_compensation_dial",
+          "variant": "dial",
+          "caption": "EV",
+          "labels": { "0": "±0" }
+        },
+        { "kind": "control", "id": "shutter_button", "variant": "shutter", "caption": "SHUTTER" }
+      ]
+    },
+    { "kind": "space" },
+    {
+      "kind": "grid",
+      "className": "g2",
+      "children": [
+        {
+          "kind": "control",
+          "id": "power_switch",
+          "variant": "segment",
+          "operation": "power",
+          "caption": "POWER"
+        },
+        {
+          "kind": "row",
+          "className": "pairrow",
+          "children": [
+            { "kind": "control", "id": "movie_record_button", "variant": "record" },
+            { "kind": "control", "id": "fn2_button", "variant": "key", "face": ["Fn2"] }
+          ]
+        },
+        {
+          "kind": "control",
+          "id": "focus_mode_selector",
+          "variant": "segment",
+          "caption": "FOCUS",
+          "labels": { "S": "S", "C": "C", "M": "M" }
+        },
+        {
+          "kind": "row",
+          "className": "pairrow",
+          "children": [
+            { "kind": "control", "id": "fn1_button", "variant": "key", "face": ["Fn1"] },
+            {
+              "kind": "control",
+              "id": "front_command_dial",
+              "variant": "ticks",
+              "caption": "FRONT DIAL",
+              "className": "grow"
+            }
+          ]
+        }
+      ]
+    },
+    { "kind": "divider" },
+    {
+      "kind": "grid",
+      "className": "back",
+      "children": [
+        {
+          "kind": "column",
+          "className": "c1",
+          "children": [
+            {
+              "kind": "control",
+              "id": "view_mode_button",
+              "variant": "key",
+              "className": "sm",
+              "face": ["VIEW", "MODE"]
+            },
+            { "kind": "control", "id": "playback_button", "variant": "key", "icon": "playback" },
+            { "kind": "control", "id": "delete_button", "variant": "key", "icon": "delete" }
+          ]
+        },
+        {
+          "kind": "column",
+          "className": "c2",
+          "children": [
+            {
+              "kind": "row",
+              "className": "pair",
+              "children": [
+                { "kind": "control", "id": "ae_lock_button", "variant": "key", "face": ["AE-L"] },
+                { "kind": "control", "id": "af_lock_button", "variant": "key", "face": ["AF-L"] }
+              ]
+            },
+            {
+              "kind": "control",
+              "id": "rear_command_dial",
+              "variant": "ticks",
+              "caption": "REAR DIAL"
+            },
+            {
+              "kind": "row",
+              "className": "pair",
+              "children": [
+                {
+                  "kind": "control",
+                  "id": "focus_assist_button",
+                  "variant": "key",
+                  "face": ["FOCUS", "ASSIST"]
+                },
+                { "kind": "control", "id": "quick_menu_button", "variant": "key", "face": ["Q"] }
+              ]
+            },
+            {
+              "kind": "dpad",
+              "face": ["MENU", "OK"],
+              "bindings": {
+                "up": "selector.up",
+                "down": "selector.down",
+                "left": "selector.left",
+                "right": "selector.right",
+                "center": "selector.press"
+              }
+            },
+            {
+              "kind": "row",
+              "className": "pair",
+              "children": [
+                { "kind": "space" },
+                {
+                  "kind": "control",
+                  "id": "disp_back_button",
+                  "variant": "key",
+                  "face": ["DISP", "BACK"]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "combos": []
+}
