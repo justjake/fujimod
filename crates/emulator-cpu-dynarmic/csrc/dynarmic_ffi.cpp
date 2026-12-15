@@ -17,6 +17,7 @@
 #include <atomic>
 #include <optional>
 #include <bit>
+#include <chrono>
 #include <utility>
 #include <ctime>
 #if defined(_WIN32)
@@ -347,6 +348,38 @@ public:
         callbacks.write(callbacks.user_data, address, 8, value);
     }
 
+    template <typename T>
+    bool write_exclusive_impl(VAddr address, T value, T expected) {
+        if (auto* p = ram_write_ptr(address, sizeof(T))) {
+            if ((reinterpret_cast<uintptr_t>(p) & (sizeof(T) - 1)) == 0) {
+                return std::atomic_ref<T>(*reinterpret_cast<T*>(p))
+                    .compare_exchange_strong(expected, value, std::memory_order_acq_rel);
+            }
+        }
+        const auto cur = static_cast<T>(callbacks.read(callbacks.user_data, address, sizeof(T)));
+        if (cur != expected) {
+            return false;
+        }
+        callbacks.write(callbacks.user_data, address, sizeof(T), static_cast<uint64_t>(value));
+        return true;
+    }
+
+    bool MemoryWriteExclusive8(VAddr address, std::uint8_t value, std::uint8_t expected) override {
+        return write_exclusive_impl<std::uint8_t>(address, value, expected);
+    }
+
+    bool MemoryWriteExclusive16(VAddr address, std::uint16_t value, std::uint16_t expected) override {
+        return write_exclusive_impl<std::uint16_t>(address, value, expected);
+    }
+
+    bool MemoryWriteExclusive32(VAddr address, std::uint32_t value, std::uint32_t expected) override {
+        return write_exclusive_impl<std::uint32_t>(address, value, expected);
+    }
+
+    bool MemoryWriteExclusive64(VAddr address, std::uint64_t value, std::uint64_t expected) override {
+        return write_exclusive_impl<std::uint64_t>(address, value, expected);
+    }
+
     void InterpreterFallback(VAddr, size_t) override;
 
     void CallSVC(std::uint32_t swi) override;
@@ -451,9 +484,10 @@ std::uint64_t CP15Impl::WriteACTLR(void* user_arg, std::uint32_t val, std::uint3
 }
 
 std::uint64_t CP15Impl::ReadPhysicalCount(void*, std::uint32_t, std::uint32_t) {
-    timespec now{};
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    const auto ns = static_cast<std::uint64_t>(now.tv_sec) * 1000000000u + static_cast<std::uint64_t>(now.tv_nsec);
+    const auto ns = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch())
+            .count());
     return ns / GenericTimerNs;
 }
 

@@ -150,10 +150,9 @@ impl Session {
     /// Advance the powered-off interval, returning true when a new epoch was
     /// installed. A time limit may stop the interval before the wake deadline.
     pub(crate) fn advance_power_cycle(&mut self, until: Option<u64>) -> Result<bool, String> {
-        let mut cycle = self
-            .power_cycle
-            .take()
-            .ok_or("supply off has no cold boot constructor")?;
+        let Some(mut cycle) = self.power_cycle.take() else {
+            return Ok(false);
+        };
         let result = (|| {
             if cycle.retained.is_none() {
                 cycle.retained = Some(durable::Media::capture(self, &cycle.media)?);

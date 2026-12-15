@@ -3,5 +3,6 @@
 pub mod bank_control;
 pub mod base_parameter;
 pub mod configuration_request;
+pub mod power_hold;
 pub mod selection_special;
 pub mod system_control;

@@ -584,6 +584,7 @@ impl Soc {
                     | crate::soc::BlockDevice::ImagingDsp { .. }
                     | crate::soc::BlockDevice::UnmodeledBusDrain { .. }
                     | crate::soc::BlockDevice::BankCommand { .. }
+                    | crate::soc::BlockDevice::PowerHold { .. }
                     | crate::soc::BlockDevice::RegisterStorage { .. } => {}
                 }
             }

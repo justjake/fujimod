@@ -512,6 +512,22 @@ impl Input for PowerSerial {
         let value = self.declared_input(false, register)?;
         self.movable(register, value).then_some(value)
     }
+    fn retained_profile_header(&self) -> Option<[u8; 16]> {
+        let mut header = [0u8; 16];
+        let mut any = false;
+        for index in 0..8usize {
+            let reg = 48u8 + index as u8;
+            if let Some(&word) = self
+                .registers
+                .get(&(false, reg))
+                .or_else(|| self.inputs.get(&reg))
+            {
+                any = true;
+                header[index * 2..index * 2 + 2].copy_from_slice(&word.to_le_bytes());
+            }
+        }
+        any.then_some(header)
+    }
 }
 
 #[cfg(test)]

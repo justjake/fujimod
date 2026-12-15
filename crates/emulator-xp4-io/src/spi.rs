@@ -76,6 +76,11 @@ pub trait Input: Send {
     ) -> Option<&mut (dyn fujimod_emulator_devices::capability::LensApertureRing + 'static)> {
         None
     }
+    /// Snapshot the 16-byte battery-backed profile header (power registers 48..=55),
+    /// if this SPI peer holds one.
+    fn retained_profile_header(&self) -> Option<[u8; 16]> {
+        None
+    }
 }
 /// A configured controller whose external peer has no qualified reply.
 pub struct UnmodeledPeer;
@@ -196,6 +201,9 @@ impl Spi {
     /// Forward `Input::set_input` to the part behind this controller.
     pub fn set_input(&mut self, register: u8, value: u16) -> Result<bool, String> {
         self.input.set_input(register, value)
+    }
+    pub fn retained_profile_header(&self) -> Option<[u8; 16]> {
+        self.input.retained_profile_header()
     }
     pub fn new(base: u64, input: Box<dyn Input>) -> Self {
         Self {

@@ -106,6 +106,7 @@ struct Window {
     previous_writes: usize,
     earliest: Vec<AtomicU64>,
     dma_pending: Vec<AtomicBool>,
+    dma_poll_stop: AtomicBool,
     device_epochs: Arc<[AtomicU32]>,
     gic: Option<SharedGic>,
     mprofile: Vec<Option<Arc<Inputs>>>,
@@ -248,6 +249,7 @@ impl WindowServices {
             previous_writes: count,
             earliest: (0..devices).map(|_| AtomicU64::new(u64::MAX)).collect(),
             dma_pending: (0..devices).map(|_| AtomicBool::new(false)).collect(),
+            dma_poll_stop: AtomicBool::new(false),
             device_epochs,
             gic: self.gic.get().cloned(),
             mprofile: processors
@@ -300,6 +302,14 @@ impl WindowServices {
             })
             .collect();
         (previous_writes, effects.flatten().collect())
+    }
+
+    pub(super) fn has_dma_poll_stop(&self) -> bool {
+        self.current
+            .read()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|w| w.dma_poll_stop.load(Ordering::Acquire))
     }
 }
 
@@ -435,6 +445,7 @@ impl SharedMmio for Port {
         let address = self.base.checked_add(offset)?;
         let window = self.services.current.read().unwrap();
         self.access_device(window.as_ref()?, tick, address, size, value)
+            .map(|result| result.map(|(word, _)| word))
     }
 
     fn project_read(&self, tick: u64, offset: u64, size: u32) -> Option<ProjectedDeviceRead> {
@@ -500,7 +511,6 @@ impl Port {
             return Some(result);
         }
         self.access_device(window, tick, address, size, value)
-            .map(|result| result.map(|word| (word, false)))
     }
 
     fn access_device(
@@ -510,7 +520,7 @@ impl Port {
         address: u64,
         size: u32,
         value: Option<u64>,
-    ) -> Option<Result<u64, String>> {
+    ) -> Option<Result<(u64, bool), String>> {
         let end = address.checked_add(u64::from(size))?;
         let route = self
             .routes
@@ -558,7 +568,11 @@ impl Port {
         if value.is_none()
             && let Some(word) = model.read_without_advance(address, size as u8, tick)
         {
-            return Some(Ok(word & mask));
+            let stop = window.dma_pending[route.id].load(Ordering::Acquire);
+            if stop {
+                window.dma_poll_stop.store(true, Ordering::Release);
+            }
+            return Some(Ok((word & mask, stop)));
         }
         if let Some(epoch) = window.device_epochs.get(route.id) {
             epoch.fetch_add(1, Ordering::Release);
@@ -596,7 +610,11 @@ impl Port {
                 if value.is_some() { "write" } else { "read" },
             )));
         }
-        Some(Ok(result))
+        let stop = value.is_none() && window.dma_pending[route.id].load(Ordering::Acquire);
+        if stop {
+            window.dma_poll_stop.store(true, Ordering::Release);
+        }
+        Some(Ok((result, stop)))
     }
 }
 

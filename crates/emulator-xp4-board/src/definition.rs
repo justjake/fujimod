@@ -112,6 +112,9 @@ pub struct Definition {
     /// Absolute addresses of write-only bank command words.
     #[serde(default)]
     pub bank_command_registers: Vec<u64>,
+    /// Absolute address of the main power-hold output word (writing 0 powers off).
+    #[serde(default)]
+    pub power_hold_register: Option<u64>,
     /// Optional unmeasured delay for the single-word XP4 request acknowledgment.
     #[serde(default)]
     pub request_acknowledgment_ticks: Option<u64>,

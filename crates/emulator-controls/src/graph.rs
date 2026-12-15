@@ -23,6 +23,8 @@ pub struct Nodes<'a> {
     adc_samples: Vec<u64>,
     /// Every device node, for interfaces outside the switch panel.
     pub all: Vec<&'a Value>,
+    pub xp4_touch: bool,
+    pub xp4_dials: Vec<String>,
     mappings: Vec<Mapping>,
     ram: Vec<(u64, u64)>,
 }
@@ -96,31 +98,55 @@ pub fn serial_routes<'a>(nodes: &[&'a Value], kinds: &[&str]) -> Vec<(&'a Value,
 impl<'a> Nodes<'a> {
     /// Read a session definition's device nodes and execution mappings.
     pub fn new(definition: &'a Value) -> Result<Self, String> {
-        let all: Vec<&Value> = definition["devices"]["nodes"]
+        let (all, gpio, adc, serial, gpio_levels, adc_samples) =
+            if let Some(nodes) = definition["devices"]["nodes"].as_array() {
+                let all: Vec<&Value> = nodes.iter().collect();
+                let one = |wanted: &str| -> Result<&Value, String> {
+                    let found: Vec<_> = all.iter().filter(|node| kind(node) == wanted).collect();
+                    match found.as_slice() {
+                        [node] => Ok(**node),
+                        _ => Err("Contact compiler requires one declared GPIO and ADC owner".into()),
+                    }
+                };
+                let gpio_node = one("gpio")?;
+                let adc_node = one("adc")?;
+                let serial = serial_routes(&all, &["registers"])
+                    .into_iter()
+                    .map(|(_, route)| route)
+                    .collect();
+                let gpio_levels = numbers(&gpio_node["model"]["options"]["input_levels"]);
+                let adc_samples = numbers(&adc_node["model"]["options"]["samples"]);
+                (all, name(gpio_node), name(adc_node), serial, gpio_levels, adc_samples)
+            } else if definition["devices"]["gpio"].is_array() {
+                let gpio_levels = numbers(&definition["devices"]["gpio"]);
+                let adc_samples = numbers(&definition["devices"]["adc"][0]);
+                (
+                    Vec::new(),
+                    "gpio".to_owned(),
+                    "xp4-adc".to_owned(),
+                    Vec::new(),
+                    gpio_levels,
+                    adc_samples,
+                )
+            } else {
+                return Err("session definition has no device nodes".into());
+            };
+        let xp4_touch = definition["devices"]["byte_i2c"]
             .as_array()
-            .ok_or("session definition has no device nodes")?
-            .iter()
-            .collect();
-        let one = |wanted: &str| -> Result<&Value, String> {
-            let found: Vec<_> = all.iter().filter(|node| kind(node) == wanted).collect();
-            match found.as_slice() {
-                [node] => Ok(**node),
-                _ => Err("Contact compiler requires one declared GPIO and ADC owner".into()),
-            }
-        };
-        let gpio = one("gpio")?;
-        let adc = one("adc")?;
-        let serial = serial_routes(&all, &["registers"])
+            .is_some_and(|buses| buses.iter().any(|bus| bus["peer"].get("Touch").is_some()));
+        let xp4_dials: Vec<String> = definition["devices"]["countdown_dials"]
+            .as_array()
             .into_iter()
-            .map(|(_, route)| route)
+            .flatten()
+            .filter_map(|dial| dial["name"].as_str().map(str::to_owned))
             .collect();
         let execution = &definition["execution"];
         Ok(Self {
-            gpio: name(gpio),
-            adc: name(adc),
+            gpio,
+            adc,
             serial,
-            gpio_levels: numbers(&gpio["model"]["options"]["input_levels"]),
-            adc_samples: numbers(&adc["model"]["options"]["samples"]),
+            gpio_levels,
+            adc_samples,
             mappings: execution["mappings"]
                 .as_array()
                 .into_iter()
@@ -144,6 +170,8 @@ impl<'a> Nodes<'a> {
                 })
                 .collect(),
             all,
+            xp4_touch,
+            xp4_dials,
         })
     }
 

@@ -93,6 +93,7 @@ export class RemoteEngine implements Engine {
   private sessionListeners = new Listeners<NativeSessionState>();
   private latestCatalog?: NativeCatalog;
   private latestSession?: NativeSessionState;
+  private lastPoweredOn?: boolean;
   private progress?: LoadingProgress;
   private unavailable?: Error;
   private disposed = false;
@@ -329,8 +330,18 @@ export class RemoteEngine implements Engine {
   insertCard(_present: boolean): Promise<void> {
     return this.unavailableMethod('Card insertion');
   }
-  powerCycle(_inputs: BootInput[], _progress: LoadingProgress): Promise<void> {
-    return this.unavailableMethod('Power cycle');
+  async powerCycle(inputs: BootInput[], progress: LoadingProgress): Promise<void> {
+    this.progress = progress;
+    progress('Powering on camera…');
+    try {
+      await this.rpc('power_cycle', { inputs });
+      if (this.lastPoweredOn !== true) {
+        this.lastPoweredOn = true;
+        this.powerListeners.emit(true);
+      }
+    } finally {
+      this.progress = undefined;
+    }
   }
   cardState(): Promise<CardState> {
     return this.unavailableMethod('Card state');
@@ -373,8 +384,8 @@ export class RemoteEngine implements Engine {
   setScene(_scene: Scene | null): Promise<void> {
     return this.unavailableMethod('Scene input');
   }
-  power(_on: boolean): Promise<void> {
-    return this.unavailableMethod('Power input');
+  async power(on: boolean): Promise<void> {
+    await this.rpc('power', { on });
   }
   powerChanges(listener: (on: boolean) => void) {
     if (this.latestSession) listener(supplied(this.latestSession));

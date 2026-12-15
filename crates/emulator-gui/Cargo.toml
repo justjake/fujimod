@@ -12,8 +12,10 @@ license.workspace = true
 fujimod-emulator-boot = { workspace = true, features = ["xp5-startup"] }
 fujimod-catalog.workspace = true
 fujimod-emulator-controls.workspace = true
+fujimod-emulator-cpu.workspace = true
 fujimod-emulator-devices.workspace = true
 fujimod-emulator-session.workspace = true
+fujimod-emulator-xp4-display = { path = "../emulator-xp4-display" }
 futures-lite.workspace = true
 async-channel = "2"
 fujimod-usb.workspace = true

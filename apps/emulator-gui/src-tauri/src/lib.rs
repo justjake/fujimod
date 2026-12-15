@@ -32,6 +32,8 @@ struct LaunchRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     load_snapshot: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    sd_card: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     engine: Option<fujimod_catalog_configuration::RunEngine>,
 }
 
@@ -214,31 +216,116 @@ fn launch_camera(request: LaunchRequest) -> Result<(LaunchedCamera, Running), St
             ));
             if path != fujimod_emulator_boot::StartupPath::Xp5 {
                 let selection = resolved.reference.clone();
+                let mut cards = std::collections::BTreeMap::new();
+                if let Some(dir) = request.sd_card.as_deref() {
+                    fn collect_sd_files(
+                        root: &Path,
+                        current: &Path,
+                        out: &mut Vec<(String, fujimod_emulator_boot::media::CardFile)>,
+                    ) {
+                        if let Ok(entries) = std::fs::read_dir(current) {
+                            for entry in entries.flatten() {
+                                let p = entry.path();
+                                if p.is_dir() {
+                                    collect_sd_files(root, &p, out);
+                                } else if p.is_file() {
+                                    if let Ok(rel) = p.strip_prefix(root) {
+                                        let name = rel.to_string_lossy().replace('\\', "/");
+                                        out.push((
+                                            name,
+                                            fujimod_emulator_boot::media::CardFile::Path(p),
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let mut files = Vec::new();
+                    collect_sd_files(dir, dir, &mut files);
+                    if !files.is_empty() {
+                        cards.insert(
+                            1u8,
+                            fujimod_emulator_boot::media::CardInsert {
+                                present: true,
+                                write_protected: false,
+                                image: None,
+                                files,
+                            },
+                        );
+                    }
+                }
                 let boot_request = fujimod_emulator_boot::Request {
                     update: fujimod_emulator_boot::FirmwareFile::Path(update),
                     boot_rom: request
                         .boot_rom
                         .map(fujimod_emulator_boot::FirmwareFile::Path),
                     nand: None,
+                    nor: None,
+                    profile_header: None,
+                    card_medium: None,
                     settings: None,
                     camera: request
                         .camera
                         .map(fujimod_emulator_boot::CameraSections::Directory),
                     application_plan: request.application_plan,
-                    cards: Default::default(),
+                    cards,
                     discovery: false,
-                    execution_policy: Default::default(),
+                    execution_policy: if resolved.reference.soc.id == "xp4" {
+                        ExecutionPolicy::Interactive
+                    } else {
+                        Default::default()
+                    },
                     sd_card_transfer_ticks: None,
                     card_layout: None,
                     card_initialization_fault: None,
                     data_cache_checked: Vec::new(),
-                    camera_settings: Default::default(),
+                    camera_settings: if resolved.reference.soc.id == "xp4" {
+                        [
+                            ("setup".to_owned(), "done".to_owned()),
+                            ("language".to_owned(), "en".to_owned()),
+                        ]
+                        .into_iter()
+                        .collect()
+                    } else {
+                        Default::default()
+                    },
                     clock_seconds_2000: None,
                     scene: None,
                     access_point: None,
                     lens: None,
                 };
-                let mut camera = fujimod_emulator_boot::open_request(resolved, boot_request)
+                let open_camera = {
+                    let resolved = resolved.clone();
+                    let boot_request = boot_request.clone();
+                    move |previous: Option<&fujimod_emulator_boot::Camera>| -> Result<fujimod_emulator_boot::Camera, String> {
+                        let mut req = boot_request.clone();
+                        if let Some(prev) = previous {
+                            if resolved.reference.soc.id == "xp4" {
+                                match prev.xp4_nor_medium() {
+                                    Ok(nor) => req.nor = Some(nor),
+                                    Err(err) => log_session(format!("power_cycle: nor_medium failed: {err}")),
+                                }
+                                match prev.xp4_profile_header() {
+                                    Ok(header) => req.profile_header = header,
+                                    Err(err) => log_session(format!("power_cycle: profile_header failed: {err}")),
+                                }
+                                match prev.xp4_card_medium() {
+                                    Ok(card) => req.card_medium = Some(card),
+                                    Err(err) => log_session(format!("power_cycle: card_medium failed: {err}")),
+                                }
+                            }
+                        }
+                        let mut camera = fujimod_emulator_boot::open_request(
+                            resolved.clone(),
+                            req,
+                        )?;
+                        let _ = camera
+                            .session
+                            .set_scene_picture(&fujimod_emulator_camera::ScenePicture::Bars);
+                        Ok(camera)
+                    }
+                };
+                let mut camera = open_camera(None)
                     .inspect_err(|error| log_session(format!("session: {error}")))?;
                 if let Some(snapshot) = snapshot {
                     snapshot
@@ -247,7 +334,8 @@ fn launch_camera(request: LaunchRequest) -> Result<(LaunchedCamera, Running), St
                 }
                 log_session("session: camera opened");
                 return fujimod_emulator_gui::serve(
-                    fujimod_emulator_gui::Live::new(camera, selection),
+                    fujimod_emulator_gui::Live::new(camera, selection)
+                        .with_power_cycle(move |prev| open_camera(Some(prev))),
                     room,
                     &mut || !thread_stop.load(std::sync::atomic::Ordering::Acquire),
                 )
@@ -439,15 +527,14 @@ fn open_from_setup(path: &Path) -> Result<(LaunchedCamera, Running), String> {
     let library = Library::from_env().map_err(|error| error.to_string())?;
     let mut request = camera::Request::from_description(&description, &base)
         .map_err(|error| error.to_string())?;
-    if description.execution_policy.is_none()
-        && camera::plan(&library, &request.camera)
-            .map_err(|error| error.to_string())?
-            .resolved
-            .configuration
-            .cpu_backend()
-            != RunCpuBackend::Dynarmic
-    {
-        request.camera.policy = ExecutionPolicy::Interactive;
+    if description.execution_policy.is_none() {
+        let planned = camera::plan(&library, &request.camera)
+            .map_err(|error| error.to_string())?;
+        if planned.resolved.configuration.cpu_backend() != RunCpuBackend::Dynarmic
+            || planned.resolved.reference.soc.id == "xp4"
+        {
+            request.camera.policy = ExecutionPolicy::Interactive;
+        }
     }
     let snapshot = description
         .snapshot
@@ -716,6 +803,7 @@ fn output_directory(configuration: &str) -> Result<PathBuf, String> {
     let root = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Caches")))
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
         .ok_or("cannot resolve the application cache directory")?
         .join("fujimod/emulator")
         .join(configuration);
@@ -766,7 +854,7 @@ fn window_launch() -> Result<WindowLaunch, String> {
                     .or_else(|| arguments.next())
                     .ok_or("--update needs a value")?;
             }
-            "--boot-rom" | "--camera" | "--application-plan" | "--load-snapshot" => {
+            "--boot-rom" | "--camera" | "--application-plan" | "--load-snapshot" | "--sd-card" => {
                 let value = inline
                     .map(str::to_owned)
                     .or_else(|| arguments.next())
@@ -777,6 +865,7 @@ fn window_launch() -> Result<WindowLaunch, String> {
                     "--boot-rom" => command.boot_rom = path,
                     "--camera" => command.camera = path,
                     "--application-plan" => command.application_plan = path,
+                    "--sd-card" => command.sd_card = path,
                     _ => command.load_snapshot = path,
                 }
             }

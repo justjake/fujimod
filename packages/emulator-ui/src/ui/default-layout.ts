@@ -118,8 +118,7 @@ const SIDE_KEYS = 6;
 
 function controlNode(input: ControlInput, controls: PhysicalControls): ControlNode {
   const control = controls.controls[input.id.split('.')[0]!];
-  if (!control) throw new Error(`Unknown control id ${input.id}`);
-  const mark = marking(control);
+  const mark = control ? marking(control) : { text: input.label };
   const variant = compatibleVariants(input)[0]!;
   return {
     kind: 'control',

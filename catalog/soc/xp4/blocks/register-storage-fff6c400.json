@@ -5,8 +5,35 @@
   "base": 4294362112,
   "size": 3072,
   "kind": "address-window",
+  "interrupts": [
+    {
+      "output": "interrupt",
+      "line": 104
+    }
+  ],
   "device": {
-    "model": "register_storage",
-    "basis": "Imaging command words with no modeled behavior. The board removes words owned by the sensor command block when it builds that block."
-  }
+    "model": "register_block",
+    "idle_bits": [
+      {
+        "mask": 1,
+        "offset": 0
+      }
+    ],
+    "job": {
+      "start": {
+        "mask": 1,
+        "offset": 4
+      },
+      "ticks": 5400000
+    },
+    "basis": "X-T3 5.11 ultrasonic sensor-cleaning unit at 0xfff6c400 (driver 0x104e6d8..0x104eb24, sequencer 0x20a7aa0..0x20a7d34). To reset it the driver clears +0x00 bit 0 and waits for it to read set; to run a cleaning cycle it registers handler 0x20a7a84 via 0x11a25ac(0x27), which maps through 0x149d2d4[0x27] = 0x57 to interrupt table 0x13e6454 row 0x57 ({104, 0xc0, 3, 2}: GIC line 104, mode 3 edge), programs +0x10/+0x14/+0x18, enables +0x24 bit 0, and sets +0x04 bit 0. +0x00 bit 0 reads set; setting +0x04 bit 0 starts a job that clears the bit and pulses GIC 104 after 5,400,000 ticks (100 ms at 54 MHz, declared, not measured). Other words read back their last write."
+  },
+  "evidence": [
+    {
+      "kind": "located",
+      "firmware_ids": [
+        "xt3-511"
+      ]
+    }
+  ]
 }

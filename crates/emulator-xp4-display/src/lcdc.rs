@@ -8,6 +8,18 @@ use fujimod_framebuffer_xp4::Layouts;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
+
+/// Optional host-only minimum wall-clock interval (ms) between LCDC captures.
+/// Default 0 captures every guest frame (exact behavior for tests and headless runs).
+static SCANOUT_MIN_INTERVAL_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Limit host-side LCDC RAM capture/compositing to at most once every `ms`
+/// wall-clock milliseconds without affecting guest LCDC timing or IRQs.
+pub fn set_scanout_min_interval_ms(ms: u64) {
+    SCANOUT_MIN_INTERVAL_MS.store(ms, Ordering::Relaxed);
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 struct State {
@@ -36,6 +48,8 @@ pub struct Lcdc {
     /// update (a torn update); that frame keeps the last image, and only a
     /// state that persists over `TORN_LIMIT` captures is an error.
     torn: u32,
+    /// Host only: wall-clock time of the last completed capture.
+    last_capture_wall: Option<Instant>,
 }
 const TORN_LIMIT: u32 = 8;
 impl Lcdc {
@@ -68,6 +82,7 @@ impl Lcdc {
             },
             input: None,
             torn: 0,
+            last_capture_wall: None,
         })
     }
     fn r(&self, offset: usize) -> u32 {
@@ -139,6 +154,14 @@ impl Lcdc {
         if !self.layouts.any() {
             return Ok(());
         }
+        let min_ms = SCANOUT_MIN_INTERVAL_MS.load(Ordering::Relaxed);
+        if min_ms > 0
+            && self
+                .last_capture_wall
+                .is_some_and(|at| at.elapsed().as_millis() < u128::from(min_ms))
+        {
+            return Ok(());
+        }
         let decoded = match fujimod_framebuffer_xp4::decode(&self.state.regs, self.layouts) {
             Ok(decoded) => {
                 self.torn = 0;
@@ -193,6 +216,7 @@ impl Lcdc {
                 }
             }
         };
+        self.last_capture_wall = Some(Instant::now());
         cx.scanout(Frame {
             output: self.output(),
             sequence: self.state.sequence,

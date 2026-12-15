@@ -800,6 +800,7 @@ fn block_register_layouts(
             | BlockDevice::ByteI2c { .. }
             | BlockDevice::UnmodeledBusDrain { .. }
             | BlockDevice::BankCommand { .. }
+            | BlockDevice::PowerHold { .. }
             | BlockDevice::RegisterStorage { .. } => {}
         }
     }
