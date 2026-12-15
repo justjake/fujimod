@@ -345,6 +345,32 @@ fn connect_sensor(
     let live = &mut live["model"];
     live["sensor_clock"] = json!(SENSOR_FRAMES);
     live["frame_period"] = Value::Null;
+    // The sensor now supplies the physical frame clock and radiometric
+    // image formation; an external phase clock or optical law cannot drive
+    // the same frames.
+    let (external_phase, external_optics) = match live.get("options").and_then(Value::as_object) {
+        Some(options) => (
+            options.get("phase_source").is_some_and(|value| !value.is_null()),
+            options.get("optics").is_some_and(|value| !value.is_null()),
+        ),
+        None => (false, false),
+    };
+    if external_phase || external_optics {
+        if let Some(options) = live.get_mut("options").and_then(Value::as_object_mut) {
+            if external_phase {
+                options.insert("phase_source".into(), Value::Null);
+            }
+            if external_optics {
+                options.insert("optics".into(), Value::Null);
+            }
+        }
+        if external_phase {
+            live["phase_edges"] = Value::Null;
+        }
+        if external_optics {
+            live["position"] = Value::Null;
+        }
+    }
     live["radiometric"] = json!({
         "frames": SENSOR_FRAMES,
         "exposure": "sensor_exposure",
