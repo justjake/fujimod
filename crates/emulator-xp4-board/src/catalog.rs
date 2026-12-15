@@ -835,6 +835,22 @@ impl Catalog {
         if !commands.is_empty() {
             out.insert("bank_command_registers".into(), json!(commands));
         }
+        let mut power_holds = Vec::new();
+        for block in self.with_device("power_hold") {
+            if block.size() != 4 || !block.base().is_multiple_of(4) {
+                return Err(format!(
+                    "power hold {} requires one aligned word",
+                    block.id()
+                ));
+            }
+            power_holds.push(block.base());
+        }
+        if power_holds.len() > 1 {
+            return Err("at most one power hold register is supported".into());
+        }
+        if let Some(address) = power_holds.first().copied() {
+            out.insert("power_hold_register".into(), json!(address));
+        }
         out.insert("register_banks".into(), json!(self.register_storage()?));
         Ok(())
     }
