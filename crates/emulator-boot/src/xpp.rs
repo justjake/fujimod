@@ -2112,25 +2112,37 @@ mod tests {
     }
 
     #[test]
-    fn only_xpro2_selects_the_first_input_capture_bank() {
+    fn only_xpro2_declares_the_input_capture_reset_input() {
         for (configuration, expected) in [
-            ("xpro2-511", &[(0xfff2f000, 5)][..]),
-            ("xt20-211", &[]),
-            ("xt2-441", &[]),
-            ("gfx50r-311", &[]),
+            ("xpro2-511", Some((0xfff2_f000u64, 2u8, 90u64))),
+            ("xt20-211", None),
+            ("xt2-441", None),
+            ("gfx50r-311", None),
         ] {
             let resolved = ResolvedConfiguration::bundled(configuration).unwrap();
-            let maps = block_register_layouts(
-                &resolved.reference.soc,
-                &body_board(&resolved).unwrap().block_overrides,
-            )
-            .unwrap();
-            assert_eq!(
-                maps.input_capture_banks.as_slice(),
-                expected,
-                "{configuration}"
-            );
+            let capture = resolved
+                .hardware_inputs()
+                .unwrap()
+                .capture
+                .as_ref()
+                .map(|capture| (capture.base, capture.channel, capture.irq));
+            assert_eq!(capture, expected, "{configuration}");
         }
+        let resolved = ResolvedConfiguration::bundled("xpro2-511").unwrap();
+        let assembly = assemble(
+            &resolved,
+            &Inputs {
+                starts: &starts(),
+                sub_cpu_registers: &[],
+                assets: &BTreeMap::new(),
+                sensor_image: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            node(&assembly.devices, "flash")["capture"],
+            json!({"base": 0xfff2_f000_u64, "channel": 2, "irq": 90, "completion_ticks": 9_000})
+        );
     }
 
     #[test]
@@ -2145,26 +2157,21 @@ mod tests {
                 .unwrap();
             window.base = base;
             window.size = size;
-            let mut overrides = body_board(&resolved).unwrap().block_overrides.clone();
-            let input_capture = overrides
-                .iter_mut()
-                .find(|row| row.block_id == "capture0")
-                .unwrap();
-            let BlockDevice::InputCapture {
-                channels,
-                transmit_requests,
-                ..
-            } = &mut input_capture.device
-            else {
-                panic!("X-Pro2 capture0 has no input-capture declaration");
-            };
-            *channels = channel_count;
+            let mut transmit_requests = Vec::new();
             if dma {
                 transmit_requests.push(fujimod_catalog::soc::CaptureTransmit {
                     channel: 2,
                     request: 32,
                 });
             }
+            let overrides = vec![BlockOverride {
+                block_id: "capture0".to_string(),
+                device: BlockDevice::InputCapture {
+                    channels: channel_count,
+                    transmit_requests,
+                    basis: "test".to_string(),
+                },
+            }];
             block_register_layouts(&soc, &overrides)
         };
         for (base, size, channels, dma) in [
