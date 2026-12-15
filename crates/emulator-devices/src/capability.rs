@@ -121,6 +121,11 @@ pub trait LensApertureRing {
     fn aperture_ring(&self) -> Result<u16, String>;
     /// Move the ring without moving the iris motor.
     fn set_aperture_ring(&mut self, f_tenths: u16) -> Result<(), String>;
+    /// The ring's manual stops in F-number tenths (excluding A = 0), or `None`
+    /// if the device does not restrict stops.
+    fn aperture_ring_stops(&self) -> Option<Vec<u16>> {
+        None
+    }
 }
 impl Capability for dyn LensApertureRing {
     fn of(device: &dyn Device) -> Option<&Self> {

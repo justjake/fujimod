@@ -187,15 +187,6 @@ impl Run for Live {
         }
         fujimod_emulator_boot::lcd_frames(&mut self.camera.session)
     }
-    fn has_aperture_ring(&self) -> bool {
-        self.camera.xp4_inputs().is_some()
-    }
-    fn set_aperture_ring(&mut self, ring: u16) -> Result<(), String> {
-        self.camera
-            .xp4_inputs()
-            .ok_or_else(|| "camera has no XP4 lens aperture ring".to_owned())?
-            .set_lens_aperture_ring(ring)
-    }
     fn has_xp4_power_switch(&self) -> bool {
         self.camera.xp4_inputs().is_some()
     }

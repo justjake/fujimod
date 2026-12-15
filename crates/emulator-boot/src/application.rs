@@ -1559,6 +1559,12 @@ fn xp4_contact_nodes(devices: &xp4::Definition) -> Value {
             }]},
         }));
     }
+    if let Some(lens) = &devices.xp4_lens_link {
+        nodes.push(json!({
+            "name": xp4::shared::spi_node_name(lens.base),
+            "model": {"kind": "spi-controller"},
+        }));
+    }
     json!(nodes)
 }
 

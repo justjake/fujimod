@@ -242,6 +242,32 @@ impl<T: Device> fujimod_emulator_devices::capability::UsbPort for Connected<T> {
             .packet_bytes()
     }
 }
+/// The shared model's lens aperture ring, through its lock.
+impl<T: Device> fujimod_emulator_devices::capability::LensApertureRing for Connected<T> {
+    fn aperture_ring(&self) -> Result<u16, String> {
+        self.0
+            .lock()
+            .map_err(|_| "XP4 lens lock poisoned")?
+            .lens_aperture_ring()
+            .ok_or("XP4 device has no lens aperture ring")?
+            .aperture_ring()
+    }
+    fn set_aperture_ring(&mut self, f_tenths: u16) -> Result<(), String> {
+        self.0
+            .lock()
+            .map_err(|_| "XP4 lens lock poisoned")?
+            .lens_aperture_ring_mut()
+            .ok_or("XP4 device has no lens aperture ring")?
+            .set_aperture_ring(f_tenths)
+    }
+    fn aperture_ring_stops(&self) -> Option<Vec<u16>> {
+        self.0
+            .lock()
+            .ok()?
+            .lens_aperture_ring()?
+            .aperture_ring_stops()
+    }
+}
 impl<T: Device> Device for Connected<T> {
     fn name(&self) -> &'static str {
         self.0.lock().unwrap().name()
@@ -260,6 +286,18 @@ impl<T: Device> Device for Connected<T> {
     }
     fn serial_status_mut(&mut self) -> Option<&mut (dyn SerialStatus + 'static)> {
         self.0.lock().ok()?.serial_status_mut()?;
+        Some(self)
+    }
+    fn lens_aperture_ring(
+        &self,
+    ) -> Option<&(dyn fujimod_emulator_devices::capability::LensApertureRing + 'static)> {
+        self.0.lock().ok()?.lens_aperture_ring()?;
+        Some(self)
+    }
+    fn lens_aperture_ring_mut(
+        &mut self,
+    ) -> Option<&mut (dyn fujimod_emulator_devices::capability::LensApertureRing + 'static)> {
+        self.0.lock().ok()?.lens_aperture_ring_mut()?;
         Some(self)
     }
     fn analog_inputs(

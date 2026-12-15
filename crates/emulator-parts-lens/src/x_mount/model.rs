@@ -1253,4 +1253,7 @@ impl fujimod_emulator_devices::capability::LensApertureRing for Port {
     fn set_aperture_ring(&mut self, f_tenths: u16) -> Result<(), String> {
         Port::set_aperture_ring(self, f_tenths)
     }
+    fn aperture_ring_stops(&self) -> Option<Vec<u16>> {
+        Some(Port::aperture_ring_stops(self))
+    }
 }
