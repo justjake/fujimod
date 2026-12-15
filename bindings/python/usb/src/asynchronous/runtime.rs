@@ -87,6 +87,14 @@ impl Body for Peer {
         let data = writes.into_iter().flat_map(|(_, bytes)| bytes).collect();
         self.unit("write_many", json!({"ranges": ranges}), data)
     }
+    fn crc32(&mut self, range: runtime::Range) -> Pending<'_, u32> {
+        let pending = self.request("crc32", json!(range), vec![]);
+        Box::pin(async move {
+            Ok(u32::from_le_bytes(pending.await?.try_into().map_err(
+                |_| runtime::Error::Body("crc32 result size".into()),
+            )?))
+        })
+    }
     fn synchronize(&mut self, range: runtime::Range) -> Pending<'_, ()> {
         self.unit("synchronize", json!(range), vec![])
     }

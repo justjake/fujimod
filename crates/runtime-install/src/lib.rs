@@ -78,6 +78,12 @@ pub trait Body: Send {
             Ok(())
         })
     }
+    /// The IEEE CRC-32 (zlib's) of a range. A body that can compute it on
+    /// the device overrides this so the bytes do not cross the transport; this
+    /// default reads the range and computes it here.
+    fn crc32(&mut self, range: Range) -> Pending<'_, u32> {
+        Box::pin(async move { Ok(crc32(&self.read(range).await?)) })
+    }
     fn synchronize(&mut self, range: Range) -> Pending<'_, ()>;
     fn protect(&mut self, range: Range) -> Pending<'_, ()>;
     fn control(&mut self, entry: u64, operation: u32) -> Pending<'_, ()>;
@@ -85,6 +91,17 @@ pub trait Body: Send {
     fn placed(&mut self, _image: &RuntimeImage, _lease: &Lease) -> Pending<'_, ()> {
         Box::pin(async { Ok(()) })
     }
+}
+/// The IEEE CRC-32 that zlib's `crc32` computes.
+pub fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = !0u32;
+    for &byte in bytes {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xedb8_8320 & (crc & 1).wrapping_neg());
+        }
+    }
+    !crc
 }
 pub enum Placement<'a> {
     Relocate,
@@ -227,8 +244,9 @@ impl Installer {
             address: self.image.link_base | self.image.control.read_alias,
             size: self.image.bytes.len() as u64,
         };
-        if body.read(range).await? != self.image.bytes {
-            return Err(Error::Invalid("image upload readback differs"));
+        // One checksum of the uploaded range verifies the single transfer.
+        if body.crc32(range).await? != crc32(&self.image.bytes) {
+            return Err(Error::Invalid("image upload checksum differs"));
         }
         Ok(())
     }
@@ -295,7 +313,9 @@ impl Installer {
             })
             .collect()
     }
-    /// One control operation. Device waits: one ownership read, one write
+    /// One control operation. Upload verified the image bytes; before each
+    /// call the lease cookie (magic and nonce in the image's state) shows the
+    /// region is still this lease's. Device waits: one cookie read, one write
     /// batch, the body's synchronization and control call, one result read, and
     /// for INSTALL/ROLLBACK a synchronization and one hook read. The mailbox
     /// echo of nonce, operation and the fresh token verifies the control words;
@@ -317,19 +337,11 @@ impl Installer {
             size: 4,
         };
         let ownership = body
-            .read_many(vec![
-                Range {
-                    address: self.image.link_base | c.read_alias,
-                    size: u64::from(c.code_size),
-                },
-                word(c.magic_offset),
-                word(c.nonce_offset),
-            ])
+            .read_many(vec![word(c.magic_offset), word(c.nonce_offset)])
             .await?;
-        if ownership.len() != 3
-            || ownership[0] != self.image.bytes[..c.code_size as usize]
-            || ownership[1] != c.magic.to_le_bytes()
-            || ownership[2] != c.nonce.to_le_bytes()
+        if ownership.len() != 2
+            || ownership[0] != c.magic.to_le_bytes()
+            || ownership[1] != c.nonce.to_le_bytes()
         {
             return Err(Error::Invalid("image ownership lost"));
         }
