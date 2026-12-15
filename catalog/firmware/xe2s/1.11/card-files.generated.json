@@ -314,18 +314,6 @@
         "sha256": "6eb1ea80bd124d63d5f2759560cd8806cd3b20e96019887584ddce5d5c47b4f9"
       },
       {
-        "name": "card_service_0x9447b0",
-        "address": 9717680,
-        "size": 32,
-        "sha256": "602230d862ad4639ac7a6612f12f1187f0e638c804c3317bc0cdb1bab9266353"
-      },
-      {
-        "name": "card_service_0x9446e0",
-        "address": 9717472,
-        "size": 148,
-        "sha256": "b8c4987284f2ac15ac81a44c89ccf6b1181b81b6555e5b582fe281601912254c"
-      },
-      {
         "name": "card_service_cache",
         "address": 271908,
         "size": 532,
