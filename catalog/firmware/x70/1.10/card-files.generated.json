@@ -326,5 +326,17 @@
         "sha256": "4f5e46f3fcacb11933fd0f5e8fc33ae5837f738e38902a0e475c040ac5897890"
       }
     ]
-  }
+  },
+  "capture_busy": [
+    {
+      "name": "record_transition_save",
+      "address": 22957814,
+      "size": 2
+    },
+    {
+      "name": "completion_token_slots",
+      "address": 12943032,
+      "size": 64
+    }
+  ]
 }
