@@ -1,0 +1,10 @@
+{
+  "$schema": "https://fujimod.com/schemas/emulator-run-overlay.schema.json",
+  "schema": 1,
+  "id": "xe2s-111-display-lcd",
+  "configuration_id": "xe2s-111",
+  "change": {
+    "kind": "display_timing",
+    "frame_ticks": 220000
+  }
+}

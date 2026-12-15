@@ -1289,6 +1289,27 @@ fn statistics_dma_uses_its_selected_latency_instead_of_the_scene_frame_period() 
 mod output_timing;
 
 #[test]
+fn exr2_display_overlay_changes_only_the_display_period() {
+    let base = prepare("xe2s-111", &[]).unwrap();
+    let lcd = prepare("xe2s-111", &["xe2s-111-display-lcd".into()]).unwrap();
+    assert_eq!(
+        model(&base, "display_timing")["options"]["frame_ticks"],
+        400_000
+    );
+    assert_eq!(
+        model(&lcd, "display_timing")["options"]["frame_ticks"],
+        220_000
+    );
+    let mut changed = lcd.devices_value.clone();
+    for node in changed["nodes"].as_array_mut().unwrap() {
+        if node["name"] == "display_timing" {
+            node["model"]["options"]["frame_ticks"] = json!(400_000);
+        }
+    }
+    assert_eq!(changed, base.devices_value);
+}
+
+#[test]
 fn x70_display_profile_changes_only_the_display_clock() {
     let base = prepare("x70-110", &[]).unwrap();
     let fast = prepare("x70-110", &["x70-110-display-60hz".into()]).unwrap();
