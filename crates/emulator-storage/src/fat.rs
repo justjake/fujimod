@@ -3,6 +3,7 @@
 //! Supports one MBR partition, mirrored or explicitly active FATs, and 8.3
 //! names and bounded ASCII long names; malformed chains and directory aliases refuse.
 mod edit;
+mod exfat;
 mod long_names;
 pub use edit::merge;
 
@@ -17,6 +18,13 @@ pub const MAX_BYTES: usize = 96 * 1024 * 1024;
 /// section addresses) and an official update. Host file reads retain their separate per-request bound.
 pub const MAX_PRELOAD_BYTES: usize = 1280 * 1024 * 1024;
 pub const MAX_ENTRIES: usize = 4096;
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Filesystem {
+    #[default]
+    Fat32,
+    Exfat,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Options {
@@ -27,6 +35,8 @@ pub struct Options {
     pub label: String,
     #[serde(default)]
     pub read_only_files: Vec<String>,
+    #[serde(default)]
+    pub filesystem: Filesystem,
 }
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -51,6 +61,7 @@ struct DirEntry {
     attributes: u8,
     first: u32,
     size: u32,
+    no_fat_chain: bool,
 }
 fn u16_at(bytes: &[u8], offset: usize) -> u16 {
     u16::from_le_bytes(bytes[offset..offset + 2].try_into().unwrap())
@@ -80,6 +91,7 @@ pub struct Reader<'a> {
     active: Option<u32>,
     root: u32,
     reserved: u32,
+    exfat: bool,
 }
 #[derive(Serialize)]
 pub struct Geometry {
@@ -111,10 +123,10 @@ impl<'a> Reader<'a> {
         }
         let parts: Vec<_> = (0..4)
             .map(|i| 446 + i * 16)
-            .filter(|&p| matches!(mbr[p + 4], 0x0b | 0x0c) && u32_at(mbr, p + 12) != 0)
+            .filter(|&p| matches!(mbr[p + 4], 0x07 | 0x0b | 0x0c) && u32_at(mbr, p + 12) != 0)
             .collect();
         if parts.len() != 1 {
-            return err("Expected one FAT32 partition");
+            return err("Expected one FAT32 or exFAT partition");
         }
         let start = u32_at(mbr, parts[0] + 8);
         let count = u32_at(mbr, parts[0] + 12);
@@ -123,7 +135,25 @@ impl<'a> Reader<'a> {
                 .checked_add(count)
                 .is_none_or(|end| end > card.sectors())
         {
-            return err("FAT32 partition exceeds card");
+            return err("Partition exceeds card");
+        }
+        if mbr[parts[0] + 4] == 0x07 {
+            let (fat, data, spc, fat_sectors, clusters, root) =
+                exfat::parse_boot(card, start, count)?;
+            return Ok(Self {
+                card,
+                start,
+                fat,
+                data,
+                spc,
+                fats: 1,
+                fat_sectors,
+                clusters,
+                active: None,
+                root,
+                reserved: fat - start,
+                exfat: true,
+            });
         }
         let boot = card.sector(start)?;
         let spc = boot[13] as u32;
@@ -180,11 +210,12 @@ impl<'a> Reader<'a> {
             active,
             root,
             reserved,
+            exfat: false,
         })
     }
     fn allocation(&self, cluster: u32) -> Result<u32, String> {
         if !(2..self.clusters + 2).contains(&cluster) {
-            return err("FAT32 cluster outside data region");
+            return err("Cluster outside data region");
         }
         let mut previous = None;
         for copy in 0..self.fats {
@@ -194,7 +225,8 @@ impl<'a> Reader<'a> {
             let sector = self
                 .card
                 .sector(self.fat + copy * self.fat_sectors + cluster / 128)?;
-            let value = u32_at(sector, (cluster % 128 * 4) as usize) & 0x0fffffff;
+            let raw_val = u32_at(sector, (cluster % 128 * 4) as usize);
+            let value = if self.exfat { raw_val } else { raw_val & 0x0fffffff };
             if previous.is_some_and(|p| p != value) {
                 return err("Mirrored FAT entries disagree");
             }
@@ -204,7 +236,8 @@ impl<'a> Reader<'a> {
     }
     fn next(&self, cluster: u32) -> Result<Option<u32>, String> {
         let value = self.allocation(cluster)?;
-        if value >= 0x0ffffff8 {
+        let eof = if self.exfat { 0xfffffff8 } else { 0x0ffffff8 };
+        if value >= eof {
             return Ok(None);
         }
         if !(2..self.clusters + 2).contains(&value) {
@@ -226,6 +259,18 @@ impl<'a> Reader<'a> {
         Ok(chain)
     }
     fn directory(&self, first: u32) -> Result<Vec<DirEntry>, String> {
+        if self.exfat {
+            let mut sectors = Vec::new();
+            for cluster in self.chain(first, 64)? {
+                for sector in 0..self.spc {
+                    sectors.push(
+                        self.card
+                            .sector(self.data + (cluster - 2) * self.spc + sector)?,
+                    );
+                }
+            }
+            return exfat::decode_directory_sectors(sectors.into_iter());
+        }
         let mut entries = Vec::new();
         let mut names = BTreeSet::new();
         // Validate the complete directory chain even if its first sector ends early.
@@ -269,6 +314,7 @@ impl<'a> Reader<'a> {
                         attributes: raw[11],
                         first: ((u16_at(raw, 20) as u32) << 16) | u16_at(raw, 26) as u32,
                         size: u32_at(raw, 28),
+                        no_fat_chain: false,
                     });
                     if entries.len() > MAX_ENTRIES {
                         return err("Directory exceeds entry bound");
@@ -311,8 +357,16 @@ impl<'a> Reader<'a> {
                 }
                 return Ok(Vec::new());
             }
-            let allocation =
-                self.chain(entry.first, max_bytes.div_ceil(self.spc as usize * 512))?;
+            let cluster_bytes = self.spc as usize * 512;
+            let count = (entry.size as usize).div_ceil(cluster_bytes);
+            let allocation = if entry.no_fat_chain {
+                if entry.first < 2 || entry.first as u64 + count as u64 > self.clusters as u64 + 2 {
+                    return err("Contiguous exFAT allocation out of bounds");
+                }
+                (entry.first..entry.first + count as u32).collect()
+            } else {
+                self.chain(entry.first, max_bytes.div_ceil(cluster_bytes))?
+            };
             if allocation.len() * (self.spc as usize * 512) < entry.size as usize {
                 return err("FAT chain does not cover file size");
             }
@@ -482,6 +536,19 @@ pub fn format<T: AsRef<[u8]>>(options: &Options, files: &[(String, T)]) -> Resul
         sectors: options.sectors,
         max_dirty_sectors: options.max_dirty_sectors,
     })?;
+    if options.filesystem == Filesystem::Exfat {
+        let normalized = normalize_paths(files)?;
+        let read_only = options
+            .read_only_files
+            .iter()
+            .map(|path| normalize_path(path, false))
+            .collect::<Result<BTreeSet<_>, _>>()?;
+        if read_only.iter().any(|path| !normalized.contains(path)) {
+            return err("Read-only path is absent from the formatted files");
+        }
+        exfat::format(&mut card, options, &normalized, &read_only, files)?;
+        return Ok(card);
+    }
     if !options.sectors_per_cluster.is_power_of_two()
         || options.sectors_per_cluster > 128
         || options.partition_start == 0
@@ -698,6 +765,7 @@ mod tests {
             sectors_per_cluster: 64,
             label: "CAMERA".into(),
             read_only_files: Vec::new(),
+            filesystem: Filesystem::Fat32,
         }
     }
     #[test]
@@ -830,6 +898,7 @@ mod input_tests {
             sectors_per_cluster: 64,
             label: "TEST".into(),
             read_only_files: vec!["/KODACH~1.JSO".into()],
+            filesystem: Filesystem::Fat32,
         };
         let card = format(&options, &[("KODACH~1.JSO".into(), b"recipe".to_vec())]).unwrap();
         let reader = Reader::new(&card).unwrap();
@@ -841,5 +910,32 @@ mod input_tests {
         );
         assert_eq!(reader.read("/kodach~1.jso", 100).unwrap(), b"recipe");
         assert_eq!(reader.geometry().partition_start, 8192);
+    }
+    #[test]
+    fn exfat_format_and_reader_round_trip() {
+        let mut options = super::tests::options();
+        options.filesystem = Filesystem::Exfat;
+        let payload: Vec<_> = (0..70001).map(|n| (n * 7) as u8).collect();
+        let card = format(
+            &options,
+            &[
+                ("FFBOOT.BIN".into(), payload.clone()),
+                ("FUJIMOD/FILMS/CINESTILL_800T.JSN".into(), b"{\"a\":1}".to_vec()),
+                ("EMPTY.BIN".into(), vec![]),
+            ],
+        )
+        .unwrap();
+        let reader = Reader::new(&card).unwrap();
+        assert_eq!(reader.read("/ffboot.bin", 200_000).unwrap(), payload);
+        assert_eq!(
+            reader
+                .read("FUJIMOD/FILMS/CINESTILL_800T.JSN", 1024)
+                .unwrap(),
+            b"{\"a\":1}"
+        );
+        assert_eq!(reader.read("EMPTY.BIN", 1024).unwrap(), b"");
+        let tree = reader.tree().unwrap();
+        assert!(tree.iter().any(|e| e.path == "/FFBOOT.BIN" && e.bytes == 70001));
+        assert!(tree.iter().any(|e| e.path == "/FUJIMOD"));
     }
 }

@@ -16,6 +16,7 @@ def format_card(
     label: str = "CAMERA",
     read_only: Iterable[str] = (),
     max_dirty_sectors: int = 1 << 21,
+    filesystem: str = "fat32",
 ) -> _native.CardMedium:
     options = json.dumps(
         dict(
@@ -25,6 +26,7 @@ def format_card(
             sectors_per_cluster=sectors_per_cluster,
             label=label,
             read_only_files=list(read_only),
+            filesystem=filesystem,
         )
     )
     return _native.CardMedium.formatted(options, list(files))
