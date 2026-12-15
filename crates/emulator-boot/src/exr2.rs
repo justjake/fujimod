@@ -265,6 +265,34 @@ fn connect_sensor(
     let color = imaging
         .and_then(|imaging| imaging.capture_color.as_ref())
         .ok_or_else(|| format!("body {body} declares no capture color"))?;
+    // Bodies whose image input sends packed three-byte register records keep
+    // the store-only register sensor: its readouts carry the scene's declared
+    // linear response, and live view keeps its own external frame source.
+    let packed_words = node_named(nodes, "image-input", body)?["model"]["options"]["command"]
+        == json!("packed_words");
+    if packed_words {
+        let model = &mut node_named(nodes, "image-input", body)?["model"];
+        model["sensor"] = json!({
+            "frames": SENSOR_FRAMES,
+            "options": {
+                "width": capture.width,
+                "height": capture.height,
+                "image_area": color.sensor_image_area,
+                "cfa": color.sensor_cfa,
+                "black": color.black,
+                "full_scale": color.full_scale,
+                "reference_white": color.reference_white,
+            },
+            "controls": {"kind": "register-records"},
+        });
+        return color
+            .initial_rgb
+            .iter()
+            .map(|value| {
+                u8::try_from(*value).map_err(|_| format!("body {body} initial RGB exceeds a byte"))
+            })
+            .collect();
+    }
     let radiometry = color
         .radiometry
         .as_ref()
