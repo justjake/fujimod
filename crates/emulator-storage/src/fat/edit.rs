@@ -278,6 +278,7 @@ mod tests {
                 sectors_per_cluster: 1,
                 label: "FILES".into(),
                 read_only_files: vec![],
+                filesystem: Filesystem::Fat32,
             },
             &[
                 ("/DCIM/100_FUJI/A.JPG".into(), vec![37; 1700]),

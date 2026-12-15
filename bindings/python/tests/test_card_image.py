@@ -9,8 +9,11 @@ from fujimod.emulator.media import format_card, load_card_image, write_card_imag
 SECTORS = 0x800000
 
 
-def test_export_reload_round_trip(tmp_path: Path) -> None:
-    medium = format_card([("A/HELLO.TXT", b"hello")], sectors=SECTORS)
+@pytest.mark.parametrize("filesystem", ["fat32", "exfat"])
+def test_export_reload_round_trip(tmp_path: Path, filesystem: str) -> None:
+    medium = format_card(
+        [("A/HELLO.TXT", b"hello")], sectors=SECTORS, filesystem=filesystem
+    )
     medium.write_sectors(1 << 20, b"\x5a" * 1024)
     image = tmp_path / "card.img"
     report = write_card_image(medium, image)
