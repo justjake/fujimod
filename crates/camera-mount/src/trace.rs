@@ -4,11 +4,9 @@
 //! them on standard error.
 use std::io::Write;
 
-const VARIABLE: &str = "FUJIMOD_MOUNT_TRACE";
-
 /// Write one report when tracing is on; the report is built only then.
 pub fn emit(report: impl FnOnce() -> serde_json::Value) {
-    let Some(value) = std::env::var_os(VARIABLE) else {
+    let Some(value) = std::env::var_os("FUJIMOD_MOUNT_TRACE") else {
         return;
     };
     let line = format!("{}\n", report());
