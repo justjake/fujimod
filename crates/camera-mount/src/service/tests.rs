@@ -20,6 +20,8 @@ struct State {
     allocations: usize,
     frees: usize,
     refuse_init: bool,
+    /// The helper's call never answers, as when it blocks in the camera.
+    helper_times_out: bool,
     maximum_allocation: Option<u32>,
     /// ff80 memory reads, memory writes and queries received.
     commands: [usize; 3],
@@ -104,6 +106,9 @@ impl Peer for Device {
                         }
                         _ => panic!("unplanned allocator callback"),
                     },
+                    0x100000 if s.helper_times_out => {
+                        return Err(Error::Timeout(fujimod_usb::error::TransferStage::BulkOut));
+                    }
                     0x100000 => {
                         assert_eq!(w(16), 0x40102000);
                         assert_eq!(s.word(w(16) + 68), 13);
@@ -244,6 +249,35 @@ fn completed_setup_refusal_frees_its_allocation_and_restores_the_bootstrap_routi
         let s = state.lock().unwrap();
         restored(&s);
         assert_eq!((s.allocations, s.frees), (1, 1));
+    });
+}
+
+#[test]
+fn an_unanswered_setup_call_reports_its_step_and_failure_with_the_retained_allocation() {
+    block_on(async {
+        let (state, facts, bulk, limits) = fixture();
+        state.lock().unwrap().helper_times_out = true;
+        let mut session = peer_session(Device(state.clone()), 1 << 20, None)
+            .await
+            .unwrap();
+        let Err(error) = Service::install(&mut session, limits, &bulk, &facts).await else {
+            panic!("an unanswered call cannot complete setup");
+        };
+        let text = error.to_string();
+        for part in [
+            "timed out during BulkOut",
+            "helper setup (helper_instruction_sync) cleanup then failed",
+            "Setup completion unknown; helper allocation retained",
+        ] {
+            assert!(text.contains(part), "{part:?} missing from {text:?}");
+        }
+        assert_ne!(session.state(), SessionState::Ready);
+        let s = state.lock().unwrap();
+        assert_eq!(
+            (s.allocations, s.frees),
+            (1, 0),
+            "an uncertain call keeps its allocation"
+        );
     });
 }
 

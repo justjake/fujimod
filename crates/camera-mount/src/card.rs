@@ -242,12 +242,9 @@ fn run<D: Device>(
 }
 
 fn trace(step: &str, started: Instant) {
-    if std::env::var_os("FUJIMOD_MOUNT_TRACE").is_some() {
-        eprintln!(
-            "{}",
-            serde_json::json!({"card": step, "seconds": started.elapsed().as_secs_f64()})
-        );
-    }
+    fujimod_camera_mount::trace::emit(
+        || serde_json::json!({"card": step, "seconds": started.elapsed().as_secs_f64()}),
+    );
 }
 
 fn main() {

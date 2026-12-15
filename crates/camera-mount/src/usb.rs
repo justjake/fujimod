@@ -257,6 +257,18 @@ impl<F: Sessions> Client<F> {
         {
             return Ok(Answer::Done);
         }
+        let metric = match &op {
+            Operation::Memory(_, size) => Some(("memory", u64::from(*size))),
+            Operation::Card(r) if matches!(r[..], [Request::ReadDirectory { .. }]) => {
+                Some(("sd-list", 0))
+            }
+            Operation::Card(r) if matches!(r.first(), Some(Request::ReadAt { .. })) => {
+                Some(("sd", card_read_bytes))
+            }
+            Operation::Flash(_, size) => Some(("flash", u64::from(*size))),
+            Operation::Close | Operation::Unload => Some(("release", 0)),
+            _ => None,
+        };
         let acquisition = std::time::Instant::now();
         let previous = self.lease.take();
         let reused = previous.is_some();
@@ -277,6 +289,11 @@ impl<F: Sessions> Client<F> {
                         if matches!(error, fujimod_usb::Error::CompletionUnknown) {
                             self.fence();
                         }
+                        crate::trace::emit(|| {
+                            serde_json::json!({"mount_io":metric.map_or("other", |(kind, _)| kind),
+                                "success":false,"last_phase":"open","error":error.to_string(),
+                                "acquisition_seconds":acquisition.elapsed().as_secs_f64()})
+                        });
                         return Err(error);
                     }
                 };
@@ -288,18 +305,6 @@ impl<F: Sessions> Client<F> {
             Operation::Card(requests) => requests.len(),
             _ => 1,
         };
-        let metric = match &op {
-            Operation::Memory(_, size) => Some(("memory", u64::from(*size))),
-            Operation::Card(r) if matches!(r[..], [Request::ReadDirectory { .. }]) => {
-                Some(("sd-list", 0))
-            }
-            Operation::Card(r) if matches!(r.first(), Some(Request::ReadAt { .. })) => {
-                Some(("sd", card_read_bytes))
-            }
-            Operation::Flash(_, size) => Some(("flash", u64::from(*size))),
-            Operation::Close | Operation::Unload => Some(("release", 0)),
-            _ => None,
-        };
         let mut transport = Transport::new(
             self.bulk.as_ref(),
             self.limits,
@@ -309,6 +314,10 @@ impl<F: Sessions> Client<F> {
         transport.resume(mapping);
         if !reads_only && let Err(error) = transport.restore(&mut session).await {
             self.fence();
+            crate::trace::emit(|| {
+                serde_json::json!({"mount_io":metric.map_or("other", |(kind, _)| kind),
+                    "success":false,"last_phase":"restore","error":error.to_string()})
+            });
             return Err(error);
         }
         let mut cleanup_known = true;
@@ -316,9 +325,13 @@ impl<F: Sessions> Client<F> {
         let mut phases = serde_json::Map::new();
         let mut mark = std::time::Instant::now();
         let mut helper_wait = None;
-        let mut phase = |name: &str| {
+        // The step a failed transaction completed last, and the failed request.
+        let mut last_phase = "acquired";
+        let mut failed_request = None;
+        let mut phase = |name: &'static str| {
             phases.insert(name.into(), mark.elapsed().as_secs_f64().into());
             mark = std::time::Instant::now();
+            last_phase = name;
         };
         let result = async {
             match op {
@@ -402,10 +415,11 @@ impl<F: Sessions> Client<F> {
                     self.mailbox_hint = volume.mailbox_address();
                     let mut responses = Vec::with_capacity(requests.len());
                     let mut result = Ok(());
-                    for request in requests {
+                    for (index, request) in requests.into_iter().enumerate() {
                         match volume.execute(request).await {
                             Ok(response) => responses.push(response),
                             Err(error) => {
+                                failed_request = Some(index);
                                 result = Err(error);
                                 break;
                             }
@@ -416,7 +430,16 @@ impl<F: Sessions> Client<F> {
                     helper_wait = Some(volume.helper_wait().as_secs_f64());
                     if let Err(error) = volume.close().await {
                         cleanup_known = false;
-                        return Err(error);
+                        // Closing a volume after a failed request reports why
+                        // the request failed, not only that the volume is fenced.
+                        return Err(match result {
+                            Err(request) => crate::service::then_failed(
+                                request,
+                                "closing the SD card volume",
+                                error,
+                            ),
+                            Ok(_) => error,
+                        });
                     }
                     phase("volume_close");
                     result
@@ -514,48 +537,56 @@ impl<F: Sessions> Client<F> {
             }
         }
         .await;
-        if !cleanup_known || session.state() != SessionState::Ready {
-            self.fence();
-            return result.and(Err(Error::CompletionUnknown));
-        }
-        let retain = result.is_ok()
-            && if self.hold {
-                !ends
+        let result = 'finish: {
+            if !cleanup_known || session.state() != SessionState::Ready {
+                self.fence();
+                break 'finish result.and(Err(Error::CompletionUnknown));
+            }
+            let retain = result.is_ok()
+                && if self.hold {
+                    !ends
+                } else {
+                    read_bytes != 0
+                        && burst_bytes + read_bytes < 64 << 20
+                        && burst_started.elapsed() < Duration::from_secs(2)
+                };
+            if retain {
+                self.lease = Some(ReadLease {
+                    session,
+                    mapping: transport.suspend(),
+                    started: burst_started,
+                    bytes: burst_bytes + read_bytes,
+                    service_checked,
+                });
             } else {
-                read_bytes != 0
-                    && burst_bytes + read_bytes < 64 << 20
-                    && burst_started.elapsed() < Duration::from_secs(2)
-            };
-        if retain {
-            self.lease = Some(ReadLease {
-                session,
-                mapping: transport.suspend(),
-                started: burst_started,
-                bytes: burst_bytes + read_bytes,
-                service_checked,
-            });
-        } else {
-            if let Err(error) = transport.restore(&mut session).await {
-                self.fence();
-                return Err(error);
+                if let Err(error) = transport.restore(&mut session).await {
+                    self.fence();
+                    break 'finish Err(error);
+                }
+                // Even a completed camera error yields its session. Unknown completion
+                // above never sends cleanup, close, reclaim or another request.
+                if let Err(error) = session.close().await {
+                    self.fence();
+                    break 'finish Err(error);
+                }
+                phase("session_close");
             }
-            // Even a completed camera error yields its session. Unknown completion
-            // above never sends cleanup, close, reclaim or another request.
-            if let Err(error) = session.close().await {
-                self.fence();
-                return Err(error);
+            result
+        };
+        // Every transaction reports, a failed or fenced one included, so a
+        // log always names the last step that completed.
+        crate::trace::emit(|| {
+            let (kind, size) = metric.unwrap_or(("other", 0));
+            let mut report = serde_json::json!({"mount_io":kind,"bytes":size,"requests":requests,
+                "seconds":started.elapsed().as_secs_f64(),"acquisition_seconds":acquisition_seconds,
+                "success":result.is_ok(),"phases":phases,"last_phase":last_phase,
+                "helper_wait_seconds":helper_wait,"fenced":self.fenced});
+            if let Err(error) = &result {
+                report["error"] = error.to_string().into();
+                report["failed_request"] = failed_request.into();
             }
-            phase("session_close");
-        }
-        if std::env::var_os("FUJIMOD_MOUNT_TRACE").is_some()
-            && let Some((kind, size)) = metric
-        {
-            eprintln!(
-                "{}",
-                serde_json::json!({"mount_io":kind,"bytes":size,"requests":requests,
-                    "seconds":started.elapsed().as_secs_f64(),"acquisition_seconds":acquisition_seconds,"success":result.is_ok(),"phases":phases,"helper_wait_seconds":helper_wait})
-            );
-        }
+            report
+        });
         result
     }
 }
