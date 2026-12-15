@@ -152,6 +152,8 @@ pub struct StillPath {
     /// when it ends, the two-plane RESZ start that waits for it scales the run's input
     /// picture ([`super::movie::rifp_inline_picture`]).
     pub movie: bool,
+    /// Shared `0xff960000..0xff96d000` film 3D LUT register pages, when wired on the board.
+    pub film_lut: Option<super::colour::FilmLutMemory>,
 }
 impl StillPath {
     /// The inline picture of a queued movie run with the RIFP words `r`, if it is one.
@@ -597,7 +599,8 @@ impl Device for Rifp {
                 && r(0x0c) | r(0x10) & 7 != 0
                 && r(0x40) | r(0x44) & 7 == 0
                 && let Some(job) = still.output.take_deferred()
-                && let Err(e) = super::still::rifp_into_resz(cx, r, raw, &job)
+                && let Err(e) =
+                    super::still::rifp_into_resz_with_lut(cx, r, raw, &job, still.film_lut.as_ref())
             {
                 // As for the other movie starts: one the model cannot follow is logged.
                 if job.two_plane() {
@@ -635,7 +638,7 @@ impl Device for Rifp {
                 && r(0x0c) | r(0x10) & 7 != 0
                 && r(0x40) | r(0x44) & 7 != 0
             {
-                match super::still::rifp_run(cx, r, raw) {
+                match super::still::rifp_run_with_lut(cx, r, raw, still.film_lut.as_ref()) {
                     Ok(picture) => {
                         self.state.yc_output = Some(picture);
                         still.output.set(Some(picture));

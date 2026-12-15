@@ -70,6 +70,158 @@
 //! YCbCr block, noise reduction, sharpening, the film grain and the later blocks are not
 //! modelled, nor is the rounding of each stage.
 use fujimod_emulator_imaging::xtrans;
+use std::sync::{Arc, Mutex};
+
+/// Base and byte span of the XP5 3D LUT register bank (`0xff960000..0xff96d000`).
+pub const FILM_LUT_BASE: u64 = 0xff96_0000;
+pub const FILM_LUT_SIZE: u64 = 0xd000;
+const LUT_AXIS: usize = 17;
+const LUT_TO_RGB: u64 = 0xcb00;
+const LUT_TO_YCBCR: u64 = 0xcb18;
+const LUT_SWITCH: u64 = 0xcb30;
+
+/// Shared backing store for the `0xff960000..0xff96d000` 3D LUT register pages written by
+/// `imgdc_register_table_write` (`01375710` on X-S20 3.30) and read during RIFP still develop.
+#[derive(Clone, Debug)]
+pub struct FilmLutMemory(Arc<Mutex<Vec<u8>>>);
+
+impl Default for FilmLutMemory {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FilmLutMemory {
+    pub fn new() -> Self {
+        Self(Arc::new(Mutex::new(vec![0u8; FILM_LUT_SIZE as usize])))
+    }
+
+    /// Record a write of `size` little-endian bytes at bus `address` inside `0xff960000..0xff96d000`.
+    pub fn write(&self, address: u64, size: u8, value: u64) {
+        let Some(offset) = address.checked_sub(FILM_LUT_BASE) else {
+            return;
+        };
+        let offset = offset as usize;
+        let bytes = value.to_le_bytes();
+        let mut buf = self.0.lock().unwrap();
+        let n = usize::from(size).min(8);
+        if offset + n <= buf.len() {
+            buf[offset..offset + n].copy_from_slice(&bytes[..n]);
+        }
+    }
+
+    /// Read a 32-bit little-endian word at `offset` from `0xff960000`.
+    pub fn word(&self, offset: u64) -> u32 {
+        let offset = offset as usize;
+        let buf = self.0.lock().unwrap();
+        if offset + 4 <= buf.len() {
+            u32::from_le_bytes(buf[offset..offset + 4].try_into().unwrap())
+        } else {
+            0
+        }
+    }
+
+    /// Replace a page slice from restored `BringupStub` entries (offsets relative to `page_base`).
+    pub fn load_page_words(
+        &self,
+        page_base: u64,
+        page_size: u64,
+        words: impl Iterator<Item = (u64, u64)>,
+    ) {
+        let Some(page_offset) = page_base.checked_sub(FILM_LUT_BASE) else {
+            return;
+        };
+        let mut buf = self.0.lock().unwrap();
+        let start = page_offset as usize;
+        let end = (start + page_size as usize).min(buf.len());
+        if start < end {
+            buf[start..end].fill(0);
+        }
+        for (off, val) in words {
+            let at = start + off as usize;
+            if at + 4 <= end {
+                buf[at..at + 4].copy_from_slice(&(val as u32).to_le_bytes());
+            }
+        }
+    }
+}
+
+/// A 17 x 17 x 17 3D lookup table of 12-bit RGB nodes unpacked from the 8-bank XP5 SRAM
+/// (`0xff960000..0xff96b640`), with the Q10 matrices that convert YCbCr to RGB (`0xff96cb00`)
+/// and back to YCbCr (`0xff96cb18`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FilmLut {
+    nodes: Vec<[u16; 3]>,
+    to_rgb: [[i32; 3]; 3],
+    to_ycbcr: [[i32; 3]; 3],
+}
+
+impl FilmLut {
+    /// Decode from `word(offset)` where `offset` is from `0xff960000`.
+    /// Returns `None` when the stage is switched off (`0xff96cb30` bit 0 == 0), matrices are
+    /// zero, or all unpacked nodes are zero.
+    pub fn from_words(word: impl Fn(u64) -> u32) -> Option<Self> {
+        if word(LUT_SWITCH) & 1 == 0 {
+            return None;
+        }
+        let to_rgb = matrix(&word, LUT_TO_RGB, false);
+        let to_ycbcr = matrix(&word, LUT_TO_YCBCR, false);
+        if to_rgb == [[0; 3]; 3] || to_ycbcr == [[0; 3]; 3] {
+            return None;
+        }
+        let mut nodes = Vec::with_capacity(LUT_AXIS * LUT_AXIS * LUT_AXIS);
+        for b in 0..LUT_AXIS {
+            for g in 0..LUT_AXIS {
+                for r in 0..LUT_AXIS {
+                    let bank = ((b & 1) << 2) | ((g & 1) << 1) | (r & 1);
+                    let index = (b >> 1) * 81 + (g >> 1) * 9 + (r >> 1);
+                    let off = ((bank * 729 + index) * 8) as u64;
+                    let w0 = word(off);
+                    let w1 = word(off + 4);
+                    nodes.push([
+                        (w0 & 0xfff) as u16,
+                        ((w0 >> 16) & 0xfff) as u16,
+                        (w1 & 0xfff) as u16,
+                    ]);
+                }
+            }
+        }
+        if nodes.iter().all(|n| *n == [0, 0, 0]) {
+            return None;
+        }
+        Some(Self {
+            nodes,
+            to_rgb,
+            to_ycbcr,
+        })
+    }
+
+    /// Transform `[Y, Cb, Cr]` (`Cb, Cr` centred at 0) through `to_rgb`, trilinear 17^3
+    /// interpolation, and `to_ycbcr`.
+    pub fn apply(&self, ycc: [f64; 3]) -> [f64; 3] {
+        let q10 = |m: [i32; 3], v: [f64; 3]| {
+            (f64::from(m[0]) * v[0] + f64::from(m[1]) * v[1] + f64::from(m[2]) * v[2]) / 1024.0
+        };
+        let rgb = self.to_rgb.map(|row| q10(row, ycc));
+        let p = rgb.map(|v| v.clamp(0.0, 255.0) / 255.0 * (LUT_AXIS - 1) as f64);
+        let i = p.map(|v| (v as usize).min(LUT_AXIS - 2));
+        let f: [f64; 3] = std::array::from_fn(|c| p[c] - i[c] as f64);
+        let mut sum = [0.0; 3];
+        for corner in 0..8usize {
+            let d = [corner & 1, corner >> 1 & 1, corner >> 2 & 1];
+            let weight: f64 = (0..3)
+                .map(|c| if d[c] == 1 { f[c] } else { 1.0 - f[c] })
+                .product();
+            let node = self.nodes
+                [(i[0] + d[0]) + LUT_AXIS * (i[1] + d[1]) + LUT_AXIS * LUT_AXIS * (i[2] + d[2])];
+            for c in 0..3 {
+                sum[c] += weight * f64::from(node[c]);
+            }
+        }
+        let rgb_out = sum.map(|v| v * 255.0 / 4095.0);
+        self.to_ycbcr.map(|row| q10(row, rgb_out))
+    }
+}
 
 /// Largest 14-bit level.
 const FULL: i32 = 0x3fff;
@@ -101,6 +253,8 @@ pub struct ColourPath {
     pub ycbcr: Option<[[i32; 3]; 3]>,
     /// The chroma matrix (rows Cb, Cr) when its switch is set, unity 0x400.
     pub chroma: Option<[[i32; 2]; 2]>,
+    /// Optional 17 x 17 x 17 film 3D LUT stage (`0xff960000..0xff96cb34`).
+    pub lut: Option<Box<FilmLut>>,
 }
 
 /// A 13-bit signed field.
@@ -191,7 +345,13 @@ impl ColourPath {
             // A zero matrix with the switch set is a programmed stage: the monochrome film
             // simulations.
             chroma: (word(YC_SWITCHES) & 1 << 4 != 0 && chroma != IDENTITY).then_some(chroma),
+            lut: None,
         }
+    }
+    /// Attach a decoded film 3D LUT stage.
+    pub fn with_lut(mut self, lut: Option<FilmLut>) -> Self {
+        self.lut = lut.map(Box::new);
+        self
     }
     /// No stage of the firmware changes the declared development: unity gains, no matrix, no
     /// curve, and a YCbCr matrix that is absent or BT.601 full range.
@@ -201,6 +361,7 @@ impl ColourPath {
             && self.curves.is_none()
             && self.ycbcr.is_none_or(|ycbcr| ycbcr == BT601)
             && self.chroma.is_none()
+            && self.lut.is_none()
     }
     /// Y, Cb and Cr (not clamped) of linear 14-bit red, green and blue (see the module notes).
     pub fn ycbcr(&self, linear: [u16; 3]) -> [i32; 3] {
@@ -225,6 +386,14 @@ impl ColourPath {
                 (m[1][0] * cb + m[1][1] * cr + 512) >> 10,
             );
         }
+        if let Some(lut) = &self.lut {
+            let ycc = lut.apply([f64::from(y), f64::from(cb), f64::from(cr)]);
+            return [
+                ycc[0].round() as i32,
+                (ycc[1] + 128.0).round() as i32,
+                (ycc[2] + 128.0).round() as i32,
+            ];
+        }
         [y, cb + 128, cr + 128]
     }
     /// One line for the run's log: which stages are programmed.
@@ -241,6 +410,9 @@ impl ColourPath {
         }
         if let Some(chroma) = &self.chroma {
             parts.push(format!("chroma matrix {chroma:?}"));
+        }
+        if self.lut.is_some() {
+            parts.push("film 3D LUT".into());
         }
         match &self.ycbcr {
             Some(ycbcr) if *ycbcr != BT601 => parts.push(format!("YCbCr matrix {ycbcr:?}")),
@@ -542,5 +714,78 @@ mod tests {
             linear[0] < modelled[0],
             "a straight curve is darker than the sRGB encoding"
         );
+    }
+
+    fn write_matrix_words(mem: &FilmLutMemory, base_offset: u64, m: [[i32; 3]; 3]) {
+        for (row_idx, row) in m.iter().enumerate() {
+            let off = base_offset + (row_idx as u64) * 8;
+            let w0 = (row[0] as u32 & 0x1fff) | ((row[1] as u32 & 0x1fff) << 16);
+            let w1 = row[2] as u32 & 0x1fff;
+            mem.write(FILM_LUT_BASE + off, 4, u64::from(w0));
+            mem.write(FILM_LUT_BASE + off + 4, 4, u64::from(w1));
+        }
+    }
+
+    fn write_8bank_lut(mem: &FilmLutMemory, swap_rb: bool) {
+        for b in 0..LUT_AXIS {
+            for g in 0..LUT_AXIS {
+                for r in 0..LUT_AXIS {
+                    let bank = ((b & 1) << 2) | ((g & 1) << 1) | (r & 1);
+                    let index = (b >> 1) * 81 + (g >> 1) * 9 + (r >> 1);
+                    let off = ((bank * 729 + index) * 8) as u64;
+                    let scale = |v: usize| ((v * 4095) / (LUT_AXIS - 1)) as u32;
+                    let (nr, ng, nb) = if swap_rb {
+                        (scale(b), scale(g), scale(r))
+                    } else {
+                        (scale(r), scale(g), scale(b))
+                    };
+                    let w0 = nr | (ng << 16);
+                    let w1 = nb;
+                    mem.write(FILM_LUT_BASE + off, 4, u64::from(w0));
+                    mem.write(FILM_LUT_BASE + off + 4, 4, u64::from(w1));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn film_3d_lut_unpacks_eight_banks_and_transforms_colour() {
+        // BT.601 YCbCr -> RGB (unity 0x400) and RGB -> YCbCr (BT601).
+        let to_rgb = [[1024, 0, 1436], [1024, -352, -731], [1024, 1815, 0]];
+        let mem = FilmLutMemory::new();
+        write_matrix_words(&mem, LUT_TO_RGB, to_rgb);
+        write_matrix_words(&mem, LUT_TO_YCBCR, BT601);
+        write_8bank_lut(&mem, false);
+        // Switch off: FilmLut::from_words returns None.
+        assert!(FilmLut::from_words(|o| mem.word(o)).is_none());
+
+        // Enable switch bit 0.
+        mem.write(FILM_LUT_BASE + LUT_SWITCH, 4, 1);
+        let identity_lut = FilmLut::from_words(|o| mem.word(o)).expect("enabled identity LUT");
+        let plain = path(&stock());
+        let with_id = path(&stock()).with_lut(Some(identity_lut));
+        assert!(!with_id.is_declared());
+        let sample = [0x3000u16, 0x1000, 0x400];
+        let a = plain.ycbcr(sample);
+        let b = with_id.ycbcr(sample);
+        for i in 0..3 {
+            assert!(
+                (a[i] - b[i]).abs() <= 2,
+                "identity mismatch: {a:?} vs {b:?}"
+            );
+        }
+
+        // R <-> B swapped 8-bank table: swaps Cb and Cr polarity of red vs blue.
+        write_8bank_lut(&mem, true);
+        let swapped_lut = FilmLut::from_words(|o| mem.word(o)).expect("enabled swapped LUT");
+        let with_swap = path(&stock()).with_lut(Some(swapped_lut));
+        let swapped_out = with_swap.ycbcr([0x3000, 0x400, 0x400]);
+        let blue_out = plain.ycbcr([0x400, 0x400, 0x3000]);
+        for i in 0..3 {
+            assert!(
+                (swapped_out[i] - blue_out[i]).abs() <= 2,
+                "R<->B swap mismatch: {swapped_out:?} vs {blue_out:?}"
+            );
+        }
     }
 }

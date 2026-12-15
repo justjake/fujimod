@@ -26,6 +26,7 @@ pub fn register_all(
     bus: &mut DeviceGraph,
     windows: &[DeviceWindow],
     pins: &fujimod_emulator_devices::xp5::pins::SharedPins,
+    film_lut: Option<fujimod_emulator_xp5_imaging::imaging::colour::FilmLutMemory>,
 ) -> Result<(), String> {
     for w in windows.iter().filter(|w| {
         matches!(
@@ -375,6 +376,7 @@ pub fn register_all(
                     output: yc_output.clone(),
                     develop: still_path,
                     movie: movie_path,
+                    film_lut: still_path.then(|| film_lut.clone()).flatten(),
                 })
             } else {
                 device
@@ -627,6 +629,7 @@ mod tests {
             &mut bus,
             &windows,
             &fujimod_emulator_devices::xp5::pins::Pins::shared(),
+            None,
         )
         .unwrap();
         let mut moved = windows[1].clone();
@@ -635,7 +638,8 @@ mod tests {
             register_all(
                 &mut DeviceGraph::new(),
                 &[moved],
-                &fujimod_emulator_devices::xp5::pins::Pins::shared()
+                &fujimod_emulator_devices::xp5::pins::Pins::shared(),
+                None,
             )
             .is_err()
         );
@@ -649,17 +653,17 @@ mod tests {
         assert_eq!(windows.len(), 1);
         let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
         let mut graph = DeviceGraph::new();
-        register_all(&mut graph, &windows, &pins).unwrap();
+        register_all(&mut graph, &windows, &pins, None).unwrap();
         assert!(graph.at(STATISTICS_BASE).is_ok());
         let mut ram = windows.clone();
         ram[0]
             .options
             .insert("ram".into(), toml::Value::Boolean(true));
         let mut graph = DeviceGraph::new();
-        register_all(&mut graph, &ram, &pins).unwrap();
+        register_all(&mut graph, &ram, &pins, None).unwrap();
         assert!(graph.at(STATISTICS_BASE).is_err());
         ram[0].options.insert("ram".into(), toml::Value::Integer(1));
-        assert!(register_all(&mut DeviceGraph::new(), &ram, &pins).is_err());
+        assert!(register_all(&mut DeviceGraph::new(), &ram, &pins, None).is_err());
     }
 
     /// The sensor gates come only from `{register, mask}` tables on the window: no option is
@@ -682,7 +686,7 @@ mod tests {
             .options
             .insert("read_gate".into(), toml::Value::Boolean(false));
         let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
-        assert!(register_all(&mut DeviceGraph::new(), &windows, &pins).is_err());
+        assert!(register_all(&mut DeviceGraph::new(), &windows, &pins, None).is_err());
     }
 
     /// The X-T5 4.31 manifest's 0xff983000 window registers as the advanced-filter scaler, and
@@ -702,9 +706,9 @@ mod tests {
             Some(204)
         );
         let pins = fujimod_emulator_devices::xp5::pins::Pins::shared();
-        register_all(&mut DeviceGraph::new(), &windows, &pins).unwrap();
+        register_all(&mut DeviceGraph::new(), &windows, &pins, None).unwrap();
         let mut moved = windows[0].clone();
         moved.base = 0xff984000;
-        assert!(register_all(&mut DeviceGraph::new(), &[moved], &pins).is_err());
+        assert!(register_all(&mut DeviceGraph::new(), &[moved], &pins, None).is_err());
     }
 }
