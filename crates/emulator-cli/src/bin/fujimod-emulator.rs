@@ -927,7 +927,6 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
             ("dump", run.dump.is_some()),
             ("hash", run.hash.is_some()),
             ("save_nor", run.save_nor.is_some()),
-            ("save_card", run.save_card.is_some()),
         ],
     )?;
     boot_options
@@ -1116,6 +1115,19 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
     }
     if let Some(path) = boot_options.path(&run.save_snapshot) {
         boot::save_snapshot(&session, &path)?;
+    }
+    if let Some(path) = boot_options.path(&run.save_card) {
+        let slot = session
+            .contacts
+            .keys()
+            .next()
+            .cloned()
+            .ok_or("board has no modeled SD card slot")?;
+        let written = boot::media::save(&path, &session.card_medium(&slot)?)?;
+        eprintln!(
+            "FUJIMOD card {}: {written} nonzero sectors saved",
+            path.display()
+        );
     }
     let mut receipt = serde_json::to_value(&report).map_err(|error| error.to_string())?;
     receipt["cpu_backend"] = serde_json::json!(cpu_backend);
