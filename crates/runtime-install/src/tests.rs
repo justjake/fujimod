@@ -669,3 +669,70 @@ fn release_refuses_live_hooks_and_images_without_teardown() {
         assert!(installer.teardown(&mut body, 12).await.is_err());
     });
 }
+
+#[test]
+fn crc32_matches_zlib() {
+    assert_eq!(crc32(b""), 0);
+    assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+}
+#[test]
+fn upload_checksum_refuses_a_corrupt_transfer() {
+    struct Corrupting(Memory);
+    impl Body for Corrupting {
+        fn allocate(&mut self, s: u64, a: u64) -> Pending<'_, u64> {
+            self.0.allocate(s, a)
+        }
+        fn free(&mut self, b: u64) -> Pending<'_, ()> {
+            self.0.free(b)
+        }
+        fn read(&mut self, r: Range) -> Pending<'_, Vec<u8>> {
+            self.0.read(r)
+        }
+        fn write(&mut self, a: u64, mut b: Vec<u8>) -> Pending<'_, ()> {
+            b[100] ^= 1;
+            self.0.write(a, b)
+        }
+        fn synchronize(&mut self, r: Range) -> Pending<'_, ()> {
+            self.0.synchronize(r)
+        }
+        fn protect(&mut self, r: Range) -> Pending<'_, ()> {
+            self.0.protect(r)
+        }
+        fn control(&mut self, e: u64, o: u32) -> Pending<'_, ()> {
+            self.0.control(e, o)
+        }
+    }
+    block_on(async {
+        let mut installer = Installer::plan(image()).unwrap();
+        let mut body = Corrupting(Memory::default());
+        let error = installer
+            .prepare(&mut body, Placement::Relocate)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("checksum differs"), "{error}");
+        assert!(installer.lease.unwrap().freed);
+    });
+}
+#[test]
+fn control_checks_the_lease_cookie_not_the_code_bytes() {
+    block_on(async {
+        let mut installer = Installer::plan(image()).unwrap();
+        let mut body = Memory::default();
+        installer
+            .install(&mut body, Placement::Relocate, 11)
+            .await
+            .unwrap();
+        // A changed code byte is the upload checksum's concern, not each call's.
+        let base = installer.image.link_base;
+        let byte = body.get(base + 60, 1)[0];
+        body.put(base + 60, &[byte ^ 0xff]);
+        installer.status(&mut body, 12).await.unwrap();
+        // A lost cookie refuses the call before anything is written.
+        let state = base + u64::from(installer.image.control.state_offset);
+        body.put(state, &[0; 4]);
+        body.events.clear();
+        let error = installer.status(&mut body, 13).await.unwrap_err();
+        assert!(error.to_string().contains("ownership lost"), "{error}");
+        assert_eq!(body.events, ["read_many"]);
+    });
+}

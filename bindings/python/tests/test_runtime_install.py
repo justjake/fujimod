@@ -2,6 +2,7 @@
 
 import json
 import struct
+import zlib
 
 import pytest
 from fujimod import usb
@@ -157,6 +158,9 @@ class Body:
     async def read_many(self, ranges: list[tuple[int, int]]) -> list[bytes]:
         return [await self.read(address, size) for address, size in ranges]
 
+    async def crc32(self, address: int, size: int) -> int:
+        return zlib.crc32(await self.read(address, size))
+
     async def write_many(self, writes: list[tuple[int, bytes]]) -> None:
         for address, data in writes:
             await self.write(address, data)
@@ -229,7 +233,7 @@ async def test_stale_mailbox_keeps_publication_lease() -> None:
         session.abandon()
 
 
-async def test_preparation_upload_and_readback_use_script() -> None:
+async def test_preparation_upload_and_checksum_use_script() -> None:
     from .test_usb_callback import command, control, read
 
     E = testing.Exchange

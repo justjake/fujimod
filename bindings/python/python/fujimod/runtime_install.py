@@ -1,7 +1,8 @@
 """Rust runtime installer with an awaitable, caller-supplied Body.
 
 Body methods: allocate(size, align) -> base; free(base); read(address, size)
--> bytes; write(address, data); read_many([(address, size), ...]) -> [bytes];
+-> bytes; crc32(address, size) -> int (zlib's CRC-32 of the range, computed
+on the device where the body can); write(address, data); read_many([(address, size), ...]) -> [bytes];
 write_many([(address, data), ...]); synchronize(address, size);
 protect(address, size); control(entry, operation); placed(image, lease).
 read_many and write_many should each wait for the device once and write_many
@@ -28,6 +29,7 @@ class Body(Protocol):
     async def write(self, address: int, data: bytes) -> None: ...
     async def read_many(self, ranges: list[tuple[int, int]]) -> Sequence[bytes]: ...
     async def write_many(self, writes: list[tuple[int, bytes]]) -> None: ...
+    async def crc32(self, address: int, size: int) -> int: ...
     async def synchronize(self, address: int, size: int) -> None: ...
     async def protect(self, address: int, size: int) -> None: ...
     async def control(self, entry: int, operation: int) -> None: ...
@@ -153,6 +155,11 @@ class Installer:
                         ))
                         offset += length
                     await self.body.write_many(writes)
+                elif kind == "crc32":
+                    crc = await self.body.crc32(
+                        _number(facts["address"]), _number(facts["size"])
+                    )
+                    response = (crc & 0xFFFFFFFF).to_bytes(4, "little")
                 elif kind in ("synchronize", "protect"):
                     address, size = _number(facts["address"]), _number(facts["size"])
                     if kind == "synchronize":
