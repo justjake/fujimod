@@ -3,7 +3,9 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 20px 16px 48px;
+  position: relative;
+  --startup-height: 44px;
+  padding: var(--startup-height) 16px 48px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -297,12 +299,19 @@
 .td-empty a {
   color: var(--phosphor);
 }
+/* Keep the tiles anchored through hydration, download, initialization and ready. */
+.td > .wb-loading,
+.td > .td-download {
+  position: absolute;
+  top: 0;
+  height: var(--startup-height);
+  padding: 0;
+  width: min(calc(100% - 32px), 460px);
+}
 .td-download {
   display: flex;
   align-items: center;
   gap: 12px;
-  width: min(100%, 460px);
-  padding: 14px 0;
   font-size: 14px;
 }
 .td-download progress {
