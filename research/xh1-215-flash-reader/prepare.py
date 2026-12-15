@@ -22,6 +22,7 @@ import json
 import struct
 import subprocess
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 
@@ -38,7 +39,7 @@ REGION_CAPACITY = 0x10000  # 64 KiB executable reservation at 0x700000
 UNCACHED_ALIAS = 0x40000000
 
 
-def sha256(data: bytes) -> str:
+def sha256(data: bytes | bytearray) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
@@ -71,7 +72,7 @@ def decode_method4(body: bytes, decoded_size: int) -> bytearray:
     return out
 
 
-def write(path: Path, document: dict) -> None:
+def write(path: Path, document: dict[str, object]) -> None:
     path.write_text(json.dumps(document, indent=2) + "\n")
 
 
@@ -143,7 +144,7 @@ def main() -> None:
     (section_offset,) = struct.unpack_from("<I", obj, 0x20)
     section_size, section_count, names_index = struct.unpack_from("<HHH", obj, 0x2E)
 
-    def section(index: int) -> tuple:
+    def section(index: int) -> tuple[Any, ...]:
         return struct.unpack_from(
             "<IIIIIIIIII", obj, section_offset + index * section_size
         )
