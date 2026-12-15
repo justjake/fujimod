@@ -76,8 +76,8 @@ fn xt1_control_panel_surface_is_wired_and_drivable_from_rec() {
         eprintln!("skipped: set FUJIMOD_FIRMWARE_LIBRARY");
         return;
     };
-    if library.firmware(FIRMWARE).is_err() {
-        eprintln!("skipped: library lacks {FIRMWARE}");
+    if library.firmware(FIRMWARE).is_err() || library.source_record_path(FIRMWARE).is_none() {
+        eprintln!("skipped: firmware library has no {FIRMWARE} update");
         return;
     }
 
