@@ -14045,7 +14045,7 @@
           "type": "string"
         },
         "capture_busy": {
-          "description": "Stock RAM that is nonzero from the shutter press until the photo files\nare written. Clients wait for every byte to read zero before starting\ncard work; an empty list means the body declares no such state.",
+          "description": "Stock RAM that is nonzero from the shutter press until the photo files\nare written, or while a UI mode change is pending. Clients wait for\nevery byte to read zero before starting card work; an empty list means\nthe body declares no such state.",
           "items": {
             "$ref": "#/$defs/BusyRange"
           },
