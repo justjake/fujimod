@@ -2,6 +2,9 @@
 //! supplied guest clock, gated by PMCR.E and PMCNTENSET.C. No host clock or
 //! instruction-observation cadence contributes to it.
 use crate::arm;
+
+pub mod poll;
+
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Counter {

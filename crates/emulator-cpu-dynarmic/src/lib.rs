@@ -4970,6 +4970,16 @@ impl Cpu for Core {
             }
             if !thumb
                 && stable
+                && request.until.is_none()
+                && self.shared.rprofile.is_some()
+                && fujimod_emulator_cpu::armv7r::pmu::poll::ClockPoll::is_read(word)
+                && self.advance_clock_poll(pc, word, cpsr, remaining())?
+            {
+                check_irq = true;
+                continue;
+            }
+            if !thumb
+                && stable
                 && word & 0x0f80_0000 == 0x0a80_0000
                 && request.until.is_none()
                 && self.advance_loop(pc, cpsr, word, remaining(), allow_batch)?
@@ -5519,6 +5529,7 @@ impl Cpu for Core {
     fn exit_counters(&self) -> Result<BTreeMap<&'static str, u64>, String> {
         let mut counters = BTreeMap::from([
             ("loop_accelerated_instructions", self.loops.skipped.get()),
+            ("loop_clock_poll_instructions", self.loops.clock_poll.get()),
             ("projected_mmio_reads", self.shared.projected_reads.get()),
         ]);
         if self.model == Model::CortexM4 {

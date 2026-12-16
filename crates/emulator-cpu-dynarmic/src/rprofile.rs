@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
 
+mod clock_poll;
+
 const REGIONS: usize = 16;
 pub(super) type Regions = [armv7r::Region; REGIONS];
 

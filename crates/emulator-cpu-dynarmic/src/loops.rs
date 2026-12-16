@@ -44,6 +44,7 @@ pub(super) struct Loops {
     pub stable: Cell<bool>,
     pub mode: Cell<LoopMode>,
     pub skipped: Cell<u64>,
+    pub clock_poll: Cell<u64>,
     proofs: [RefCell<Option<DecodedLoop>>; PROOF_CACHE_SLOTS],
 }
 
@@ -82,21 +83,7 @@ impl Core {
         let Some(start) = loop_proof::loop_start(Isa::A32, address, word) else {
             return Ok(false);
         };
-        // The skipped entries are the loop's own instructions: an observer
-        // of other instructions sees none of them.
-        let observer = self.scheduler_hook.get().map(|hook| hook.key);
-        let last = address + 3;
-        if self.shared.observers.borrow().iter().any(|&(id, hook)| {
-            Some(id) != observer
-                && match hook {
-                    Hook::Instruction {
-                        range: HookRange::Inclusive { begin, end },
-                        ..
-                    } => begin <= last && start <= end,
-                    Hook::Instruction { .. } | Hook::Memory { read: true, .. } => true,
-                    _ => false,
-                }
-        }) {
+        if self.loop_observed(start, address + 3) {
             return Ok(false);
         }
         if is_self_branch(word) {
@@ -228,7 +215,24 @@ impl Core {
         Ok(true)
     }
 
-    fn charge_loop(&self, skipped: u64) {
+    pub(super) fn loop_observed(&self, start: u64, last: u64) -> bool {
+        // The skipped entries are the loop's own instructions: an observer
+        // of other instructions sees none of them.
+        let observer = self.scheduler_hook.get().map(|hook| hook.key);
+        self.shared.observers.borrow().iter().any(|&(id, hook)| {
+            Some(id) != observer
+                && match hook {
+                    Hook::Instruction {
+                        range: HookRange::Inclusive { begin, end },
+                        ..
+                    } => begin <= last && start <= end,
+                    Hook::Instruction { .. } | Hook::Memory { read: true, .. } => true,
+                    _ => false,
+                }
+        })
+    }
+
+    pub(super) fn charge_loop(&self, skipped: u64) {
         self.last_progress.set(self.last_progress.get() + skipped);
         self.loops
             .skipped
