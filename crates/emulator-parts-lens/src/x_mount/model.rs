@@ -902,7 +902,7 @@ impl Unit {
                 let out = Self::bulk_write_byte(next, index);
                 self.state.link.input.push(byte);
                 if self.state.link.input.len() == IDENTIFICATION_BYTES + 3 {
-                    let chunk: Vec<u8> = self.state.link.input.drain(..).collect();
+                    let chunk = std::mem::take(&mut self.state.link.input);
                     if next == BULK_END {
                         // The page transfer, as observed on the body
                         // transmit side: block 0, the page, and the
