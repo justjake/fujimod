@@ -13,9 +13,10 @@ fn check_update(id: &str) {
         .expect("read catalog recipe")
         .expect("EXR II SD card recipe");
     let card = recipe
-        .build_ota_startup(files.update.bytes())
+        .build_ota_stage1(files.update.bytes())
         .expect("build SD-boot inputs from the update");
-    for name in ["FFSYS.BIN", "FFBOOT.BIN", "FM_EXR2.BIN"] {
+    assert_eq!(card.len(), 2);
+    for name in ["FFSYS.BIN", "FFBOOT.BIN"] {
         assert!(
             card.iter()
                 .any(|file| file.name.eq_ignore_ascii_case(name) && !file.bytes.is_empty()),

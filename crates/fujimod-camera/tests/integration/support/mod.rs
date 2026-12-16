@@ -145,8 +145,11 @@ pub fn built_card(library: &Library, firmware: &str) -> Vec<(String, Vec<u8>)> {
         .files(firmware, false)
         .unwrap_or_else(|error| panic!("{firmware}: library files: {error}"))
         .update;
+    let directory = fujimod_camera::release_card(&state(), library, firmware)
+        .unwrap_or_else(|error| panic!("{firmware}: release SD card: {error}"));
+    let stage2 = std::fs::read(directory.join("FM_EXR2.BIN")).expect("verified release loader");
     let mut files: Vec<(String, Vec<u8>)> = recipe
-        .build_ota_startup(update.bytes())
+        .build_ota_startup(update.bytes(), &stage2)
         .expect("build the SD card entry")
         .into_iter()
         .map(|file| (file.name, file.bytes))

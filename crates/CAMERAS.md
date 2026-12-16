@@ -59,9 +59,8 @@ A small crate above the emulator turns FujiMod presets into emulator inputs:
 - The FujiMod SD card is a folder or files the caller gives, or the
   published release SD card for the firmware. A release SD card is
   downloaded once into the state directory, and every file's SHA-256 is
-  checked on download and before reuse. The startup files derived from the
-  stock update are built from it, as `fujimod-sd-card sd-boot-v2-sd-card`
-  builds them.
+  checked on download and before reuse. The release supplies the EXR II stage 2 loader,
+  `FM_EXR2.BIN`, alongside the other startup files.
 - Autostart flash is made once per firmware and SD card the way an owner
   makes it: an SD card boot, then FUJIMOD SET-UP > BOOT SETUP > AUTOMATIC,
   the installer backs the internal data up to the SD card and rewrites the

@@ -308,6 +308,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .collect::<Result<Vec<_>, _>>()?;
             println!("{}", serde_json::to_string_pretty(&rows)?);
         }
+        Some("sd-boot-v2-sd-card") => {
+            let [firmware, dat, loader, output] = &inputs[..] else {
+                return Err("Expected FIRMWARE DAT FM_EXR2.BIN NEW_DIRECTORY".into());
+            };
+            let recipe = Recipe::bundled(firmware)?.ok_or("Unknown firmware")?;
+            let files = recipe.build_ota_startup(&fs::read(dat)?, &fs::read(loader)?)?;
+            write_files(files, &PathBuf::from(output))?;
+        }
         Some("sd-boot-v2") => {
             let [firmware, output] = &inputs[..] else {
                 return Err("Usage: fujimod-sd-card sd-boot-v2 FIRMWARE NEW_DIRECTORY".into());
@@ -329,7 +337,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             | "sd-boot-v1-card-read-check"
             | "sd-boot-v1-ram-startup"
             | "sd-card-recovery-baseline"
-            | "sd-boot-v2-sd-card"
+            | "sd-boot-v2-stage1"
             | "sd-boot-v1-debug-gate"),
         ) => {
             // Local X-H2 boot-speed build: the speed loader in place of the default card loader.
@@ -438,8 +446,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 fujimod_recovery::green_led::build(&recipe, &source)?
             } else if command == "sd-card-recovery-baseline" {
                 recipe.build_rescue_baseline(&source)?
-            } else if command == "sd-boot-v2-sd-card" {
-                recipe.build_ota_startup(&source)?
+            } else if command == "sd-boot-v2-stage1" {
+                recipe.build_ota_stage1(&source)?
             } else if command == "sd-boot-v1-stage-one" {
                 recipe.build_stage_one_with_options(&source, options)?
             } else if command == "sd-boot-v1-ram-startup" {
@@ -456,7 +464,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "Usage: fujimod-sd-card list | sd-card-recovery-build|green-led|sd-boot-v1-startup|sd-boot-v1-stage-one|sd-boot-v1-ram-startup|sd-card-recovery-baseline|sd-boot-v2-sd-card|sd-boot-v1-debug-gate|sd-boot-v1-card-init-check|sd-boot-v1-card-error-check|sd-boot-v1-setup-check|sd-boot-v1-read-check|sd-boot-v1-card-read-check FIRMWARE DAT NEW_DIRECTORY [--device-selector N (type-5 XPP sd-boot-v1-startup)] [--success-hold-seconds N | --success-hold-units N] [--fallback-wait-seconds N (sd-boot-v1-ram-startup)] [--ram-overlay FILE (sd-boot-v1-startup, sd-boot-v1-ram-startup)] [--ram-patches FILE (sd-boot-v1-startup)] [--speed-loader [--speed-options lz4,hs,sdma] (sd-boot-v1-startup)] [--prepare-installed-flash (sd-boot-v1-startup and the checks)] [--dram-header alternate (X-Processor Pro sd-boot-v1-startup)] | sd-boot-v2 FIRMWARE NEW_DIRECTORY | sd-boot-v1-sd-card-startup FIRMWARE DAT STORAGE_IMAGE NEW_DIRECTORY"
+                "Usage: fujimod-sd-card list | sd-boot-v2-sd-card FIRMWARE DAT FM_EXR2.BIN NEW_DIRECTORY | sd-card-recovery-build|green-led|sd-boot-v1-startup|sd-boot-v1-stage-one|sd-boot-v1-ram-startup|sd-card-recovery-baseline|sd-boot-v2-stage1|sd-boot-v1-debug-gate|sd-boot-v1-card-init-check|sd-boot-v1-card-error-check|sd-boot-v1-setup-check|sd-boot-v1-read-check|sd-boot-v1-card-read-check FIRMWARE DAT NEW_DIRECTORY [--device-selector N (type-5 XPP sd-boot-v1-startup)] [--success-hold-seconds N | --success-hold-units N] [--fallback-wait-seconds N (sd-boot-v1-ram-startup)] [--ram-overlay FILE (sd-boot-v1-startup, sd-boot-v1-ram-startup)] [--ram-patches FILE (sd-boot-v1-startup)] [--speed-loader [--speed-options lz4,hs,sdma] (sd-boot-v1-startup)] [--prepare-installed-flash (sd-boot-v1-startup and the checks)] [--dram-header alternate (X-Processor Pro sd-boot-v1-startup)] | sd-boot-v2 FIRMWARE NEW_DIRECTORY | sd-boot-v1-sd-card-startup FIRMWARE DAT STORAGE_IMAGE NEW_DIRECTORY"
                     .into(),
             );
         }
