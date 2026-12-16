@@ -7,8 +7,6 @@ import './release-personal-note.css';
 
 const credits = '/credits';
 const manual = '/docs/manual/';
-/** The release note below announces the first release after this one. */
-const noteFollows = '0.0.1';
 
 function newerThan(version: string, than: string): boolean {
   const parts = (text: string) => text.replace(/^v/, '').split('.').map(Number);
@@ -18,14 +16,15 @@ function newerThan(version: string, than: string): boolean {
   return false;
 }
 
-function Signature(props: { closing: string }) {
+function Signature(props: { closing?: string }) {
   return (
     <p class="note-signature">
-      {props.closing}
-      <br />
+      <Show when={props.closing}>
+        {props.closing}
+        <br />
+      </Show>
       Jake
       <span class="note-socials">
-        <a href="https://discord.com/users/177295934152114178">Discord</a>
         <a href="https://twitter.com/jitl">Twitter</a>
         <a href="https://instagram.com/_jitl">Instagram</a>
         <a href="https://buymeacoffee.com/jitl">Buy me a coffee</a>
@@ -47,13 +46,36 @@ function UnderConstruction() {
 
 export function ReleasePersonalNote(props: { data?: SiteReleaseData }) {
   const data = () => props.data ?? releaseData();
-  const note = () => data().personalNote;
-  const announced = () => {
-    const current = data().current;
-    return !!current && newerThan(current.version, noteFollows);
-  };
+  const version = () => data().current?.version ?? '0.0.1';
   return (
-    <Show when={announced()} fallback={<UnderConstruction />}>
+    <Show when={!newerThan('0.3.0', version())} fallback={<PreviousNote data={data()} />}>
+      <article class="release-personal-note" aria-label="A note from Jake">
+        <time datetime="2026-12-16">December 16, 2026</time>
+        <p>
+          We’re expanding the release set to include the X-E2 and X-E2S today thanks to contributors{' '}
+          <a href="https://github.com/chris-rudmin">Christopher</a> and{' '}
+          <a href="https://github.com/shanecranor">Shane</a>.
+        </p>
+        <p>
+          We’re having some growing pains as we work on support for the rest of Fujifilm’s camera
+          lineup. We couldn’t do it without <a href="https://immanuellam.dev">@immanuel-lam</a>,{' '}
+          <a href="https://github.com/mrk1987">@mrk1987</a>, and{' '}
+          <a href="https://github.com/PhilippMolitor">@PhilippMolitor</a>, who lend us their
+          machines to build and test Fujimod.
+        </p>
+        <Signature />
+      </article>
+    </Show>
+  );
+}
+
+function PreviousNote(props: { data: SiteReleaseData }) {
+  const note = () => props.data.personalNote;
+  return (
+    <Show
+      when={newerThan(props.data.current?.version ?? '0.0.1', '0.0.1')}
+      fallback={<UnderConstruction />}
+    >
       <article class="release-personal-note" aria-label="A note from Jake">
         <time datetime={personalNoteDate}>
           {releaseDate.format(new Date(`${personalNoteDate}T12:00:00-05:00`))}

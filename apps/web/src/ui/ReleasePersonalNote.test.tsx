@@ -2,13 +2,47 @@ import { render } from '@solidjs/web';
 import { expect, test } from 'vite-plus/test';
 import { ReleasePersonalNote } from './ReleasePersonalNote';
 
+test.each(['0.3.0', 'v0.3.1'])('thanks the camera contributors and CI donors on %s', (version) => {
+  const host = document.createElement('div');
+  const dispose = render(
+    () => (
+      <ReleasePersonalNote
+        data={{
+          current: { version, publishedAt: '2026-12-16T18:00:00Z', notes: '' },
+          past: [],
+          personalNote: { daysSinceFirstRelease: 0, contributorCount: 0, contributorNames: [] },
+        }}
+      />
+    ),
+    host,
+  );
+  try {
+    expect(host.querySelector('time')?.dateTime).toBe('2026-12-16');
+    expect(host.textContent).toContain('X-E2 and X-E2S');
+    expect([...host.querySelectorAll('a')].map((a) => a.textContent)).toEqual([
+      'Christopher',
+      'Shane',
+      '@immanuel-lam',
+      '@mrk1987',
+      '@PhilippMolitor',
+      'Twitter',
+      'Instagram',
+      'Buy me a coffee',
+    ]);
+    expect(host.querySelector('a[href*="discord.com/users/"]')).toBeNull();
+    expect(host.querySelector('.note-signature')?.textContent).toContain('Jake');
+  } finally {
+    dispose();
+  }
+});
+
 test('renders the note’s date, elapsed days, and names in the credits hover list', () => {
   const host = document.createElement('div');
   const dispose = render(
     () => (
       <ReleasePersonalNote
         data={{
-          current: { version: 'v2.0.0', publishedAt: '2026-04-02T00:05:00Z', notes: '' },
+          current: { version: 'v0.2.6', publishedAt: '2026-04-02T00:05:00Z', notes: '' },
           past: [],
           personalNote: {
             daysSinceFirstRelease: 23,
