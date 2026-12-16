@@ -1754,6 +1754,26 @@ mod tests {
         }
     }
 
+    /// The X-T20's drive, shutter speed and EV dials are ADC ladders on
+    /// channels 1, 6 and 7. The desktop window sets them by position, so each
+    /// must be located, not left unavailable.
+    #[test]
+    fn xt20_shooting_dials_are_available() {
+        let selection = ReferenceCatalog::bundled()
+            .unwrap()
+            .resolve_firmware("xt20-211")
+            .unwrap();
+        let located = super::locate(&selection).unwrap();
+        for id in [
+            "drive_dial",
+            "shutter_speed_dial",
+            "exposure_compensation_dial",
+        ] {
+            let dial = located.controls.iter().find(|row| row.id == id).unwrap();
+            assert_eq!(dial.unavailable, None, "{id}");
+        }
+    }
+
     /// The X-T4's dial keys come from its encoder records, not from scanner
     /// rows; the body's ADC dial input turns them.
     #[test]
