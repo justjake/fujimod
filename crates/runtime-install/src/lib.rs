@@ -296,30 +296,12 @@ impl Installer {
         self.lease.as_mut().unwrap().freed = true;
         Ok(status)
     }
-    async fn words(body: &mut impl Body, addresses: &[u64]) -> Result<Vec<u32>> {
-        let ranges = addresses
-            .iter()
-            .map(|&address| Range { address, size: 4 })
-            .collect();
-        body.read_many(ranges)
-            .await?
-            .into_iter()
-            .map(|bytes| {
-                Ok(u32::from_le_bytes(
-                    bytes
-                        .try_into()
-                        .map_err(|_| Error::Invalid("word read size"))?,
-                ))
-            })
-            .collect()
-    }
     /// One control operation. Upload verified the image bytes; before each
     /// call the lease cookie (magic and nonce in the image's state) shows the
     /// region is still this lease's. Device waits: one cookie read, one write
     /// batch, the body's synchronization and control call, one result read, and
-    /// for INSTALL/ROLLBACK a synchronization and one hook read. The mailbox
-    /// echo of nonce, operation and the fresh token verifies the control words;
-    /// installed state and every hook word verify the final state.
+    /// for INSTALL/ROLLBACK a final synchronization. The device counts
+    /// matching hook words after each operation in the token-bound reply.
     pub async fn control(
         &mut self,
         body: &mut impl Body,
@@ -367,7 +349,7 @@ impl Installer {
         }
         body.control(self.image.link_base + u64::from(c.control_offset), code)
             .await?;
-        let mut ranges = vec![
+        let ranges = vec![
             Range {
                 address: (state + u64::from(c.mailbox.offset)) | c.read_alias,
                 size: u64::from(c.mailbox.size),
@@ -375,12 +357,8 @@ impl Installer {
             word(c.installed_offset),
             word(c.inits_done_offset),
         ];
-        ranges.extend(self.image.hooks.iter().map(|hook| Range {
-            address: hook.address | c.read_alias,
-            size: 4,
-        }));
         let replies = body.read_many(ranges).await?;
-        if replies.len() != 3 + self.image.hooks.len() {
+        if replies.len() != 3 {
             return Err(Error::Invalid("result read count"));
         }
         let mailbox = &replies[0];
@@ -435,16 +413,10 @@ impl Installer {
         }
         self.lease.as_mut().unwrap().installed = installed == 1;
         let installed = installed == 1;
-        let wanted: Vec<u32> = self
-            .image
-            .hooks
-            .iter()
-            .map(|hook| if installed { hook.new } else { hook.old })
-            .collect();
-        for (bytes, wanted) in replies[3..].iter().zip(&wanted) {
-            if value(bytes)? != *wanted {
-                return Err(Error::Invalid("hook readback differs"));
-            }
+        let count = self.image.hooks.len();
+        let expected = if installed { (count, 0) } else { (0, count) };
+        if (result.words_new as usize, result.words_old as usize) != expected {
+            return Err(Error::Invalid("device hook counts differ"));
         }
         // A TEARDOWN still waiting on the body's own tasks answers with what
         // it holds before it has run its finis; the caller repeats it. One
@@ -465,15 +437,6 @@ impl Installer {
         }
         if matches!(op, Operation::Install | Operation::Rollback) {
             body.synchronize(self.range()).await?;
-            let addresses: Vec<u64> = self
-                .image
-                .hooks
-                .iter()
-                .map(|hook| hook.address | c.read_alias)
-                .collect();
-            if Self::words(body, &addresses).await? != wanted {
-                return Err(Error::Invalid("hook changed after synchronization"));
-            }
         }
         Ok(result)
     }

@@ -23,14 +23,14 @@ callbacks. `protect` may return success when the allocation is already executabl
 `Installer::install` prepares the image, publishes hooks with INSTALL, and runs
 INIT. `prepare` and `publish` expose the same steps separately for callers that
 need a policy check before publication. `status`, `teardown`, `rollback`,
-`init`, `set` and `read` reuse the lease. Every control operation verifies immutable code, the
-cookie, a fresh caller token, the mailbox, and hook readback. Supply distinct
-nonzero tokens to distinguish replies from previous operations. A control
-operation asks the body for one ownership `read_many`, one `write_many` of the
-token and mailbox words, synchronization, the control call and one result
-`read_many` of the mailbox, state and every hook word; INSTALL and ROLLBACK add
-a synchronization and one more hook `read_many`. Writes are not read back one by
-one: the mailbox echo and the hook words verify the resulting state. `set` only
+`init`, `set` and `read` reuse the lease. Each control call checks the lease cookie
+and a mailbox reply bound to a fresh nonzero token. Supply distinct tokens
+to distinguish replies from previous operations. The body reads ownership,
+writes the request, synchronizes, executes the operation, then reads the
+mailbox and state. The device counts matching old and new hook words after
+each operation. The host checks both counts against the installed state
+without transferring individual hook words. INSTALL and ROLLBACK also
+synchronize after publication. `set` only
 writes; its caller verifies the state the write produces.
 
 Preparation failure attempts to free the allocation. Once INSTALL is attempted,
