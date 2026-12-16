@@ -14,6 +14,7 @@ export type OrganizerAction = {
   id: string;
   label: string;
   detail?: string;
+  color?: string;
   disabled?: boolean;
   section?: boolean;
   run: () => void;
@@ -95,7 +96,7 @@ export function Organizer(props: {
         kind: action.section ? ('heading' as const) : ('action' as const),
         action,
         name: action.label,
-        color: '',
+        color: action.color ?? '',
       }));
     if (browsing()) result.push(...actions(props.before()));
     ordered(props.stack, move()).forEach((a, l) => {
@@ -331,6 +332,7 @@ export function Organizer(props: {
               <div
                 data-entry={e().id}
                 data-kind={e().kind}
+                data-layer={e().action?.color ? '' : undefined}
                 data-current={selected() ? '' : undefined}
                 data-handle={selected() && handle() ? '' : undefined}
                 data-moving={selected() && move() ? '' : undefined}

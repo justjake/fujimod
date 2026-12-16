@@ -927,12 +927,15 @@ export function LayerCamera(props: { example?: LayerExample }) {
         ...camera.layers.flatMap((_, l) =>
           camera.active(l)
             ? [
-                action(
-                  'current-' + l,
-                  camera.code(l) + ' ' + camera.active(l).name,
-                  () => openRecipe(camera.active(l), { l, j: camera.layers[l].active }),
-                  camera.name(l),
-                ),
+                {
+                  ...action(
+                    'current-' + l,
+                    camera.code(l) + ' ' + camera.active(l).name,
+                    () => openRecipe(camera.active(l), { l, j: camera.layers[l].active }),
+                    camera.name(l),
+                  ),
+                  color: camera.color(l),
+                },
               ]
             : [],
         ),
