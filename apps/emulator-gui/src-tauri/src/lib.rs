@@ -87,6 +87,17 @@ struct AppState {
     running: Mutex<Option<Running>>,
     command: Mutex<Option<LaunchRequest>>,
     endpoint: Mutex<Option<String>>,
+    session: SessionTools,
+}
+
+/// What the process that started this window offers: a restart, and the
+/// session log it keeps.
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionTools {
+    restartable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    log: Option<PathBuf>,
 }
 
 fn log_session(line: impl AsRef<str>) {
@@ -727,6 +738,7 @@ fn output_directory(configuration: &str) -> Result<PathBuf, String> {
 struct WindowLaunch {
     command: Option<LaunchRequest>,
     endpoint: Option<String>,
+    session: SessionTools,
 }
 
 fn window_launch() -> Result<WindowLaunch, String> {
@@ -790,6 +802,15 @@ fn window_launch() -> Result<WindowLaunch, String> {
                     .get_or_insert_with(LaunchRequest::default)
                     .engine = Some(value.parse().map_err(|_| "unknown --engine value")?);
             }
+            "--restartable" => launch.session.restartable = true,
+            "--log" => {
+                launch.session.log = Some(PathBuf::from(
+                    inline
+                        .map(str::to_owned)
+                        .or_else(|| arguments.next())
+                        .ok_or("--log needs a value")?,
+                ));
+            }
             "--endpoint" => {
                 launch.endpoint = Some(
                     inline
@@ -819,6 +840,65 @@ fn launch_connection(state: tauri::State<'_, AppState>) -> Option<LaunchRequest>
     state.command.lock().ok()?.take()
 }
 
+#[tauri::command]
+fn session_tools(state: tauri::State<'_, AppState>) -> SessionTools {
+    state.session.clone()
+}
+
+/// End the window so its session process restarts the camera.
+#[tauri::command]
+fn restart(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    if !state.session.restartable {
+        return Err("This window was not started by a process that can restart.".into());
+    }
+    eprintln!("FUJIMOD window: Restart pressed");
+    app.exit(fujimod_emulator_gui::launch::RESTART_EXIT_CODE);
+    Ok(())
+}
+
+/// Show the session log in the file manager.
+#[tauri::command]
+fn reveal_log(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let log = state
+        .session
+        .log
+        .as_ref()
+        .ok_or("This session keeps no log.")?;
+    let mut command = if cfg!(target_os = "macos") {
+        let mut command = std::process::Command::new("open");
+        command.arg("-R").arg(log);
+        command
+    } else {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(log.parent().unwrap_or(log));
+        command
+    };
+    command.spawn().map(drop).map_err(|error| error.to_string())
+}
+
+/// A message from the page for the session log, which receives this
+/// process's stderr.
+#[tauri::command]
+fn log_line(line: String) {
+    let line: String = line.chars().take(4000).collect();
+    eprintln!("FUJIMOD window: {}", line.replace('\n', " | "));
+}
+
+/// Screen points in one inch on the display showing `window`, where the
+/// system reports the display's physical size.
+#[tauri::command]
+fn points_per_inch(window: tauri::WebviewWindow) -> Option<f64> {
+    #[cfg(target_os = "macos")]
+    {
+        window_shape::points_per_inch(window.ns_window().ok()?)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        None
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod window_shape;
 
@@ -844,6 +924,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             running: Mutex::new(None),
             command: Mutex::new(startup.command),
             endpoint: Mutex::new(startup.endpoint),
+            session: startup.session,
         })
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
@@ -874,6 +955,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             connect,
             connection,
             launch_connection,
+            session_tools,
+            restart,
+            reveal_log,
+            log_line,
+            points_per_inch,
             close
         ])
         .run(tauri::generate_context!())?;

@@ -3096,6 +3096,7 @@ dependencies = [
  "fujimod-webrtc",
  "fujimod-workspace-hack",
  "futures-lite",
+ "libc",
  "openh264",
  "serde",
  "serde_json",

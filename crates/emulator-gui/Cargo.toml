@@ -15,6 +15,7 @@ fujimod-emulator-controls.workspace = true
 fujimod-emulator-devices.workspace = true
 fujimod-emulator-session.workspace = true
 futures-lite.workspace = true
+libc = "0.2"
 async-channel = "2"
 fujimod-usb.workspace = true
 fujimod-usb-proxy = { path = "../usb-proxy" }

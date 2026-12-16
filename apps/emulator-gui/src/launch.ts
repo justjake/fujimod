@@ -36,6 +36,13 @@ export interface LaunchedCamera {
   firmware: string;
   endpoint: string;
 }
+/** What the process that started the window offers. */
+export interface SessionTools {
+  /** Restart runs the session's command again: a fresh camera from the same files. */
+  restartable: boolean;
+  /** The session log, which records everything the run prints. */
+  log?: string;
+}
 export interface DesktopBridge {
   chooseUpdate(): Promise<string | undefined>;
   launch(request: LaunchRequest): Promise<LaunchedCamera>;
@@ -48,5 +55,14 @@ export interface DesktopBridge {
   connect(endpoint: string): Promise<LaunchedCamera>;
   launchConnection(): Promise<LaunchRequest | undefined>;
   connection(): Promise<string | undefined>;
+  sessionTools(): Promise<SessionTools>;
+  restart(): Promise<void>;
+  revealLog(): Promise<void>;
+  /** Write a line to the session log. */
+  log(line: string): Promise<void>;
+  /** Screen points per physical inch where the window is, if the system knows. */
+  pointsPerInch(): Promise<number | null>;
+  /** Call `listener` when the window moves or changes scale; returns the unsubscribe. */
+  screenChanges(listener: () => void): () => void;
   close(): Promise<void>;
 }
