@@ -367,7 +367,7 @@ export function createLayers(initial: UnifiedState, fresh = false, source?: Sour
             : [
                 ...(isolated ? [{ item: 'stack' as const, label: 'SHOW STACK' }] : []),
                 ...layers.map((_, item) => ({ item, label: name(item) })),
-                { item: 'move', label: 'EDIT LAYERS' },
+                { item: 'move', label: 'EDIT/SAVE CUSTOM SETTING' },
                 { item: 'open', label: 'LIBRARY' },
                 { item: 'control', label: 'CONTROLS' },
                 { item: 'quick', label: 'Q MENU' },

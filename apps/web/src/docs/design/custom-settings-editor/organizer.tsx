@@ -9,7 +9,7 @@ import './organizer.css';
 type Stack = ReturnType<typeof createLayers>;
 export type Place = { l: number; j?: number };
 type Move = { from: Place; to: Place };
-export type ListMode = 'browse' | 'edit' | 'assign';
+export type ListMode = 'browse' | 'assign';
 type Entry = Place & {
   id: string;
   kind: 'group' | 'slot' | 'append' | 'between' | 'guide';
@@ -65,7 +65,7 @@ export function Organizer(props: {
   start?: Place;
   connect: (send: (key: CameraKey) => void) => void;
   close: (cancel: boolean) => void;
-  toggle: (place?: Place) => void;
+  remove: (place: Place) => void;
   library: () => void;
   open: (place: Place) => void;
   add: (layer: number, newLayer: boolean) => void;
@@ -73,7 +73,7 @@ export function Organizer(props: {
 }) {
   const [move, setMove] = createSignal<Move>();
   const [handle, setHandle] = createSignal(false);
-  const edit = () => props.mode === 'edit';
+  const browsing = () => props.mode === 'browse';
   const entries = createMemo(() => {
     void props.revision;
     const result: Entry[] = [];
@@ -81,24 +81,23 @@ export function Organizer(props: {
       const base = { l, name: a.name, color: a.color };
       result.push({ ...base, id: 'group' + a.id, kind: 'group' });
       a.slots.forEach((s, j) => result.push({ ...base, ...s, j, kind: 'slot' }));
-      if (props.mode !== 'browse') {
-        if (a.slots.length < 10)
-          result.push({ ...base, id: 'append' + a.id, kind: 'append', j: a.slots.length });
-        result.push({ ...base, id: 'between' + a.id, kind: 'between' });
-      }
+      if (a.slots.length < 10)
+        result.push({ ...base, id: 'append' + a.id, kind: 'append', j: a.slots.length });
+      result.push({ ...base, id: 'between' + a.id, kind: 'between' });
     });
-    if (edit()) result.push({ l: -1, id: 'guide', kind: 'guide', name: '', color: '' });
+    if (browsing()) result.push({ l: -1, id: 'guide', kind: 'guide', name: '', color: '' });
     return result;
   });
   function selectable(e: Entry) {
-    return e.kind !== 'group' || edit();
+    return e.kind !== 'group' || browsing();
   }
   const [cursor, setCursor] = createSignal(
     entries().find((e) => selectable(e) && props.start && same(e, props.start))?.id ??
       entries().find(selectable)?.id,
   );
   const current = () => entries().find((e) => e.id === cursor()) ?? entries().find(selectable);
-  const movable = (e: Entry) => edit() && (e.kind === 'slot' || (e.kind === 'group' && e.l > 0));
+  const movable = (e: Entry) =>
+    browsing() && (e.kind === 'slot' || (e.kind === 'group' && e.l > 0));
   let viewport!: HTMLDivElement;
   let frame = 0;
   const elements = () => Array.from(viewport.querySelectorAll<HTMLElement>('[data-entry]'));
@@ -200,10 +199,6 @@ export function Organizer(props: {
       else props.close(true);
       return;
     }
-    if (key === 'fn' && props.mode !== 'assign') {
-      props.toggle(current());
-      return;
-    }
     if (key === 'q' && props.mode === 'browse') {
       props.library();
       return;
@@ -268,12 +263,7 @@ export function Organizer(props: {
     if (drag) clearInterval(drag.timer);
   });
   const code = (e: Entry) => 'C' + (e.l * 10 + (e.j ?? 0) + 1);
-  const title = () =>
-    props.mode === 'assign'
-      ? 'ADD TO FAVORITES'
-      : edit()
-        ? 'EDIT LAYERS'
-        : 'EDIT/SAVE CUSTOM SETTING';
+  const title = () => (props.mode === 'assign' ? 'ADD TO FAVORITES' : 'EDIT/SAVE CUSTOM SETTING');
   const focusLabel = () =>
     move()
       ? 'DROP'
@@ -281,22 +271,13 @@ export function Organizer(props: {
         ? 'MOVE'
         : current()?.kind === 'append' || current()?.kind === 'between'
           ? 'CREATE'
-          : edit()
+          : current()?.kind === 'group'
             ? 'OPTIONS'
-            : 'SELECT';
+            : 'OPEN';
   return (
     <div class="organizer">
       <TitleBar title={title()}>
-        <Show
-          when={move()}
-          fallback={
-            <Show when={props.mode !== 'assign'}>
-              <button class="org-done" onClick={() => props.toggle(current())}>
-                {edit() ? 'DONE' : 'EDIT LAYERS'}
-              </button>
-            </Show>
-          }
-        >
+        <Show when={move()}>
           <span class="org-moving">MOVING {current()?.recipe?.name ?? current()?.name}</span>
         </Show>
       </TitleBar>
@@ -361,6 +342,16 @@ export function Organizer(props: {
                         <Show when={e().kind === 'append'}>＋ ADD {code(e())}</Show>
                         <Show when={e().kind === 'between'}>＋ NEW LAYER</Show>
                       </button>
+                      <Show when={movable(e())}>
+                        <button
+                          class="org-remove"
+                          aria-label={'Remove ' + (group() ? e().name : code(e()))}
+                          disabled={!!move()}
+                          onClick={() => props.remove(e())}
+                        >
+                          −
+                        </button>
+                      </Show>
                       <Show
                         when={movable(e())}
                         fallback={
@@ -411,10 +402,7 @@ export function Organizer(props: {
       <LegendBar
         legend={
           current()?.kind === 'guide'
-            ? [
-                { cap: 'fn', label: 'DONE' },
-                { cap: 'back', label: 'CANCEL' },
-              ]
+            ? [{ cap: 'back', label: 'BACK' }]
             : move()
               ? [
                   { cap: 'up-down', label: 'MOVE' },
@@ -422,15 +410,12 @@ export function Organizer(props: {
                   { cap: 'back', label: 'CANCEL' },
                 ]
               : [
-                  ...(edit() && current() && movable(current()!)
+                  ...(browsing() && current() && movable(current()!)
                     ? [{ cap: 'left-right' as const, label: 'HANDLE' }]
                     : []),
                   { cap: 'ok', label: focusLabel() },
                   ...(props.mode === 'browse' ? [{ cap: 'q' as const, label: 'LIBRARY' }] : []),
-                  ...(props.mode !== 'assign'
-                    ? [{ cap: 'fn' as const, label: edit() ? 'DONE' : 'EDIT' }]
-                    : []),
-                  { cap: 'back', label: edit() ? 'CANCEL' : 'BACK' },
+                  { cap: 'back', label: 'BACK' },
                 ]
         }
         send={(k) => {

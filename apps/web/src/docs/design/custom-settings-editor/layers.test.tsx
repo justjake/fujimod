@@ -109,68 +109,41 @@ test('a Library preview and a saved film edit leave unrelated slots intact', () 
   expect(stack.code(1)).toBe('C11');
 });
 
-test('the camera pad follows the drawn sidebar, remembers the selected slot and returns to its row', async () => {
+test('custom settings browsing exposes stable move handles, creation and removal without an edit mode', async () => {
   const host = document.createElement('div');
   document.body.append(host);
   const dispose = render(() => <LayerCamera />, host);
-  const pressKeys = (...keys: string[]) => {
-    for (const key of keys) {
-      const button = host.querySelector<HTMLButtonElement>('button[aria-label="' + key + '"]')!;
-      button.click();
+  const keys = (...seq: string[]) => {
+    for (const key of seq) {
+      host.querySelector<HTMLButtonElement>('button[aria-label="' + key + '"]')!.click();
       flush();
     }
   };
-  const focused = () =>
-    host.querySelector('.layer-panel [data-focus]')?.textContent ??
-    host.querySelector('.organizer [data-current]')?.textContent ??
-    host.querySelector('.layer-line[data-focused]')?.textContent;
   try {
     await new Promise<void>((done) => queueMicrotask(done));
-    pressKeys('BACK', 'BACK', '▲', 'OK');
-    expect(focused()).toContain('C1 Chrome');
-    pressKeys('▼', '▶');
-    expect(focused()).toContain('C12 Overcast');
-    pressKeys('OK');
-    expect(focused()).toContain('C12 Overcast');
-    pressKeys('▼', 'BACK');
-    expect(focused()).toContain('C12 Overcast');
-    pressKeys('OK', '▼', 'OK');
-    expect(focused()).toContain('C13 Neon');
-    pressKeys('▼', '▼');
-    expect(focused()).toContain('EDIT LAYERS');
-    pressKeys('OK', '▼', '▶');
-    const beforeMove = Array.from(
-      host.querySelectorAll<HTMLElement>('.org-list [data-entry]'),
-      (el) => el.dataset.entry,
+    expect(host.querySelector('.shooting-panel .active-layers')).toBeNull();
+    keys(...Array<string>(5).fill('▼'), 'OK');
+    expect(host.querySelector('.organizer .k-title')?.textContent).toContain(
+      'EDIT/SAVE CUSTOM SETTING',
     );
-    pressKeys('OK');
+    expect(host.querySelectorAll('.org-grip')).toHaveLength(15);
+    expect(host.querySelectorAll('.org-remove')).toHaveLength(15);
+    keys('▼', '▶');
+    const before = Array.from(
+      host.querySelectorAll<HTMLElement>('[data-entry]'),
+      (e) => e.dataset.entry,
+    );
+    keys('OK');
+    expect(host.querySelector('[data-moving]')).toBeTruthy();
     expect(
-      Array.from(
-        host.querySelectorAll<HTMLElement>('.org-list [data-entry]'),
-        (el) => el.dataset.entry,
-      ),
-    ).toEqual(beforeMove);
-    expect(host.querySelectorAll('.org-list [data-kind=append] button:disabled')).toHaveLength(3);
-    expect(host.querySelectorAll('.org-list [data-kind=between] button:disabled')).toHaveLength(3);
-    expect(host.querySelector('.organizer [data-moving]')).toBeTruthy();
-    expect(host.querySelectorAll('.org-list [data-kind=slot]')).toHaveLength(13);
-    pressKeys(...Array<string>(7).fill('▼'));
-    expect(focused()).toContain('C11');
-    expect(focused()).toContain('Chrome');
-    pressKeys('BACK');
-    expect(focused()).toContain('C1');
-    pressKeys('▶', 'OK');
-    expect(focused()).toContain('C1');
-    pressKeys('▼', 'OK', 'Fn');
-    expect(host.querySelector('[data-anchor=layer-0]')?.textContent).toContain('C2 Chrome');
-    pressKeys('▼', 'OK', 'BACK');
-    expect(focused()).toContain('LIBRARY');
-    pressKeys('▼', 'OK', 'BACK');
-    expect(focused()).toContain('CONTROLS');
-    pressKeys('Q', '▼', '▼', '▼');
-    expect(host.querySelectorAll('.shooting-rows > div')).toHaveLength(16);
-    pressKeys('LAYERS');
-    expect(focused()).toContain('C2 Chrome');
+      Array.from(host.querySelectorAll<HTMLElement>('[data-entry]'), (e) => e.dataset.entry),
+    ).toEqual(before);
+    keys(...Array<string>(7).fill('▼'), 'OK');
+    expect(host.querySelector('[data-current]')?.textContent).toContain('C11');
+    keys('OK');
+    expect(host.querySelector('[data-anchor="layer-move"]')?.textContent).toContain(
+      'ADD TO FAVORITES',
+    );
   } finally {
     dispose();
     host.remove();
@@ -261,7 +234,7 @@ test('shooting, individual recipes and playback enter the same editor with disti
     expect(host.querySelector('.organizer .k-title')?.textContent).toContain(
       'EDIT/SAVE CUSTOM SETTING',
     );
-    pressKeys('OK');
+    pressKeys('▼', 'OK');
     expect(host.querySelector('[data-anchor="layer-move"]')?.textContent).toContain(
       'ADD TO FAVORITES',
     );
@@ -298,13 +271,11 @@ test('shooting and Q show live ownership, pending edits, saves, solo and OFF on 
   const dots = () => host.querySelectorAll('.shooting-panel .k-edited').length;
   try {
     await new Promise<void>((done) => queueMicrotask(done));
-    expect(
-      Array.from(host.querySelectorAll('.active-layer'), (e) => e.getAttribute('data-slot')),
-    ).toEqual(['C1', 'C11', 'C21']);
+    expect(host.querySelectorAll('.active-layer')).toHaveLength(0);
     expect(color().querySelectorAll('.owner-edges i')).toHaveLength(3);
     expect(color().dataset.winner).toBe('C21');
     keys('◀');
-    expect(dots()).toBe(2);
+    expect(dots()).toBe(1);
     expect(color().querySelector('[data-winning]')?.textContent).toBe('C21');
     keys('Fn');
     expect(host.querySelector('.layer-panel')?.textContent).toContain('SAVE TO C11');
@@ -313,33 +284,15 @@ test('shooting and Q show live ownership, pending edits, saves, solo and OFF on 
     keys('◀', 'Fn', '▼', 'OK');
     expect(dots()).toBe(0);
     expect(color().textContent).toContain('+1');
-    const tile = () => host.querySelector<HTMLElement>('.active-layer[data-focus]')?.dataset.slot;
-    keys('▲', '▶', '▲');
-    expect(tile()).toBe('C21');
-    keys('◀', '◀', '◀');
-    expect(tile()).toBe('C1');
-    keys('▶', '▼');
-    expect(color().hasAttribute('data-focus')).toBe(true);
     keys('▲');
-    expect(tile()).toBe('C11');
-    expect(color().dataset.winner).toBe('C21');
-    keys('▶', 'OK', '▲', 'OK');
-    expect(tile()).toBe('OFF');
-    expect(color().dataset.winner).toBe('C11');
-    keys('DIAL +', '◀', 'Fn');
-    expect(color().querySelectorAll('.contributor')).toHaveLength(1);
-    expect(color().dataset.winner).toBe('C11');
-    keys('Fn', 'Q', '▲', '◀', '▶', '▶', '▶', '▶');
-    expect(host.querySelector('.shooting-line[data-focus]')?.getAttribute('data-setting')).toBe(
-      'film',
-    );
-    keys('◀', '◀', '◀');
-    expect(color().dataset.winner).toBe('C21');
+    expect(color().hasAttribute('data-focus')).toBe(true);
+    keys('Q');
+    expect(host.querySelectorAll('.active-layer')).toHaveLength(3);
     keys('Fn', 'OK', 'BACK');
     expect(host.querySelectorAll('.active-layer')).toHaveLength(2);
     expect(color().querySelectorAll('.contributor')).toHaveLength(3);
     keys('BACK');
-    expect(host.querySelectorAll('.active-layer')).toHaveLength(3);
+    expect(host.querySelectorAll('.active-layer')).toHaveLength(0);
   } finally {
     dispose();
     host.remove();

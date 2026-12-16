@@ -158,3 +158,11 @@
 .org-moving {
   max-width: 350px;
 }
+
+.org-remove {
+  width: 44px;
+  align-self: stretch;
+  color: #ff767e;
+  font-size: 28px;
+  flex: none;
+}
