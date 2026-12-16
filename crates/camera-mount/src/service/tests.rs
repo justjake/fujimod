@@ -5,6 +5,7 @@ use fujimod_usb::{
     testing::{Peer, peer_session},
 };
 use futures_lite::future::block_on;
+use sha2::Digest;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -375,5 +376,64 @@ fn a_changed_bootstrap_routine_refuses_before_any_write() {
         let s = state.lock().unwrap();
         assert_eq!(s.commands[1], 0, "no camera write");
         assert_eq!(s.allocations, 0);
+    });
+}
+
+async fn service_wait_counts(
+    checks: Option<Vec<fujimod_catalog_bulk::CodeCheck>>,
+) -> (u64, usize, u64) {
+    let (state, mut facts, bulk, limits) = fixture();
+    if let Some(checks) = checks {
+        facts.checks = checks;
+        for check in &mut facts.checks {
+            check.sha256 = format!("{:x}", sha2::Sha256::digest(vec![0; check.size as usize]));
+        }
+    }
+    let mut session = peer_session(Device(state.clone()), 1 << 20, None)
+        .await
+        .unwrap();
+    let before = session.round_trips();
+    let service = Service::install(&mut session, limits, &bulk, &facts)
+        .await
+        .unwrap();
+    let install = (
+        session.round_trips() - before,
+        state.lock().unwrap().commands[0],
+    );
+    let before_release = session.round_trips();
+    service.release(&mut session, limits).await.unwrap();
+    let release = session.round_trips() - before_release;
+    session.close().await.unwrap();
+    (install.0, install.1, release)
+}
+
+#[test]
+fn install_and_release_pipeline_x70_stock_checks_in_one_wait() {
+    block_on(async {
+        let catalog = ReferenceCatalog::bundled().unwrap();
+        let checks = &catalog
+            .card_files("x70-110")
+            .unwrap()
+            .service
+            .as_ref()
+            .unwrap()
+            .checks;
+        let reads = checks
+            .iter()
+            .map(|c| c.size.div_ceil(256) as usize)
+            .sum::<usize>();
+        assert!(reads > 1);
+        let one = service_wait_counts(None).await;
+        let many = service_wait_counts(Some(checks.clone())).await;
+        assert_eq!(
+            many.0, one.0,
+            "the X70 stock reads share one host round trip"
+        );
+        assert_eq!(many.2, one.2, "release pipelines the same checks");
+        assert_eq!(
+            many.1,
+            one.1 - 1 + reads,
+            "coalescing the wait keeps every 256-byte read"
+        );
     });
 }
