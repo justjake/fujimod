@@ -2190,7 +2190,7 @@ impl CoreShared {
         // Fold page-number bits so equal offsets in distant regions can coexist.
         let index = (page ^ (page >> 4) ^ (page >> 8)) as usize & (NATIVE_PAGES_PER_ACCESS - 1);
         let slot = &self.native_pages[group][index];
-        if let Some(cached) = slot.get()
+        let (cached, prepared) = if let Some(cached) = slot.get()
             && cached.generation == generation
             && cached.page == page
             && cached
@@ -2200,28 +2200,24 @@ impl CoreShared {
                 .all(|(pointer, value)| u32::from_le_bytes(self.load_ram_word(pointer)) == value)
             && let Some(prepared) = cached.prepare(offset, len, access)
         {
-            if cached.descriptors == [None; 2] {
-                match prepared {
-                    NativeAccess::Ram(..) => ram.set(Some(cached)),
-                    NativeAccess::Mmio(_) => device?.set(Some(cached)),
-                }
-            }
-            return Some((cached, prepared));
-        }
-        let (physical, descriptors) =
-            self.native_translation(address, access, group, generation)?;
-        let (mapping, mapped_offset) = self.mapping(physical, len)?;
-        let cached = NativePage {
-            generation,
-            page,
-            physical_page: physical.checked_sub(offset as u64)?,
-            mapped_base: physical - mapped_offset as u64,
-            mapping,
-            descriptors,
+            (cached, prepared)
+        } else {
+            let (physical, descriptors) =
+                self.native_translation(address, access, group, generation)?;
+            let (mapping, mapped_offset) = self.mapping(physical, len)?;
+            let cached = NativePage {
+                generation,
+                page,
+                physical_page: physical.checked_sub(offset as u64)?,
+                mapped_base: physical - mapped_offset as u64,
+                mapping,
+                descriptors,
+            };
+            let prepared = cached.prepare(offset, len, access)?;
+            slot.set(Some(cached));
+            (cached, prepared)
         };
-        let prepared = cached.prepare(offset, len, access)?;
-        slot.set(Some(cached));
-        if descriptors == [None; 2] {
+        if cached.descriptors == [None; 2] {
             match prepared {
                 NativeAccess::Ram(..) => ram.set(Some(cached)),
                 NativeAccess::Mmio(_) => device?.set(Some(cached)),
@@ -6741,12 +6737,17 @@ mod tests {
         assert_eq!(writer.shared.inline_page(0x3000), first);
         assert_eq!(writer.shared.inline_page(0x4000), second);
 
-        let store = |page| unsafe { writer.shared.store_pages.get().add(page).read() };
-        assert_eq!(store(3), first.wrapping_sub(0x3000));
+        let stores = writer.shared.store_pages.get();
+        assert_eq!(stores.is_null(), cfg!(target_arch = "aarch64"));
+        if !stores.is_null() {
+            assert_eq!(unsafe { stores.add(3).read() }, first.wrapping_sub(0x3000));
+        }
         reader.shared.watch_code_backing(first);
         writer.shared.before_run(true, true);
-        assert!(store(3).is_null());
-        assert_eq!(store(4), second.wrapping_sub(0x4000));
+        if !stores.is_null() {
+            assert!(unsafe { stores.add(3).read() }.is_null());
+            assert_eq!(unsafe { stores.add(4).read() }, second.wrapping_sub(0x4000));
+        }
         assert_eq!(writer.shared.inline_page(0x4000), second);
         assert_eq!(
             writer.shared.inline_page(0x3000),

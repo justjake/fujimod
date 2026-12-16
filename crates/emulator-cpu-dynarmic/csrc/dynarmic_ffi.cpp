@@ -552,8 +552,8 @@ inline std::uint8_t* UserCallbacksImpl::ram_write_ptr(VAddr vaddr, size_t size) 
     if (instance->store_guard && *instance->store_guard != 0) return nullptr;
     const size_t off = vaddr & ((size_t{1} << UserConfig::PAGE_BITS) - 1);
     if (off + size > (size_t{1} << UserConfig::PAGE_BITS)) return nullptr;
-    const uintptr_t entry = reinterpret_cast<uintptr_t>(instance->tables[1][vaddr >> UserConfig::PAGE_BITS]);
-    if (!entry) return nullptr;
+    const uintptr_t entry = reinterpret_cast<uintptr_t>(instance->tables[0][vaddr >> UserConfig::PAGE_BITS]);
+    if (!entry || (entry & 1)) return nullptr;
     return reinterpret_cast<std::uint8_t*>(entry) + vaddr;
 }
 
@@ -987,12 +987,13 @@ DynarmicInstance* dynarmic_create(const DynarmicCallbacks* callbacks, bool thumb
     conf.arch_version = ArchVersion::v7;
     conf.thumb_only = thumb_only;
     conf.always_little_endian = thumb_only;
-    // ARM64's inline page table callback path checks MemoryAbort.
-    // A32 stores can test one untagged pointer. Thumb code watches need
-    // per-word checks and keep the shared tagged table.
-    inst->tables = std::make_unique<DynarmicInstance::PageTable[]>(thumb_only ? 1 : 2);
-    conf.page_table = &inst->tables[0];
+    // x64 can address an adjacent store table with a displacement. Arm64
+    // can test the tag directly. Thumb code watches need per-word checks.
+#if defined(__x86_64__) || defined(_M_X64)
     conf.split_store_table = !thumb_only;
+#endif
+    inst->tables = std::make_unique<DynarmicInstance::PageTable[]>(conf.split_store_table ? 2 : 1);
+    conf.page_table = &inst->tables[0];
     conf.absolute_offset_page_table = !thumb_only;
     conf.timed_read32_cache = static_cast<Dynarmic::A32::TimedRead32Cache*>(callbacks->inline_read32);
     conf.page_table_pointer_mask_bits = 1;
@@ -1164,7 +1165,7 @@ uint8_t** dynarmic_data_pages(DynarmicInstance* inst) {
 }
 
 uint8_t** dynarmic_store_pages(DynarmicInstance* inst) {
-    return inst->thumb_only ? nullptr : inst->tables[1].data();
+    return inst->conf.split_store_table ? inst->tables[1].data() : nullptr;
 }
 
 const uint64_t** dynarmic_code_watch_pages(DynarmicInstance* inst) {

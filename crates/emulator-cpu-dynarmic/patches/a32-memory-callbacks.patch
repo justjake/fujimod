@@ -1,39 +1,39 @@
 diff --git a/src/dynarmic/backend/arm64/a32_address_space.cpp b/src/dynarmic/backend/arm64/a32_address_space.cpp
-index 0d4d03487..67f407129 100644
+index 0d4d03487..d1cdbc47f 100644
 --- a/src/dynarmic/backend/arm64/a32_address_space.cpp
 +++ b/src/dynarmic/backend/arm64/a32_address_space.cpp
 @@ -49,14 +49,14 @@ static void* EmitCallTrampoline(oaknut::CodeGenerator& code, T* this_) {
- 
+
  template<auto mfp, bool timed = false, typename T>
  static void* EmitWrappedReadCallTrampoline(
 -    oaknut::CodeGenerator& code, T* this_, A32::TimedRead32Cache* cache = nullptr) {
 +    oaknut::CodeGenerator& code, T* this_, A32::TimedRead32Cache* cache = nullptr, bool scalar = false) {
      using namespace oaknut::util;
- 
+
      const auto info = Devirtualize<mfp>(this_);
- 
+
      oaknut::Label l_addr, l_this;
- 
+
 -    constexpr u64 save_regs = ABI_CALLER_SAVE & ~ToRegList(Xscratch0);
 +    const u64 save_regs = (scalar ? ABI_CALLER_SAVE_GPRS : ABI_CALLER_SAVE) & ~ToRegList(Xscratch0);
      oaknut::Label l_cache;
- 
+
      void* target = code.xptr<void*>();
 @@ -160,14 +160,14 @@ static void* EmitExclusiveReadCallTrampoline(oaknut::CodeGenerator& code, const
  }
- 
+
  template<auto mfp, typename T>
 -static void* EmitWrappedWriteCallTrampoline(oaknut::CodeGenerator& code, T* this_) {
 +static void* EmitWrappedWriteCallTrampoline(oaknut::CodeGenerator& code, T* this_, bool scalar = false) {
      using namespace oaknut::util;
- 
+
      const auto info = Devirtualize<mfp>(this_);
- 
+
      oaknut::Label l_addr, l_this;
- 
+
 -    constexpr u64 save_regs = ABI_CALLER_SAVE;
 +    const u64 save_regs = (scalar ? ABI_CALLER_SAVE_GPRS : ABI_CALLER_SAVE);
- 
+
      void* target = code.xptr<void*>();
      ABI_PushRegisters(code, save_regs, 0);
 @@ -361,6 +361,12 @@ void A32AddressSpace::EmitPrelude() {
@@ -60,14 +60,6 @@ index 0d4d03487..67f407129 100644
      prelude_info.exclusive_write_memory_8 = EmitExclusiveWriteCallTrampoline<&A32::UserCallbacks::MemoryWriteExclusive8, u8>(code, conf);
      prelude_info.exclusive_write_memory_16 = EmitExclusiveWriteCallTrampoline<&A32::UserCallbacks::MemoryWriteExclusive16, u16>(code, conf);
      prelude_info.exclusive_write_memory_32 = EmitExclusiveWriteCallTrampoline<&A32::UserCallbacks::MemoryWriteExclusive32, u32>(code, conf);
-@@ -582,6 +592,7 @@ EmitConfig A32AddressSpace::GetEmitConfig() {
-         .page_table_pointer = mcl::bit_cast<u64>(conf.page_table),
-         .page_table_address_space_bits = 32,
-         .page_table_pointer_mask_bits = conf.page_table_pointer_mask_bits,
-+        .split_store_table = conf.split_store_table,
-         .code_watch_pages = mcl::bit_cast<u64>(conf.code_watch_pages),
-         .silently_mirror_page_table = true,
-         .absolute_offset_page_table = conf.absolute_offset_page_table,
 diff --git a/src/dynarmic/backend/arm64/abi.h b/src/dynarmic/backend/arm64/abi.h
 index 609b06cd2..7359d50f1 100644
 --- a/src/dynarmic/backend/arm64/abi.h
@@ -75,12 +67,12 @@ index 609b06cd2..7359d50f1 100644
 @@ -72,6 +72,8 @@ constexpr RegisterList ToRegList(oaknut::Reg reg) {
  constexpr RegisterList ABI_CALLEE_SAVE = 0x0000ff00'7ff80000;
  constexpr RegisterList ABI_CALLER_SAVE = 0xffffffff'4000ffff;
- 
+
 +constexpr RegisterList ABI_CALLER_SAVE_GPRS = ABI_CALLER_SAVE & 0xffffffff;
 +
  void ABI_PushRegisters(oaknut::CodeGenerator& code, RegisterList rl, size_t stack_space);
  void ABI_PopRegisters(oaknut::CodeGenerator& code, RegisterList rl, size_t stack_space);
- 
+
 diff --git a/src/dynarmic/backend/arm64/address_space.cpp b/src/dynarmic/backend/arm64/address_space.cpp
 index 8022debd8..0a127792b 100644
 --- a/src/dynarmic/backend/arm64/address_space.cpp
@@ -174,7 +166,7 @@ index 8fa9f87cd..33f6a3d72 100644
          void* observed_write_memory;
          void* exclusive_write_memory_8;
 diff --git a/src/dynarmic/backend/arm64/emit_arm64.h b/src/dynarmic/backend/arm64/emit_arm64.h
-index 565634a7b..a4ea28667 100644
+index 565634a7b..2ae6b1b88 100644
 --- a/src/dynarmic/backend/arm64/emit_arm64.h
 +++ b/src/dynarmic/backend/arm64/emit_arm64.h
 @@ -51,9 +51,13 @@ enum class LinkTarget {
@@ -205,22 +197,14 @@ index 565634a7b..a4ea28667 100644
      WrappedWriteMemory128,
      ObservedWriteMemory,
      ExclusiveWriteMemory8,
-@@ -137,6 +145,7 @@ struct EmitConfig {
-     u64 page_table_pointer;
-     size_t page_table_address_space_bits;
-     int page_table_pointer_mask_bits;
-+    bool split_store_table = false;
-     u64 code_watch_pages = 0;
-     u64 page_table_write_revision = 0;
-     u64 page_table_watch_revision = 0;
 diff --git a/src/dynarmic/backend/arm64/emit_arm64_memory.cpp b/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
-index ed5e2838a..2afd52df6 100644
+index ed5e2838a..e039c6fde 100644
 --- a/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
 +++ b/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
 @@ -66,32 +66,32 @@ LinkTarget WriteMemoryLinkTarget(size_t bitsize) {
      UNREACHABLE();
  }
- 
+
 -LinkTarget WrappedReadMemoryLinkTarget(size_t bitsize) {
 +LinkTarget WrappedReadMemoryLinkTarget(size_t bitsize, bool scalar) {
      switch (bitsize) {
@@ -241,7 +225,7 @@ index ed5e2838a..2afd52df6 100644
      }
      UNREACHABLE();
  }
- 
+
 -LinkTarget WrappedWriteMemoryLinkTarget(size_t bitsize) {
 +LinkTarget WrappedWriteMemoryLinkTarget(size_t bitsize, bool scalar) {
      switch (bitsize) {
@@ -260,23 +244,21 @@ index ed5e2838a..2afd52df6 100644
      case 128:
          return LinkTarget::WrappedWriteMemory128;
      }
-@@ -330,6 +330,12 @@ std::pair<oaknut::XReg, oaknut::XReg> InlinePageTableEmitVAddrLookup(oaknut::Cod
-         code.B(NE, *fallback);
+@@ -365,7 +365,9 @@ std::pair<oaknut::XReg, oaknut::XReg> InlinePageTableEmitVAddrLookup(oaknut::Cod
+         code.TBNZ(Xscratch0, 0, *fallback);
      }
- 
-+    if (write && ctx.conf.split_store_table) {
-+        code.ADD(Xscratch1, Xpagetable, 1u << 23);
-+        code.LDR(Xscratch0, Xscratch1, Xscratch0, LSL, 3);
-+        code.CBZ(Xscratch0, *fallback);
-+        return std::make_pair(Xscratch0, Xaddr);
-+    }
-     code.LDR(Xscratch0, Xpagetable, Xscratch0, LSL, 3);
- 
-     if (write && ctx.conf.code_watch_pages != 0 && bitsize <= 64) {
-@@ -535,7 +541,9 @@ void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx
+
+-    if (ctx.conf.page_table_pointer_mask_bits != 0) {
++    // A one-bit store tag has already branched to the fallback above.
++    // Reuse the untagged bias without a second table load or a mask.
++    if (ctx.conf.page_table_pointer_mask_bits != 0 && !(write && ctx.conf.page_table_pointer_mask_bits == 1)) {
+         const u64 mask = u64(~u64(0)) << ctx.conf.page_table_pointer_mask_bits;
+         code.AND(Xscratch0, Xscratch0, mask);
+     }
+@@ -535,7 +537,9 @@ void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx
          EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered);
      }
- 
+
 -    ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end] {
 +    // Capture liveness now. Deferred emission runs after register allocation.
 +    const bool scalar = ctx.conf.timed_a32_memory && !ordered && bitsize <= 64 && !ctx.reg_alloc.HasLiveVectors();
@@ -284,7 +266,7 @@ index ed5e2838a..2afd52df6 100644
          code.l(*fallback);
          EmitRecordAccessPosition(code, ctx, inst);
          code.MOV(Xscratch0, Xaddr);
-@@ -545,7 +553,7 @@ void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx
+@@ -545,7 +549,7 @@ void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx
                  code.MOV(Xscratch1, prefix);
              }
          }
@@ -293,10 +275,10 @@ index ed5e2838a..2afd52df6 100644
          if (ordered) {
              code.DMB(oaknut::BarrierOp::ISH);
          }
-@@ -619,7 +627,9 @@ void InlinePageTableEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ct
+@@ -619,7 +623,9 @@ void InlinePageTableEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ct
          });
      }
- 
+
 -    ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end] {
 +    // Capture liveness now. Deferred emission runs after register allocation.
 +    const bool scalar = ctx.conf.timed_a32_memory && !ordered && bitsize <= 64 && !ctx.reg_alloc.HasLiveVectors();
@@ -304,7 +286,7 @@ index ed5e2838a..2afd52df6 100644
          code.l(*fallback);
          EmitRecordAccessPosition(code, ctx, inst);
          if constexpr (bitsize == 128) {
-@@ -632,7 +642,7 @@ void InlinePageTableEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ct
+@@ -632,7 +638,7 @@ void InlinePageTableEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ct
          if (ordered) {
              code.DMB(oaknut::BarrierOp::ISH);
          }
@@ -313,10 +295,10 @@ index ed5e2838a..2afd52df6 100644
          if (ordered) {
              code.DMB(oaknut::BarrierOp::ISH);
          }
-@@ -699,7 +709,9 @@ void FastmemEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::In
+@@ -699,7 +705,9 @@ void FastmemEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::In
      const auto [Xbase, Xoffset] = FastmemEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback);
      const auto fastmem_location = EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered, ShouldExt32(ctx));
- 
+
 -    ctx.deferred_emits.emplace_back([&code, &ctx, inst, marker, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end, fastmem_location] {
 +    // Capture liveness now. Deferred emission runs after register allocation.
 +    const bool scalar = ctx.conf.timed_a32_memory && !ordered && bitsize <= 64 && !ctx.reg_alloc.HasLiveVectors();
@@ -324,7 +306,7 @@ index ed5e2838a..2afd52df6 100644
          ctx.ebi.fastmem_patch_info.emplace(
              fastmem_location - ctx.ebi.entry_point,
              FastmemPatchInfo{
-@@ -719,7 +731,7 @@ void FastmemEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::In
+@@ -719,7 +727,7 @@ void FastmemEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::In
                  code.MOV(Xscratch1, prefix);
              }
          }
@@ -333,10 +315,10 @@ index ed5e2838a..2afd52df6 100644
          if (ordered) {
              code.DMB(oaknut::BarrierOp::ISH);
          }
-@@ -763,7 +775,9 @@ void FastmemEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::I
+@@ -763,7 +771,9 @@ void FastmemEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::I
      const auto [Xbase, Xoffset] = FastmemEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback);
      const auto fastmem_location = EmitMemoryStr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered, ShouldExt32(ctx));
- 
+
 -    ctx.deferred_emits.emplace_back([&code, &ctx, inst, marker, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end, fastmem_location] {
 +    // Capture liveness now. Deferred emission runs after register allocation.
 +    const bool scalar = ctx.conf.timed_a32_memory && !ordered && bitsize <= 64 && !ctx.reg_alloc.HasLiveVectors();
@@ -344,7 +326,7 @@ index ed5e2838a..2afd52df6 100644
          ctx.ebi.fastmem_patch_info.emplace(
              fastmem_location - ctx.ebi.entry_point,
              FastmemPatchInfo{
-@@ -786,7 +800,7 @@ void FastmemEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::I
+@@ -786,7 +796,7 @@ void FastmemEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::I
          if (ordered) {
              code.DMB(oaknut::BarrierOp::ISH);
          }
@@ -360,7 +342,7 @@ index cbf4e262e..eefedea25 100644
 @@ -505,6 +505,15 @@ void RegAlloc::ReadWriteFlags(Argument& read, IR::Inst* write) {
      }
  }
- 
+
 +bool RegAlloc::HasLiveVectors() const {
 +    for (const auto& reg : fprs) {
 +        if (!reg.IsCompletelyEmpty()) {
@@ -379,12 +361,12 @@ index 522455ff0..15012f4f0 100644
 +++ b/src/dynarmic/backend/arm64/reg_alloc.h
 @@ -280,6 +280,7 @@ public:
      void DefineAsRegister(IR::Inst* inst, oaknut::Reg reg);
- 
+
      void ReadWriteFlags(Argument& read, IR::Inst* write);
 +    bool HasLiveVectors() const;
      void SpillFlags();
      void SpillAll();
- 
+
 diff --git a/src/dynarmic/backend/x64/a32_emit_x64.cpp b/src/dynarmic/backend/x64/a32_emit_x64.cpp
 index 1b8d9e9fc..9536ec097 100644
 --- a/src/dynarmic/backend/x64/a32_emit_x64.cpp
@@ -431,7 +413,7 @@ index 1b8d9e9fc..9536ec097 100644
 +        code.mov(qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, guarded_page)], page);
 +    }
      code.L(*done);
- 
+
      // Preserve every caller-saved register only when the host call is needed.
 -    ctx.deferred_emits.emplace_back([this, slow, done, function, word, base, context = args[1].GetImmediateU64()] {
 +    ctx.deferred_emits.emplace_back([this, slow, done, function, word, base, reuse = ctx.guarded_words, context = args[1].GetImmediateU64()] {
@@ -455,14 +437,14 @@ index 27a2c5e02..791de83d2 100644
 @@ -36,6 +36,7 @@ struct A32EmitContext final : public EmitContext {
          return conf.HasOptimization(flag);
      }
- 
+
 +    bool guarded_words = false;
      const A32::UserConfig& conf;
  };
- 
+
 @@ -78,11 +79,14 @@ protected:
      void (*memory_write_128)() = nullptr;  // Dummy
- 
+
      std::map<std::tuple<bool, size_t, int, int>, void (*)()> read_fallbacks;
 +    decltype(read_fallbacks) scalar_read_fallbacks;
      std::map<std::tuple<bool, size_t, int, int>, void (*)()> write_fallbacks;
@@ -473,7 +455,7 @@ index 27a2c5e02..791de83d2 100644
      void GenFastmemFallbacks();
 -    void GenTimedRead32Fallback(bool ordered, int vaddr_idx, int value_idx);
 +    void GenTimedRead32Fallback(bool scalar, bool ordered, int vaddr_idx, int value_idx);
- 
+
      const void* terminal_handler_pop_rsb_hint;
      const void* terminal_handler_fast_dispatch_hint = nullptr;
 @@ -119,7 +123,7 @@ protected:
@@ -587,7 +569,7 @@ index 1743c40ce..2e1050f0d 100644
 -                    code.ret();
 -                    PerfMapRegister(write_fallbacks[std::make_tuple(ordered, bitsize, vaddr_idx, value_idx)], code.getCurr(), fmt::format("a32_write_fallback_{}", bitsize));
                  }
- 
+
                  for (const auto& [bitsize, callback] : exclusive_write_callbacks) {
 @@ -137,7 +142,10 @@ void A32EmitX64::GenFastmemFallbacks() {
              for (int vaddr_idx : idxes) {
@@ -603,7 +585,7 @@ index 1743c40ce..2e1050f0d 100644
              }
 @@ -146,12 +154,12 @@ void A32EmitX64::GenFastmemFallbacks() {
  }
- 
+
  // The caller passes the access's remaining ticks in the value register.
 -void A32EmitX64::GenTimedRead32Fallback(bool ordered, int vaddr_idx, int value_idx) {
 +void A32EmitX64::GenTimedRead32Fallback(bool scalar, bool ordered, int vaddr_idx, int value_idx) {
@@ -619,7 +601,7 @@ index 1743c40ce..2e1050f0d 100644
 @@ -225,7 +233,7 @@ void A32EmitX64::GenTimedRead32Fallback(bool ordered, int vaddr_idx, int value_i
          }
      }
- 
+
 -    ABI_PushCallerSaveRegistersAndAdjustStackExcept(code, HostLocRegIdx(value_idx));
 +    ABI_PushCallerSaveRegistersAndAdjustStackExcept(code, HostLocRegIdx(value_idx), scalar);
      if (vaddr_idx == code.ABI_PARAM3.getIdx() && value_idx == code.ABI_PARAM2.getIdx()) {
@@ -637,7 +619,7 @@ index 1743c40ce..2e1050f0d 100644
 @@ -287,7 +295,7 @@ void A32EmitX64::EmitRecordAccessPosition(A32EmitContext& ctx, IR::Inst* inst) {
      code.mov(dword[r15 + offsetof(A32JitState, Reg) + sizeof(u32) * 15], here.PC());
  }
- 
+
 -bool A32EmitX64::EmitTimedReadCall(A32EmitContext& ctx, IR::Inst* inst, size_t bitsize, bool ordered, int vaddr_idx, int value_idx) {
 +bool A32EmitX64::EmitTimedReadCall(A32EmitContext& ctx, IR::Inst* inst, size_t bitsize, bool ordered, int vaddr_idx, int value_idx, bool scalar) {
      if (bitsize != 32 || !conf.enable_cycle_counting) {
@@ -651,13 +633,13 @@ index 1743c40ce..2e1050f0d 100644
 +    code.call((scalar ? scalar_timed_read32_fallbacks : timed_read32_fallbacks).at(std::make_tuple(ordered, vaddr_idx, value_idx)));
      return true;
  }
- 
+
  #define Axx A32
 +#define A32_SCALAR_CALLBACKS
  #include "dynarmic/backend/x64/emit_x64_memory.cpp.inc"
 +#undef A32_SCALAR_CALLBACKS
  #undef Axx
- 
+
  void A32EmitX64::EmitA32ReadMemory8(A32EmitContext& ctx, IR::Inst* inst) {
 diff --git a/src/dynarmic/backend/x64/a64_emit_x64.h b/src/dynarmic/backend/x64/a64_emit_x64.h
 index dd12cf522..daa8cd67d 100644
@@ -679,7 +661,7 @@ index d6a83b65b..0e6eb7b71 100644
 @@ -120,15 +120,23 @@ void ABI_PopCallerSaveRegistersAndAdjustStack(BlockOfCode& code, size_t frame_si
      ABI_PopRegistersAndAdjustStack(code, frame_size, ABI_ALL_CALLER_SAVE);
  }
- 
+
 -void ABI_PushCallerSaveRegistersAndAdjustStackExcept(BlockOfCode& code, HostLoc exception) {
 +void ABI_PushCallerSaveRegistersAndAdjustStackExcept(BlockOfCode& code, HostLoc exception, bool scalar) {
      std::vector<HostLoc> regs;
@@ -691,7 +673,7 @@ index d6a83b65b..0e6eb7b71 100644
 +    }
      ABI_PushRegistersAndAdjustStack(code, 0, regs);
  }
- 
+
 -void ABI_PopCallerSaveRegistersAndAdjustStackExcept(BlockOfCode& code, HostLoc exception) {
 +void ABI_PopCallerSaveRegistersAndAdjustStackExcept(BlockOfCode& code, HostLoc exception, bool scalar) {
      std::vector<HostLoc> regs;
@@ -703,7 +685,7 @@ index d6a83b65b..0e6eb7b71 100644
 +    }
      ABI_PopRegistersAndAdjustStack(code, 0, regs);
  }
- 
+
 diff --git a/src/dynarmic/backend/x64/abi.h b/src/dynarmic/backend/x64/abi.h
 index 4bddf51ba..6e08c185b 100644
 --- a/src/dynarmic/backend/x64/abi.h
@@ -711,12 +693,12 @@ index 4bddf51ba..6e08c185b 100644
 @@ -126,7 +126,7 @@ void ABI_PopCalleeSaveRegistersAndAdjustStack(BlockOfCode& code, size_t frame_si
  void ABI_PushCallerSaveRegistersAndAdjustStack(BlockOfCode& code, size_t frame_size = 0);
  void ABI_PopCallerSaveRegistersAndAdjustStack(BlockOfCode& code, size_t frame_size = 0);
- 
+
 -void ABI_PushCallerSaveRegistersAndAdjustStackExcept(BlockOfCode& code, HostLoc exception);
 -void ABI_PopCallerSaveRegistersAndAdjustStackExcept(BlockOfCode& code, HostLoc exception);
 +void ABI_PushCallerSaveRegistersAndAdjustStackExcept(BlockOfCode& code, HostLoc exception, bool scalar = false);
 +void ABI_PopCallerSaveRegistersAndAdjustStackExcept(BlockOfCode& code, HostLoc exception, bool scalar = false);
- 
+
  }  // namespace Dynarmic::Backend::X64
 diff --git a/src/dynarmic/backend/x64/emit_x64_memory.cpp.inc b/src/dynarmic/backend/x64/emit_x64_memory.cpp.inc
 index 350f8ac7c..e3ce8805f 100644
@@ -725,7 +707,7 @@ index 350f8ac7c..e3ce8805f 100644
 @@ -89,7 +89,14 @@ void AxxEmitX64::EmitMemoryRead(AxxEmitContext& ctx, IR::Inst* inst) {
      const Xbyak::Reg64 vaddr = ctx.reg_alloc.UseGpr(args[1]);
      const int value_idx = bitsize == 128 ? ctx.reg_alloc.ScratchXmm().getIdx() : ctx.reg_alloc.ScratchGpr().getIdx();
- 
+
 -    const auto wrapped_fn = read_fallbacks[std::make_tuple(ordered, bitsize, vaddr.getIdx(), value_idx)];
 +#ifdef A32_SCALAR_CALLBACKS
 +    const bool scalar = !ordered && !ctx.reg_alloc.HasLiveXmms();
@@ -735,9 +717,9 @@ index 350f8ac7c..e3ce8805f 100644
 +    auto& callbacks = read_fallbacks;
 +#endif
 +    const auto wrapped_fn = callbacks[std::make_tuple(ordered, bitsize, vaddr.getIdx(), value_idx)];
- 
+
      SharedLabel abort = GenSharedLabel(), end = GenSharedLabel();
- 
+
 @@ -119,13 +126,25 @@ void AxxEmitX64::EmitMemoryRead(AxxEmitContext& ctx, IR::Inst* inst) {
      } else {
          // Use page table
@@ -757,7 +739,7 @@ index 350f8ac7c..e3ce8805f 100644
 +            return EmitVAddrLookup(code, ctx, bitsize, *abort, vaddr, false);
 +        }();
          EmitReadMemoryMov<bitsize>(code, value_idx, src_ptr, ordered);
- 
+
          ctx.deferred_emits.emplace_back([=, this, &ctx] {
              code.L(*abort);
              EmitRecordAccessPosition(ctx, inst);
@@ -769,7 +751,7 @@ index 350f8ac7c..e3ce8805f 100644
 @@ -179,7 +198,14 @@ void AxxEmitX64::EmitMemoryWrite(AxxEmitContext& ctx, IR::Inst* inst) {
                              ? ctx.reg_alloc.UseXmm(args[2]).getIdx()
                              : (ordered ? ctx.reg_alloc.UseScratchGpr(args[2]).getIdx() : ctx.reg_alloc.UseGpr(args[2]).getIdx());
- 
+
 -    const auto wrapped_fn = write_fallbacks[std::make_tuple(ordered, bitsize, vaddr.getIdx(), value_idx)];
 +#ifdef A32_SCALAR_CALLBACKS
 +    const bool scalar = !ordered && !ctx.reg_alloc.HasLiveXmms();
@@ -779,9 +761,9 @@ index 350f8ac7c..e3ce8805f 100644
 +    auto& callbacks = write_fallbacks;
 +#endif
 +    const auto wrapped_fn = callbacks[std::make_tuple(ordered, bitsize, vaddr.getIdx(), value_idx)];
- 
+
      SharedLabel abort = GenSharedLabel(), end = GenSharedLabel();
- 
+
 @@ -209,7 +235,19 @@ void AxxEmitX64::EmitMemoryWrite(AxxEmitContext& ctx, IR::Inst* inst) {
      } else {
          // Use page table
@@ -802,7 +784,7 @@ index 350f8ac7c..e3ce8805f 100644
 +        }();
          EmitWriteMemoryMov<bitsize>(code, dest_ptr, value_idx, ordered);
          EmitObserveDirectStore(ctx, vaddr, bitsize, end);
- 
+
 diff --git a/src/dynarmic/backend/x64/emit_x64_memory.h b/src/dynarmic/backend/x64/emit_x64_memory.h
 index 5c0841cea..392332381 100644
 --- a/src/dynarmic/backend/x64/emit_x64_memory.h
@@ -810,7 +792,7 @@ index 5c0841cea..392332381 100644
 @@ -94,6 +94,12 @@ template<>
      code.mov(tmp, vaddr.cvt32());
      code.shr(tmp, static_cast<int>(page_bits));
- 
+
 +    if (write && ctx.conf.split_store_table) {
 +        code.mov(page, qword[r14 + tmp.cvt64() * sizeof(void*) + sizeof(*ctx.conf.page_table)]);
 +        code.test(page, page);
@@ -827,7 +809,7 @@ index 61a3a6cd9..b14ce513f 100644
 @@ -503,6 +503,15 @@ void RegAlloc::ReleaseStackSpace(size_t stack_space) {
      code.add(code.rsp, static_cast<u32>(stack_space));
  }
- 
+
 +bool RegAlloc::HasLiveXmms() const {
 +    for (HostLoc reg : xmm_order) {
 +        if (!LocInfo(reg).IsEmpty()) {
@@ -847,10 +829,10 @@ index 19debf5f4..d6c093e55 100644
 @@ -143,6 +143,7 @@ public:
      void AllocStackSpace(size_t stack_space);
      void ReleaseStackSpace(size_t stack_space);
- 
+
 +    bool HasLiveXmms() const;
      void EndOfAllocScope();
- 
+
      void AssertNoMoreUses();
 diff --git a/src/dynarmic/backend/x64/stack_layout.h b/src/dynarmic/backend/x64/stack_layout.h
 index 7e6799f1c..acaacb512 100644
@@ -858,11 +840,11 @@ index 7e6799f1c..acaacb512 100644
 +++ b/src/dynarmic/backend/x64/stack_layout.h
 @@ -27,6 +27,7 @@ struct alignas(16) StackLayout {
      u32 save_host_MXCSR;
- 
+
      bool check_bit;
 +    u64 guarded_page;
  };
- 
+
  #ifdef _MSC_VER
 diff --git a/src/dynarmic/interface/A32/config.h b/src/dynarmic/interface/A32/config.h
 index cab84b15f..0a038a924 100644
