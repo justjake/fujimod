@@ -156,7 +156,7 @@ impl Gic {
     /// Update `eligible` after only SPI `line`'s pending bit changed.
     ///
     /// `eligible` always holds `choose_irq` for the current registers (every
-    /// other change ends in `refresh`, and `restore` checks it). A pending
+    /// register access updates it, and `restore` checks it). A pending
     /// SPI changes no candidate's other conditions, so a newly pending line
     /// is the only new candidate, and a line that stops pending changes the
     /// choice only of a core that had chosen it.
@@ -232,14 +232,35 @@ impl Gic {
         write: bool,
         value: u32,
     ) -> Result<u32, String> {
-        let result = self.access_inner(core, distributor, offset, size, write, value);
-        let acknowledged = !distributor
-            && offset == 0xc
-            && result.as_ref().is_ok_and(|value| value & 1023 != 1023);
-        if write || acknowledged {
-            self.refresh();
+        let result = self.access_inner(core, distributor, offset, size, write, value)?;
+        if distributor {
+            if write {
+                self.refresh();
+            }
+        } else if write || (offset == 0xc && result & 1023 != 1023) {
+            // CPU control, priority, running priority and private interrupts
+            // are banked. Only acknowledging or completing an SPI can change
+            // another core's choice, and only through that one shared line.
+            self.eligible[core] = self.choose_irq(core);
+            let irq = match offset {
+                0xc => (result & 1023) as usize,
+                0x10 => (value & 1023) as usize,
+                _ => return Ok(result),
+            };
+            if (32..self.lines).contains(&irq) {
+                for peer in 0..self.cores {
+                    if peer == core {
+                        continue;
+                    }
+                    if self.eligible[peer] == Some(irq) {
+                        self.eligible[peer] = self.choose_irq(peer);
+                    } else if self.pending[0][irq] {
+                        self.eligible[peer] = self.eligible_with(peer, irq);
+                    }
+                }
+            }
         }
-        result
+        Ok(result)
     }
     fn access_inner(
         &mut self,
@@ -620,6 +641,28 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn shared_acknowledgment_and_level_completion_update_peer_choices() {
+        let mut g = Gic::new(2, 64);
+        g.access(0, true, 0, 4, true, 1).unwrap();
+        g.access(0, true, 0x104, 4, true, 3).unwrap();
+        g.access(0, true, 0x820, 2, true, 0x0303).unwrap();
+        for core in 0..2 {
+            g.access(core, false, 0, 4, true, 1).unwrap();
+            g.access(core, false, 4, 4, true, 255).unwrap();
+        }
+        g.set_line(32, true);
+        g.set_line(33, true);
+        assert_eq!(g.next_irq(1), Some(32));
+        assert_eq!(g.access(0, false, 12, 4, false, 0).unwrap(), 32);
+        assert_eq!(g.next_irq(1), Some(33));
+        g.access(0, false, 16, 4, true, 32).unwrap();
+        assert_eq!(g.next_irq(1), Some(32));
+        g.access(1, false, 4, 4, true, 0).unwrap();
+        assert_eq!(g.next_irq(0), Some(32));
+        assert_eq!(g.next_irq(1), None);
+    }
+
     #[test]
     fn banked_sgi_pending_bytes_preserve_sources_active_state_and_other_targets() {
         let mut g = Gic::new(2, 64);
