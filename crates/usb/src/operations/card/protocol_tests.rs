@@ -33,6 +33,7 @@ struct Camera {
     cache_calls: usize,
     reject_update: bool,
     mailbox_operations: Vec<u32>,
+    triggered: bool,
 }
 impl Camera {
     fn read(&self, a: u32, n: usize) -> Vec<u8> {
@@ -321,7 +322,7 @@ impl Peer for Endpoint {
                     3 => {
                         c.mutations += 1;
                         c.write(a, &raw[36..36 + n]);
-                        if a == 0x40104 {
+                        if a == 0x40104 && !c.triggered {
                             c.mailbox();
                         }
                     }
@@ -329,7 +330,12 @@ impl Peer for Endpoint {
                 }
             }
             0x450006 => {
-                c.query()?;
+                if c.triggered {
+                    assert_eq!(c.word(SLOT), 0x9004);
+                    c.mailbox();
+                } else {
+                    c.query()?;
+                }
                 c.reply = raw.to_vec();
             }
             _ => panic!("Unexpected command {command:#x}"),
@@ -1134,4 +1140,82 @@ fn directory_size_width_is_explicit_and_geometry_is_checked() {
     sdk.directory_size_bytes = 4;
     sdk.directory_size_offset = u32::MAX;
     assert!(p.validate().is_err());
+}
+
+#[test]
+fn owned_helper_groups_publication_and_skips_only_a_short_final_page() {
+    block_on(async {
+        let camera = camera();
+        {
+            let mut c = camera.lock().unwrap();
+            c.triggered = true;
+            c.write(
+                0x40000,
+                &words(&[
+                    0x314c4946, 3, 123, 0x40100, 0x40104, 0x40108, 0x4010c, 0x40110, 0x40200,
+                    0x41000, 0x40114, 0x40118, 0x4011c, 0x40120, 1, 0,
+                ]),
+            );
+            c.put(0x40100, 64);
+            c.put(0x4011c, u32::MAX);
+            c.put(OUTPUT, 42);
+            c.files.insert("A:\\SECOND.BIN".into(), vec![3]);
+            c.files.insert("A:\\THIRD.BIN".into(), vec![4]);
+        }
+        let mut p = profile();
+        p.mechanism = Mechanism::Mailbox {
+            search_address: 0x40000,
+            search_bytes: 0x4000,
+            address_alias: 0,
+            build: Some(123),
+        };
+        let mut session = peer_session(Endpoint(camera.clone()), 8192, None)
+            .await
+            .unwrap();
+        let before = session.round_trips();
+        let mut volume = Volume::attach(&mut session, limits(), &p, None, Some(0x40000))
+            .await
+            .unwrap();
+        volume
+            .set_query_trigger(QueryTrigger {
+                slot: SLOT,
+                stock: 0x8000,
+                outputs: OUTPUT,
+                entry: 0x9004,
+                argument: 0x40000,
+            })
+            .unwrap();
+        let Response::Entries(entries) = volume
+            .execute(Request::List {
+                pattern: "A:\\*.*".into(),
+            })
+            .await
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(entries.len(), 3);
+        // Per page: idle, publish, guarded query, completion, data. One
+        // final idle check. The first two rows leave only 16 bytes free.
+        let Response::Bytes(data) = volume
+            .execute(Request::ReadAt {
+                path: "A:\\OLD.BIN".into(),
+                offset: 1,
+                size: 1,
+            })
+            .await
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(data, [2]);
+        volume.close().await.unwrap();
+        // Attach, two listing pages, range read and close.
+        assert_eq!(session.round_trips() - before, 4 + 11 + 6 + 1);
+        let c = camera.lock().unwrap();
+        assert_eq!(c.mailbox_operations, [8, 8, 14]);
+        assert_eq!(c.word(SLOT), 0x8000);
+        assert_eq!(c.word(OUTPUT), 42);
+        assert_eq!(c.word(0x4011c), u32::MAX);
+    });
 }
