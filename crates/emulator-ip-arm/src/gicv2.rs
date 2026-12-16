@@ -110,14 +110,19 @@ impl Gic {
     fn bank(core: usize, line: usize) -> usize {
         if line < 32 { core } else { 0 }
     }
+    fn edge_triggered(&self, line: usize) -> bool {
+        self.config[line / 16] & (2 << (line % 16 * 2)) != 0
+    }
+    fn held_level(&self, line: usize) -> bool {
+        line >= 32 && self.levels[line] && !self.edge_triggered(line)
+    }
     pub fn set_line(&mut self, line: usize, high: bool) {
         if line >= 32 && line < self.lines {
-            let edge = self.config[line / 16] & (2 << (line % 16 * 2)) != 0;
-            let update_pending = !edge || high && !self.levels[line];
+            let update_pending = !self.edge_triggered(line) || high && !self.levels[line];
             self.levels[line] = high;
             if update_pending && self.pending[0][line] != high {
                 self.pending[0][line] = high;
-                self.spi_pending_changed(line, high);
+                self.spi_changed(line);
             }
         }
     }
@@ -130,12 +135,12 @@ impl Gic {
         line >= 32
             && line < self.lines
             && !self.levels[line]
-            && self.pending[0][line] == (self.config[line / 16] & (2 << (line % 16 * 2)) != 0)
+            && self.pending[0][line] == self.edge_triggered(line)
     }
     pub fn pulse(&mut self, line: usize) {
         if line < self.lines && line >= 32 && !self.pending[0][line] {
             self.pending[0][line] = true;
-            self.spi_pending_changed(line, true);
+            self.spi_changed(line);
         }
     }
     pub fn next_irq(&self, core: usize) -> Option<usize> {
@@ -153,16 +158,11 @@ impl Gic {
             self.eligible[core] = self.choose_irq(core);
         }
     }
-    /// Update `eligible` after only SPI `line`'s pending bit changed.
-    ///
-    /// `eligible` always holds `choose_irq` for the current registers (every
-    /// register access updates it, and `restore` checks it). A pending
-    /// SPI changes no candidate's other conditions, so a newly pending line
-    /// is the only new candidate, and a line that stops pending changes the
-    /// choice only of a core that had chosen it.
-    fn spi_pending_changed(&mut self, line: usize, pending: bool) {
+    /// Only this SPI can become a new candidate. When it goes away,
+    /// only cores that had selected it need a full scan.
+    fn spi_changed(&mut self, line: usize) {
         for core in 0..self.cores {
-            if pending {
+            if self.pending[0][line] {
                 self.eligible[core] = self.eligible_with(core, line);
             } else if self.eligible[core] == Some(line) {
                 self.eligible[core] = self.choose_irq(core);
@@ -173,9 +173,7 @@ impl Gic {
             "incremental GICv2 eligibility differs from a full scan"
         );
     }
-    /// `choose_irq_with_pulse(core, Some(line))` for an SPI `line`, from the
-    /// current choice: the choice passes every condition, and no other
-    /// pending line can win over it.
+    /// Compare a newly pending SPI with the current winner.
     fn eligible_with(&self, core: usize, line: usize) -> Option<usize> {
         self.choose_among(core, self.eligible[core].into_iter().chain(Some(line)))
     }
@@ -233,31 +231,15 @@ impl Gic {
         value: u32,
     ) -> Result<u32, String> {
         let result = self.access_inner(core, distributor, offset, size, write, value)?;
-        if distributor {
-            if write {
-                self.refresh();
-            }
-        } else if write || (offset == 0xc && result & 1023 != 1023) {
-            // CPU control, priority, running priority and private interrupts
-            // are banked. Only acknowledging or completing an SPI can change
-            // another core's choice, and only through that one shared line.
+        if distributor && write {
+            self.refresh();
+        } else if !distributor && (write || (offset == 0xc && result & 1023 != 1023)) {
+            // CPU state is banked. An acknowledgment or EOI can also
+            // change the availability of a single shared interrupt.
             self.eligible[core] = self.choose_irq(core);
-            let irq = match offset {
-                0xc => (result & 1023) as usize,
-                0x10 => (value & 1023) as usize,
-                _ => return Ok(result),
-            };
-            if (32..self.lines).contains(&irq) {
-                for peer in 0..self.cores {
-                    if peer == core {
-                        continue;
-                    }
-                    if self.eligible[peer] == Some(irq) {
-                        self.eligible[peer] = self.choose_irq(peer);
-                    } else if self.pending[0][irq] {
-                        self.eligible[peer] = self.eligible_with(peer, irq);
-                    }
-                }
+            let irq = ((if write { value } else { result }) & 1023) as usize;
+            if matches!(offset, 0xc | 0x10) && (32..self.lines).contains(&irq) {
+                self.spi_changed(irq);
             }
         }
         Ok(result)
@@ -316,10 +298,7 @@ impl Gic {
                     let irq = (value & 1023) as usize;
                     if irq < self.lines {
                         self.active[core][irq] = false;
-                        if irq >= 32
-                            && self.levels[irq]
-                            && self.config[irq / 16] & (2 << (irq % 16 * 2)) == 0
-                        {
+                        if self.held_level(irq) {
                             self.pending[0][irq] = true;
                         }
                     }
@@ -420,10 +399,7 @@ impl Gic {
                     let bank = Self::bank(core, line);
                     // GICv2 4.3.8: clearing a level-sensitive SPI's pending
                     // state has no effect while its input stays asserted.
-                    let held = action == 3
-                        && line >= 32
-                        && self.levels[line]
-                        && self.config[line / 16] & (2 << (line % 16 * 2)) == 0;
+                    let held = action == 3 && self.held_level(line);
                     let array = if action < 2 {
                         &mut self.enabled
                     } else if action < 4 {
