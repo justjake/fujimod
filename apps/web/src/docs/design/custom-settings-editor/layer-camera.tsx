@@ -61,8 +61,7 @@ export type LayerExample =
   | 'edited'
   | 'layers'
   | 'compare'
-  | 'controls'
-  | 'edit';
+  | 'controls';
 export function LayerCamera(props: { example?: LayerExample }) {
   const initial = createInitialState();
   let camera = createLayers(initial);
@@ -74,8 +73,6 @@ export function LayerCamera(props: { example?: LayerExample }) {
   const [context, setContext] = createSignal<EditorLayers['context']>('live');
   const [list, setList] = createSignal<{ mode: ListMode; assign?: LayerRecipe; start?: Place }>();
   let listKey: (k: CameraKey) => void;
-  let undo: (() => void) | undefined;
-  let returnList = false;
   let liveState = camera.project(initial);
   let origin: Place | undefined;
   const asShot = createInitialState({ mode: 'raw', crop: 1, slot: '', recipeName: 'AS SHOT' });
@@ -501,37 +498,38 @@ export function LayerCamera(props: { example?: LayerExample }) {
     });
   }
   function showList(mode: ListMode, assign?: LayerRecipe, start?: Place) {
-    if (mode === 'edit') undo = camera.checkpoint();
     setList({ mode, assign, start });
   }
   function places(r: LayerRecipe) {
     showList('assign', r);
   }
-  function edit() {
-    returnList = false;
-    showList('edit');
-  }
-  function dismissList(cancel: boolean) {
-    if (list()?.mode === 'edit') {
-      if (cancel) undo?.();
-      undo = undefined;
-      if (returnList) {
-        showList('browse');
-        refresh();
-        return;
-      }
-    }
-    const wasBrowse = list()?.mode === 'browse';
+
+  function dismissList() {
+    const browsing = list()?.mode === 'browse';
     setList(undefined);
     refresh();
-    if (wasBrowse) shooting();
+    if (browsing) shooting();
   }
-  function toggleList(start?: Place) {
-    if (list()?.mode === 'edit') dismissList(false);
-    else {
-      returnList = true;
-      showList('edit', undefined, start);
-    }
+  function removeRow(place: Place) {
+    const { l, j } = place;
+    if (j === undefined && l === 0) return;
+    const label = j === undefined ? camera.name(l) : camera.code(l, j);
+    push({
+      title: 'REMOVE ' + label + '?',
+      rows: () => [
+        row('CANCEL', () => pop()),
+        row(
+          'REMOVE',
+          () => {
+            if (j === undefined) camera.removeLayer(l);
+            else camera.remove(l, j);
+            pop();
+          },
+          undefined,
+          { follows: 'destroys' },
+        ),
+      ],
+    });
   }
   function openRow({ l, j }: Place) {
     const a = camera.layers[l],
@@ -583,37 +581,15 @@ export function LayerCamera(props: { example?: LayerExample }) {
     const assigned = list()?.assign;
     if (assigned) {
       a.slots[j] = assigned;
-      dismissList(false);
+      dismissList();
       return;
     }
-    push({
-      title: camera.code(l, j) + ' ' + r.name,
-      rows: () => [
-        row('REPLACE', () =>
-          library((next) => {
-            if (!camera.library.includes(next)) camera.library.push(next);
-            a.slots[j] = next;
-            pop();
-            pop();
-          }),
-        ),
-        row(
-          'REMOVE FROM LAYER',
-          () => {
-            camera.remove(l, j);
-            pop();
-          },
-          undefined,
-          { follows: 'destroys' },
-        ),
-      ],
-    });
   }
   function append(l: number, newLayer: boolean) {
     const assign = list()?.assign;
     function add(r: LayerRecipe) {
       camera.insert(l, newLayer ? 0 : camera.layers[l].slots.length, r, newLayer);
-      if (assign) dismissList(false);
+      if (assign) dismissList();
       else pop();
     }
     if (assign) add(assign);
@@ -759,7 +735,6 @@ export function LayerCamera(props: { example?: LayerExample }) {
         full: true,
         configure: confirmAuto,
         rows: () => [
-          ...camera.layers.map((_, l) => layerRow(l)),
           ...lead.map((id) => settingRow(id)),
           row(
             'EDIT/SAVE CUSTOM SETTING',
@@ -771,15 +746,6 @@ export function LayerCamera(props: { example?: LayerExample }) {
             { follows: 'opens' },
           ),
           row('SELECT CUSTOM SETTING', overview, undefined, { follows: 'opens' }),
-          row(
-            'EDIT LAYERS',
-            () => {
-              close();
-              edit();
-            },
-            undefined,
-            { follows: 'opens' },
-          ),
           row('LIBRARY', browseLibrary, undefined, { follows: 'opens' }),
           row('CONTROLS', () => controls(), undefined, { follows: 'opens' }),
           row('AUTO UPDATE', confirmAuto, state().recipeAutoUpdate ? 'ON' : 'OFF'),
@@ -815,7 +781,7 @@ export function LayerCamera(props: { example?: LayerExample }) {
           })),
         ],
       },
-      camera.layers.length,
+      0,
     );
   }
   function openRecipe(r: LayerRecipe, from?: Place) {
@@ -1181,7 +1147,7 @@ export function LayerCamera(props: { example?: LayerExample }) {
         controls();
         break;
       case 'move':
-        edit();
+        showList('browse');
         break;
       case 'open':
         browseLibrary();
@@ -1254,7 +1220,7 @@ export function LayerCamera(props: { example?: LayerExample }) {
     if (key === 'menu') {
       if (!p && !list()) shooting();
       else if (p) pop(true);
-      else dismissList(true);
+      else dismissList();
       return;
     }
     if (list() && !p) {
@@ -1297,7 +1263,7 @@ export function LayerCamera(props: { example?: LayerExample }) {
               point(next);
             return;
           }
-          if (p.panel === 'shooting' || p.panel === 'controls') {
+          if (p.panel === 'controls') {
             const firstRow = camera.layers.length;
             if (selected?.layer) {
               if (key === 'down') point(firstRow);
@@ -1400,7 +1366,7 @@ export function LayerCamera(props: { example?: LayerExample }) {
       return;
     }
     if (hash === '#shooting') shooting();
-    else if (hash === '#seam') showList('edit', undefined, { l: 0, j: 6 });
+    else if (hash === '#seam') showList('browse', undefined, { l: 0, j: 6 });
     else if (hash === '#favorites') showList('browse');
     else if (hash === '#recipe') openRecipe(camera.library[0]);
     else if (hash === '#raw') raw();
@@ -1418,7 +1384,6 @@ export function LayerCamera(props: { example?: LayerExample }) {
       setWithout(true);
       setState((s) => ({ ...s, compare: { b: 'opened', split: 0.5 } }));
     } else if (hash === '#layers') overview();
-    else if (hash === '#edit') edit();
     else if (hash === '#quick') quick();
     else if (hash === '#library') browseLibrary();
     else if (hash === '#pending') {
@@ -1497,7 +1462,7 @@ export function LayerCamera(props: { example?: LayerExample }) {
             start={config.start}
             connect={(send) => (listKey = send)}
             close={dismissList}
-            toggle={toggleList}
+            remove={removeRow}
             library={browseLibrary}
             open={openRow}
             add={append}

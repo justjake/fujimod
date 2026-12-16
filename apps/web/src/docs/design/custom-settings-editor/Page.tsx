@@ -133,21 +133,19 @@ function DesignBrief() {
           One picture, several recipes
         </h2>
         <p>
-          The Shooting Menu shows one recipe per layer. Switch Finish from C21 Punch to OFF and
-          watch COLOR pass to C11 Golden hour. The filled badge shows which recipe wins. Outlined
-          badges and matching stripes show the other contributors.
+          The Shooting Menu shows which custom settings contribute to each setting. The filled badge
+          shows which recipe wins. Outlined badges and matching stripes show the other contributors.
         </p>
         <p>
-          From COLOR, press Up to reach the layer strip. Left and Right move between layers. Press
-          OK to pick a slot or turn the dial to cycle through slots. Down returns to COLOR. Swipe a
-          setting or press Left or Right on its row to adjust it. With Auto Update off, a dot marks
-          the setting and its recipe until you save or revert the edit. Hold a row or press Fn to
-          choose which recipes include that setting.
+          Swipe a setting or press Left or Right on its row to adjust it. With Auto Update off, a
+          dot marks the setting and its recipe until you save or revert the edit. Hold a row or
+          press Fn to choose which recipes include that setting.
         </p>
         <p>
-          In Edit/Save Custom Setting, open a recipe to work on it alone. Edit Layers uses the same
-          list. Press Right to select a move handle, then OK to pick up the row. Move it with Up and
-          Down, including across layers. OK drops it and Back cancels the move.
+          In Edit/Save Custom Setting, open a recipe to work on it alone. Move handles, removal
+          controls, Add Slot and New Layer are always available in the list. Press Right to select a
+          move handle, then OK to pick up the row. Move it with Up and Down, including across
+          layers. OK drops it and Back cancels the move.
         </p>
         <p>
           In the vertical Custom Settings sidebar, move up or down to select a layer. Left and Right
@@ -267,7 +265,6 @@ export default function CustomSettingsEditorPage() {
             },
             { id: 'layer-q', title: 'One Q tile per layer', state: 'quick' },
             { id: 'layer-controls', title: 'Buttons, dials and switches', state: 'controls' },
-            { id: 'layer-order', title: 'Reorder layers and slots', state: 'edit' },
           ]}
           render={(example) => <LayerCamera example={example} />}
         />
