@@ -81,12 +81,71 @@ struct TransferPairing {
   #endif
 }
 
-// Ephemeral secure inputs and pixels stay native. Crux owns the pairing steps.
+// The phone's hotspot is independent of any camera's transfer key. Store both
+// fields together so a changed network can never inherit the previous password.
+struct PersonalHotspot {
+  private struct Credentials: Codable {
+    let name: String
+    let password: String
+  }
+
+  var account = "personal-hotspot"
+  private var query: [String: Any] {
+    [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: "com.fujimod.companion.hotspot",
+      kSecAttrAccount as String: account,
+      kSecUseDataProtectionKeychain as String: true,
+    ]
+  }
+
+  func load() -> (name: String, password: String)? {
+    var search = query
+    search[kSecReturnData as String] = true
+    var value: CFTypeRef?
+    guard SecItemCopyMatching(search as CFDictionary, &value) == errSecSuccess,
+      let data = value as? Data,
+      let saved = try? JSONDecoder().decode(Credentials.self, from: data)
+    else { return nil }
+    return (saved.name, saved.password)
+  }
+
+  func save(name: String, password: String) {
+    guard let data = try? JSONEncoder().encode(Credentials(name: name, password: password))
+    else { return }
+    let attributes: [String: Any] = [
+      kSecValueData as String: data,
+      kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+    ]
+    let item = query.merging(attributes) { _, new in new }
+    if SecItemAdd(item as CFDictionary, nil) == errSecDuplicateItem {
+      SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+    }
+  }
+
+  func forget() {
+    SecItemDelete(query as CFDictionary)
+  }
+}
+
+// Credentials and QR pixels stay native. Crux owns the pairing steps.
 @MainActor final class PairingEntry: ObservableObject {
   @Published var name = ""
   @Published var password = ""
   @Published private(set) var image: CGImage?
   private var key = [UInt8]()
+
+  private let hotspot: PersonalHotspot
+
+  init(hotspot: PersonalHotspot = PersonalHotspot()) {
+    self.hotspot = hotspot
+  }
+
+  func restoreHotspot() {
+    guard image == nil, name.isEmpty, password.isEmpty, let saved = hotspot.load() else { return }
+    name = saved.name
+    password = saved.password
+  }
 
   func render(for pair: TransferPairing) -> Int32 {
     guard let bytes = try? pair.randomKey() else { return -3 }
@@ -103,6 +162,7 @@ struct TransferPairing {
         bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: [],
         provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     else { return -3 }
+    hotspot.save(name: name, password: password)
     key = bytes
     image = symbol
     password = ""

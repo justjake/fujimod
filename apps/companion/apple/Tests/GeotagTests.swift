@@ -62,7 +62,9 @@ final class AppCoreTests: XCTestCase {
   #if targetEnvironment(simulator)
     @MainActor func testCodeTrustRequiresExplicitSave() throws {
       let pair = TransferPairing(account: UUID().uuidString)
-      let entry = PairingEntry()
+      let hotspot = PersonalHotspot(account: UUID().uuidString)
+      defer { hotspot.forget() }
+      let entry = PairingEntry(hotspot: hotspot)
       defer { try? pair.forget() }
       entry.name = "Test Hotspot"
       entry.password = "short"
@@ -78,6 +80,43 @@ final class AppCoreTests: XCTestCase {
       XCTAssertNil(entry.image)
       XCTAssertTrue(try pair.exists())
       XCTAssertEqual(try pair.key().count, 32)
+    }
+
+    @MainActor func testPersonalHotspotSurvivesCancelAndCameraForget() throws {
+      let pair = TransferPairing(account: UUID().uuidString)
+      let hotspot = PersonalHotspot(account: UUID().uuidString)
+      defer {
+        hotspot.forget()
+        try? pair.forget()
+      }
+      let first = PairingEntry(hotspot: hotspot)
+      first.restoreHotspot()
+      XCTAssertTrue(first.name.isEmpty && first.password.isEmpty)
+      first.name = "Test Hotspot"
+      first.password = "test1234"
+      XCTAssertEqual(first.render(for: pair), 0)
+      first.clear()
+      XCTAssertFalse(try pair.exists())
+
+      let next = PairingEntry(hotspot: hotspot)
+      next.restoreHotspot()
+      XCTAssertEqual(next.name, "Test Hotspot")
+      XCTAssertEqual(next.password, "test1234")
+      next.password = "short"
+      next.restoreHotspot()
+      XCTAssertEqual(next.render(for: pair), -2)
+      XCTAssertEqual(hotspot.load()?.password, "test1234")
+      next.name = "New Phone"
+      next.password = "updated123"
+      XCTAssertEqual(next.render(for: pair), 0)
+      try next.save(in: pair)
+      next.clear()
+      try pair.forget()
+      next.restoreHotspot()
+      XCTAssertEqual(next.name, "New Phone")
+      XCTAssertEqual(next.password, "updated123")
+      XCTAssertNil(next.image)
+      XCTAssertFalse(try pair.exists())
     }
 
     func testPairingIsIndependentOfDiscoveryAndRevocable() throws {

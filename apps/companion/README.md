@@ -670,8 +670,10 @@ Use an X70 with FujiMod shooting-mode transfers and QR pairing support.
 3. On the camera choose DRIVE → QR CODE SCANNER. Frame the code, review
    the network and choose PAIR. When the camera confirms, tap Save Pairing on the
    phone. This saves the secret in Keychain and requests Photos access.
-   Going back discards the unsaved key. The app never stores the Wi-Fi
-   password in preferences, Keychain or session activity.
+   Going back discards the unsaved key. After generating a QR code, the app
+   remembers the hotspot name and password in this device’s Keychain for
+   the next pairing. Edit either field before generating a new code to replace
+   them. Forget Camera leaves these phone settings intact.
 4. With the app open, shoot two JPEGs in succession. Verify both originals
    in Photos. Stop receiving before choosing Forget Camera on Camera.
    Forget removes the iPhone’s trust key. The camera retains its own copy.
