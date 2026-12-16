@@ -64,6 +64,7 @@ fn image() -> RuntimeImage {
 struct Memory {
     ram: BTreeMap<u64, u8>,
     events: Vec<String>,
+    read_addresses: Vec<u64>,
     fail: Option<&'static str>,
     image: Option<RuntimeImage>,
     replay: bool,
@@ -122,6 +123,7 @@ impl Body for Memory {
     fn read_many(&mut self, ranges: Vec<Range>) -> Pending<'_, Vec<Vec<u8>>> {
         Box::pin(async move {
             self.event("read_many")?;
+            self.read_addresses.extend(ranges.iter().map(|r| r.address));
             Ok(ranges
                 .into_iter()
                 .map(|r| self.get(r.address, r.size as usize))
@@ -292,10 +294,15 @@ fn control_batches_reads_and_writes_into_few_body_waits() {
                 "synchronize",
                 "control",
                 "read_many",
-                "synchronize",
-                "read_many"
+                "synchronize"
             ]
         );
+        assert!(!body.read_addresses.contains(&0x3000));
+        body.put(0x3000, &42u32.to_le_bytes());
+        assert!(matches!(
+            installer.status(&mut body, 14).await,
+            Err(Error::Invalid("device hook counts differ"))
+        ));
     });
 }
 #[test]
