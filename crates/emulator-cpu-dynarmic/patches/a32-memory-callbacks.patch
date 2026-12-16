@@ -1,5 +1,5 @@
 diff --git a/src/dynarmic/backend/arm64/a32_address_space.cpp b/src/dynarmic/backend/arm64/a32_address_space.cpp
-index 0d4d03487..d1cdbc47f 100644
+index 0d4d03487..67f407129 100644
 --- a/src/dynarmic/backend/arm64/a32_address_space.cpp
 +++ b/src/dynarmic/backend/arm64/a32_address_space.cpp
 @@ -49,14 +49,14 @@ static void* EmitCallTrampoline(oaknut::CodeGenerator& code, T* this_) {
@@ -60,6 +60,14 @@ index 0d4d03487..d1cdbc47f 100644
      prelude_info.exclusive_write_memory_8 = EmitExclusiveWriteCallTrampoline<&A32::UserCallbacks::MemoryWriteExclusive8, u8>(code, conf);
      prelude_info.exclusive_write_memory_16 = EmitExclusiveWriteCallTrampoline<&A32::UserCallbacks::MemoryWriteExclusive16, u16>(code, conf);
      prelude_info.exclusive_write_memory_32 = EmitExclusiveWriteCallTrampoline<&A32::UserCallbacks::MemoryWriteExclusive32, u32>(code, conf);
+@@ -582,6 +592,7 @@ EmitConfig A32AddressSpace::GetEmitConfig() {
+         .page_table_pointer = mcl::bit_cast<u64>(conf.page_table),
+         .page_table_address_space_bits = 32,
+         .page_table_pointer_mask_bits = conf.page_table_pointer_mask_bits,
++        .split_store_table = conf.split_store_table,
+         .code_watch_pages = mcl::bit_cast<u64>(conf.code_watch_pages),
+         .silently_mirror_page_table = true,
+         .absolute_offset_page_table = conf.absolute_offset_page_table,
 diff --git a/src/dynarmic/backend/arm64/abi.h b/src/dynarmic/backend/arm64/abi.h
 index 609b06cd2..7359d50f1 100644
 --- a/src/dynarmic/backend/arm64/abi.h
@@ -166,7 +174,7 @@ index 8fa9f87cd..33f6a3d72 100644
          void* observed_write_memory;
          void* exclusive_write_memory_8;
 diff --git a/src/dynarmic/backend/arm64/emit_arm64.h b/src/dynarmic/backend/arm64/emit_arm64.h
-index 565634a7b..2ae6b1b88 100644
+index 565634a7b..a4ea28667 100644
 --- a/src/dynarmic/backend/arm64/emit_arm64.h
 +++ b/src/dynarmic/backend/arm64/emit_arm64.h
 @@ -51,9 +51,13 @@ enum class LinkTarget {
@@ -197,8 +205,16 @@ index 565634a7b..2ae6b1b88 100644
      WrappedWriteMemory128,
      ObservedWriteMemory,
      ExclusiveWriteMemory8,
+@@ -137,6 +145,7 @@ struct EmitConfig {
+     u64 page_table_pointer;
+     size_t page_table_address_space_bits;
+     int page_table_pointer_mask_bits;
++    bool split_store_table = false;
+     u64 code_watch_pages = 0;
+     u64 page_table_write_revision = 0;
+     u64 page_table_watch_revision = 0;
 diff --git a/src/dynarmic/backend/arm64/emit_arm64_memory.cpp b/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
-index ed5e2838a..380db6806 100644
+index ed5e2838a..2afd52df6 100644
 --- a/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
 +++ b/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
 @@ -66,32 +66,32 @@ LinkTarget WriteMemoryLinkTarget(size_t bitsize) {
@@ -244,7 +260,20 @@ index ed5e2838a..380db6806 100644
      case 128:
          return LinkTarget::WrappedWriteMemory128;
      }
-@@ -535,7 +535,9 @@ void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx
+@@ -330,6 +330,12 @@ std::pair<oaknut::XReg, oaknut::XReg> InlinePageTableEmitVAddrLookup(oaknut::Cod
+         code.B(NE, *fallback);
+     }
+ 
++    if (write && ctx.conf.split_store_table) {
++        code.ADD(Xscratch1, Xpagetable, 1u << 23);
++        code.LDR(Xscratch0, Xscratch1, Xscratch0, LSL, 3);
++        code.CBZ(Xscratch0, *fallback);
++        return std::make_pair(Xscratch0, Xaddr);
++    }
+     code.LDR(Xscratch0, Xpagetable, Xscratch0, LSL, 3);
+ 
+     if (write && ctx.conf.code_watch_pages != 0 && bitsize <= 64) {
+@@ -535,7 +541,9 @@ void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx
          EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered);
      }
  
@@ -255,7 +284,7 @@ index ed5e2838a..380db6806 100644
          code.l(*fallback);
          EmitRecordAccessPosition(code, ctx, inst);
          code.MOV(Xscratch0, Xaddr);
-@@ -545,7 +547,7 @@ void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx
+@@ -545,7 +553,7 @@ void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx
                  code.MOV(Xscratch1, prefix);
              }
          }
@@ -264,7 +293,7 @@ index ed5e2838a..380db6806 100644
          if (ordered) {
              code.DMB(oaknut::BarrierOp::ISH);
          }
-@@ -619,7 +621,9 @@ void InlinePageTableEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ct
+@@ -619,7 +627,9 @@ void InlinePageTableEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ct
          });
      }
  
@@ -275,7 +304,7 @@ index ed5e2838a..380db6806 100644
          code.l(*fallback);
          EmitRecordAccessPosition(code, ctx, inst);
          if constexpr (bitsize == 128) {
-@@ -632,7 +636,7 @@ void InlinePageTableEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ct
+@@ -632,7 +642,7 @@ void InlinePageTableEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ct
          if (ordered) {
              code.DMB(oaknut::BarrierOp::ISH);
          }
@@ -284,7 +313,7 @@ index ed5e2838a..380db6806 100644
          if (ordered) {
              code.DMB(oaknut::BarrierOp::ISH);
          }
-@@ -699,7 +703,9 @@ void FastmemEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::In
+@@ -699,7 +709,9 @@ void FastmemEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::In
      const auto [Xbase, Xoffset] = FastmemEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback);
      const auto fastmem_location = EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered, ShouldExt32(ctx));
  
@@ -295,7 +324,7 @@ index ed5e2838a..380db6806 100644
          ctx.ebi.fastmem_patch_info.emplace(
              fastmem_location - ctx.ebi.entry_point,
              FastmemPatchInfo{
-@@ -719,7 +725,7 @@ void FastmemEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::In
+@@ -719,7 +731,7 @@ void FastmemEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::In
                  code.MOV(Xscratch1, prefix);
              }
          }
@@ -304,7 +333,7 @@ index ed5e2838a..380db6806 100644
          if (ordered) {
              code.DMB(oaknut::BarrierOp::ISH);
          }
-@@ -763,7 +769,9 @@ void FastmemEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::I
+@@ -763,7 +775,9 @@ void FastmemEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::I
      const auto [Xbase, Xoffset] = FastmemEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback);
      const auto fastmem_location = EmitMemoryStr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered, ShouldExt32(ctx));
  
@@ -315,7 +344,7 @@ index ed5e2838a..380db6806 100644
          ctx.ebi.fastmem_patch_info.emplace(
              fastmem_location - ctx.ebi.entry_point,
              FastmemPatchInfo{
-@@ -786,7 +794,7 @@ void FastmemEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::I
+@@ -786,7 +800,7 @@ void FastmemEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::I
          if (ordered) {
              code.DMB(oaknut::BarrierOp::ISH);
          }
@@ -774,6 +803,23 @@ index 350f8ac7c..e3ce8805f 100644
          EmitWriteMemoryMov<bitsize>(code, dest_ptr, value_idx, ordered);
          EmitObserveDirectStore(ctx, vaddr, bitsize, end);
  
+diff --git a/src/dynarmic/backend/x64/emit_x64_memory.h b/src/dynarmic/backend/x64/emit_x64_memory.h
+index 5c0841cea..392332381 100644
+--- a/src/dynarmic/backend/x64/emit_x64_memory.h
++++ b/src/dynarmic/backend/x64/emit_x64_memory.h
+@@ -94,6 +94,12 @@ template<>
+     code.mov(tmp, vaddr.cvt32());
+     code.shr(tmp, static_cast<int>(page_bits));
+ 
++    if (write && ctx.conf.split_store_table) {
++        code.mov(page, qword[r14 + tmp.cvt64() * sizeof(void*) + sizeof(*ctx.conf.page_table)]);
++        code.test(page, page);
++        code.jz(abort, code.T_NEAR);
++        return page + vaddr;
++    }
+     code.mov(page, qword[r14 + tmp.cvt64() * sizeof(void*)]);
+     if (write && ctx.conf.code_watch_pages && bitsize <= 64) {
+         // Read-only pages have bit 0 alone. A guarded page also has bit 1:
 diff --git a/src/dynarmic/backend/x64/reg_alloc.cpp b/src/dynarmic/backend/x64/reg_alloc.cpp
 index 61a3a6cd9..b14ce513f 100644
 --- a/src/dynarmic/backend/x64/reg_alloc.cpp
@@ -818,3 +864,16 @@ index 7e6799f1c..acaacb512 100644
  };
  
  #ifdef _MSC_VER
+diff --git a/src/dynarmic/interface/A32/config.h b/src/dynarmic/interface/A32/config.h
+index cab84b15f..0a038a924 100644
+--- a/src/dynarmic/interface/A32/config.h
++++ b/src/dynarmic/interface/A32/config.h
+@@ -206,6 +206,8 @@ struct UserConfig {
+     /// same integer and update the pointer attribute pair atomically.
+     /// If the configured value is 3, all pointers will be forcefully aligned to 8 bytes.
+     int page_table_pointer_mask_bits = 0;
++    // An adjacent, untagged A32 table contains absolute offsets for stores.
++    bool split_store_table = false;
+     /// Determines if we should detect memory accesses via page_table that straddle are
+     /// misaligned. Accesses that straddle page boundaries will fallback to the relevant
+     /// memory callback.

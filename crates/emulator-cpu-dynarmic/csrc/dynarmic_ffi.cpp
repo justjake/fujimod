@@ -400,7 +400,8 @@ struct DynarmicInstance {
     std::unique_ptr<UserCallbacksImpl> callbacks_impl;
     std::shared_ptr<CP15Impl> cp15_impl;
     ExclusiveMonitor monitor{1};
-    std::array<std::uint8_t*, UserConfig::NUM_PAGE_TABLE_ENTRIES> page_table{};
+    using PageTable = std::array<std::uint8_t*, UserConfig::NUM_PAGE_TABLE_ENTRIES>;
+    std::unique_ptr<PageTable[]> tables;
     std::unique_ptr<const std::uint64_t*[]> code_watch_pages;
     std::unique_ptr<Jit> jit;
     DynarmicExitReason exit_reason = DYNARMIC_EXIT_REASON_TIMEOUT;
@@ -541,7 +542,7 @@ inline std::uint8_t* UserCallbacksImpl::ram_read_ptr(VAddr vaddr, size_t size) c
     if (instance->thumb_only || instance->guard_transfer_pending) return nullptr;
     const size_t off = vaddr & ((size_t{1} << UserConfig::PAGE_BITS) - 1);
     if (off + size > (size_t{1} << UserConfig::PAGE_BITS)) return nullptr;
-    const uintptr_t entry = reinterpret_cast<uintptr_t>(instance->page_table[vaddr >> UserConfig::PAGE_BITS]);
+    const uintptr_t entry = reinterpret_cast<uintptr_t>(instance->tables[0][vaddr >> UserConfig::PAGE_BITS]);
     if (!entry) return nullptr;
     return reinterpret_cast<std::uint8_t*>(entry & ~uintptr_t(1)) + vaddr;
 }
@@ -551,8 +552,8 @@ inline std::uint8_t* UserCallbacksImpl::ram_write_ptr(VAddr vaddr, size_t size) 
     if (instance->store_guard && *instance->store_guard != 0) return nullptr;
     const size_t off = vaddr & ((size_t{1} << UserConfig::PAGE_BITS) - 1);
     if (off + size > (size_t{1} << UserConfig::PAGE_BITS)) return nullptr;
-    const uintptr_t entry = reinterpret_cast<uintptr_t>(instance->page_table[vaddr >> UserConfig::PAGE_BITS]);
-    if (!entry || (entry & 1)) return nullptr;
+    const uintptr_t entry = reinterpret_cast<uintptr_t>(instance->tables[1][vaddr >> UserConfig::PAGE_BITS]);
+    if (!entry) return nullptr;
     return reinterpret_cast<std::uint8_t*>(entry) + vaddr;
 }
 
@@ -564,7 +565,9 @@ extern "C" void fujimod_dynarmic_exclusive(std::uint64_t ctx, std::uint64_t word
     UserCallbacksImpl::ExecuteExclusive(ctx, word_and_orig_rd, rt_and_addr);
 }
 
+// Outside the 24-bit guest SVC immediate range.
 constexpr uint32_t exit_before_instruction = 0x01000000;
+constexpr uint32_t exit_recheck_irq = 0x01000001;
 constexpr uint32_t max_thumb_block_instructions = 24;
 constexpr uint32_t max_arm_block_instructions = 512;
 std::optional<Dynarmic::IR::A32CountedShift> UserCallbacksImpl::MatchCountedShift(VAddr pc, uint32_t first) {
@@ -847,11 +850,20 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
         return false;
     }
     if (kind == 4 || kind == 5) {
+        const bool enable = kind == 5 && (*word & (1u << 18)) == 0;
         if (kind == 5) {
-            ir.SetCpsr(ir.Or(ir.GetCpsr(), ir.Imm32(*word & 0x1c0u)));
+            const auto flags = *word & 0x1c0u;
+            const auto status = ir.GetCpsr();
+            ir.SetCpsr(enable ? ir.And(status, ir.Imm32(~flags)) : ir.Or(status, ir.Imm32(flags)));
         }
         ir.current_location = ir.current_location.AdvancePC(4);
         ir.block.CycleCount()++;
+        if (enable && (*word & 0x80)) {
+            ir.BranchWritePC(ir.Imm32(ir.current_location.PC()));
+            ir.CallSupervisor(ir.Imm32(exit_recheck_irq));
+            ir.SetTerm(Dynarmic::IR::Term::CheckHalt{Dynarmic::IR::Term::ReturnToDispatch{}});
+            return false;
+        }
         ir.SetTerm(Dynarmic::IR::Term::LinkBlock{ir.current_location});
         return false;
     }
@@ -905,7 +917,7 @@ void UserCallbacksImpl::WritePrimask(std::uint64_t self, std::uint64_t value, st
     // Raising the mask cannot make an exception deliverable, so only a
     // cleared mask returns to the observer.
     if (mask) return;
-    callbacks.instance->exit_reason = DYNARMIC_EXIT_REASON_MPROFILE_RECHECK;
+    callbacks.instance->exit_reason = DYNARMIC_EXIT_REASON_INTERRUPT_RECHECK;
     callbacks.instance->jit->HaltExecution(Dynarmic::HaltReason::UserDefined2);
 }
 
@@ -916,7 +928,8 @@ void UserCallbacksImpl::InterpreterFallback(VAddr, size_t) {
 
 void UserCallbacksImpl::CallSVC(std::uint32_t immediate) {
     instance->exit_reason = immediate == exit_before_instruction
-        ? DYNARMIC_EXIT_REASON_REPLAY : DYNARMIC_EXIT_REASON_SVC;
+        ? DYNARMIC_EXIT_REASON_REPLAY
+        : immediate == exit_recheck_irq ? DYNARMIC_EXIT_REASON_INTERRUPT_RECHECK : DYNARMIC_EXIT_REASON_SVC;
     instance->jit->HaltExecution();
 }
 
@@ -975,7 +988,11 @@ DynarmicInstance* dynarmic_create(const DynarmicCallbacks* callbacks, bool thumb
     conf.thumb_only = thumb_only;
     conf.always_little_endian = thumb_only;
     // ARM64's inline page table callback path checks MemoryAbort.
-    conf.page_table = &inst->page_table;
+    // A32 stores can test one untagged pointer. Thumb code watches need
+    // per-word checks and keep the shared tagged table.
+    inst->tables = std::make_unique<DynarmicInstance::PageTable[]>(thumb_only ? 1 : 2);
+    conf.page_table = &inst->tables[0];
+    conf.split_store_table = !thumb_only;
     conf.absolute_offset_page_table = !thumb_only;
     conf.timed_read32_cache = static_cast<Dynarmic::A32::TimedRead32Cache*>(callbacks->inline_read32);
     conf.page_table_pointer_mask_bits = 1;
@@ -1143,7 +1160,11 @@ void dynarmic_write_snapshot(DynarmicInstance* inst, const uint32_t* ext_regs, c
 }
 
 uint8_t** dynarmic_data_pages(DynarmicInstance* inst) {
-    return inst->page_table.data();
+    return inst->tables[0].data();
+}
+
+uint8_t** dynarmic_store_pages(DynarmicInstance* inst) {
+    return inst->thumb_only ? nullptr : inst->tables[1].data();
 }
 
 const uint64_t** dynarmic_code_watch_pages(DynarmicInstance* inst) {

@@ -145,7 +145,8 @@ extern "C" fn batch_instruction(word: u32) -> u32 {
     if armv7a::data_cache_set_way(word) {
         return 4;
     }
-    if word & !0x1c0 == 0xf10c_0000 && word & 0x1c0 != 0 {
+    // CPSIE and CPSID without a mode change never switch register banks.
+    if matches!(word & !0x1c0, 0xf108_0000 | 0xf10c_0000) && word & 0x1c0 != 0 {
         return 5;
     }
     if (armv7a::mpidr_read(word) || armv7a::cbar_read(word)) && word >> 28 != 15 {
@@ -615,6 +616,7 @@ struct CoreShared {
     transfer: Cell<Option<GuardedTransfer>>,
     native_generation: Cell<u64>,
     direct_pages: Cell<*mut *mut u8>,
+    store_pages: Cell<*mut *mut u8>,
     direct_code_watches: Cell<*mut *const u64>,
     touched_pages: RefCell<Vec<u32>>,
     fastmem_page_size: usize,
@@ -1579,7 +1581,17 @@ impl CoreShared {
         }
     }
 
+    // Only unconditionally writable mappings have a non-null store bias.
+    // The JIT still checks dynamic store observation and reservation guards.
+    fn publish_store_page(&self, page: u32, bias: *mut u8) {
+        let table = self.store_pages.get();
+        if !table.is_null() {
+            unsafe { table.add(page as usize).write(bias) };
+        }
+    }
+
     fn clear_inline_page(&self, page: u32) {
+        self.publish_store_page(page, std::ptr::null_mut());
         unsafe {
             self.direct_pages
                 .get()
@@ -1600,6 +1612,7 @@ impl CoreShared {
             // A new code watch changes store handling only. Reuse the read
             // translation while keeping stores on the checked path.
             let entry = unsafe { self.direct_pages.get().add(page as usize) };
+            self.publish_store_page(page, std::ptr::null_mut());
             unsafe { entry.write(entry.read().map_addr(|bias| bias | 1)) };
             true
         });
@@ -1979,6 +1992,7 @@ impl CoreShared {
         };
         let tagged = base.map_addr(|p| p | tag);
         unsafe { slot.write(tagged) };
+        self.publish_store_page(page, if tag == 0 { base } else { std::ptr::null_mut() });
         if previous.is_null() {
             self.touched_pages.borrow_mut().push(page);
         }
@@ -3093,6 +3107,7 @@ impl Core {
             transfer: Cell::new(None),
             native_generation: Cell::new(0),
             direct_pages: Cell::new(std::ptr::null_mut()),
+            store_pages: Cell::new(std::ptr::null_mut()),
             direct_code_watches: Cell::new(std::ptr::null_mut()),
             touched_pages: RefCell::new(Vec::with_capacity(16)),
             fastmem_page_size: if thumb_only {
@@ -3149,6 +3164,9 @@ impl Core {
         shared
             .direct_pages
             .set(unsafe { ffi::dynarmic_data_pages(inst) });
+        shared
+            .store_pages
+            .set(unsafe { ffi::dynarmic_store_pages(inst) });
         shared
             .direct_code_watches
             .set(unsafe { ffi::dynarmic_code_watch_pages(inst) });
@@ -3236,7 +3254,7 @@ impl Core {
             ffi::DynarmicExitReason::Breakpoint => Ok(Exit::Stopped),
             ffi::DynarmicExitReason::Error
             | ffi::DynarmicExitReason::Replay
-            | ffi::DynarmicExitReason::MProfileRecheck => {
+            | ffi::DynarmicExitReason::InterruptRecheck => {
                 Err(ExecutionError::Backend("dynarmic execution error".into()))
             }
         }
@@ -4802,6 +4820,9 @@ impl Cpu for Core {
                         continue;
                     }
                     replay = true;
+                } else if native_exit == ffi::DynarmicExitReason::InterruptRecheck {
+                    check_irq = true;
+                    continue;
                 } else if native_exit == ffi::DynarmicExitReason::Replay {
                     replay = true;
                 } else if native_exit == ffi::DynarmicExitReason::Sev
@@ -6683,8 +6704,12 @@ mod tests {
         assert_eq!(writer.shared.inline_page(0x3000), first);
         assert_eq!(writer.shared.inline_page(0x4000), second);
 
+        let store = |page| unsafe { writer.shared.store_pages.get().add(page).read() };
+        assert_eq!(store(3), first.wrapping_sub(0x3000));
         reader.shared.watch_code_backing(first);
         writer.shared.before_run(true, true);
+        assert!(store(3).is_null());
+        assert_eq!(store(4), second.wrapping_sub(0x4000));
         assert_eq!(writer.shared.inline_page(0x4000), second);
         assert_eq!(
             writer.shared.inline_page(0x3000),
@@ -7774,6 +7799,44 @@ mod tests {
         cpu.write_memory(0x1010, &0xe352_0003u32.to_le_bytes())
             .unwrap();
         assert_eq!(run(true, u32::MAX, 126), run(false, u32::MAX, 126));
+    }
+
+    #[test]
+    fn native_cpsie_checks_pending_irq_before_the_next_instruction() {
+        for model in [Model::CortexA7, Model::CortexR5F] {
+            let cpu = Core::new(model).unwrap();
+            cpu.map_zeroed(0, 4096, 7).unwrap();
+            cpu.write_memory(0x100, &0xf108_0080u32.to_le_bytes())
+                .unwrap();
+            cpu.write_memory(0x104, &0xe3a0_0007u32.to_le_bytes())
+                .unwrap();
+            cpu.set_loop_window(true).unwrap();
+            cpu.set_interrupt(Interrupt::Irq, true).unwrap();
+            cpu.set_cpsr(0xd3).unwrap();
+            cpu.run(Run {
+                begin: 0x100,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(2),
+            })
+            .unwrap();
+            assert_eq!(cpu.instruction_progress(), Some(1));
+            assert_eq!(cpu.reg(0), 0);
+            assert_eq!(cpu.reg(15), 0x18);
+            assert_eq!(cpu.reg(14), 0x108);
+            assert_eq!(cpu.spsr().unwrap(), 0x53);
+            // User mode cannot change interrupt masks, including at a cached PC.
+            cpu.set_cpsr(0xd0).unwrap();
+            cpu.run(Run {
+                begin: 0x100,
+                until: None,
+                watchdog_us: 0,
+                instructions: Some(2),
+            })
+            .unwrap();
+            assert_eq!(cpu.reg(0), 7);
+            assert_eq!(cpu.cpsr(), 0xd0);
+        }
     }
 
     #[test]

@@ -19,7 +19,7 @@ typedef enum DynarmicExitReason {
     DYNARMIC_EXIT_REASON_BREAKPOINT = 8,
     DYNARMIC_EXIT_REASON_ERROR = 9,
     DYNARMIC_EXIT_REASON_REPLAY = 10,
-    DYNARMIC_EXIT_REASON_MPROFILE_RECHECK = 11,
+    DYNARMIC_EXIT_REASON_INTERRUPT_RECHECK = 11,
 } DynarmicExitReason;
 
 typedef enum ThumbBatchInstruction {
@@ -86,6 +86,7 @@ void dynarmic_write_loop_state(DynarmicInstance* inst, const uint32_t* values, u
 void dynarmic_read_snapshot(DynarmicInstance* inst, uint32_t* ext_regs, uint32_t* cp15, uint32_t* cache_ids);
 void dynarmic_write_snapshot(DynarmicInstance* inst, const uint32_t* ext_regs, const uint32_t* cp15, const uint32_t* cache_ids);
 uint8_t** dynarmic_data_pages(DynarmicInstance* inst);
+uint8_t** dynarmic_store_pages(DynarmicInstance* inst);
 const uint64_t** dynarmic_code_watch_pages(DynarmicInstance* inst);
 size_t dynarmic_fastmem_page_size(void);
 bool dynarmic_fastmem_map(DynarmicInstance* inst, uint32_t guest_vaddr, void* host_ptr, size_t len, bool writable);
