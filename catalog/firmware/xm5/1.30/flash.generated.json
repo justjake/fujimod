@@ -38,7 +38,7 @@
       "size": 704
     },
     {
-      "name": "flash DMA read",
+      "name": "mixed NOR/NAND DMA reader",
       "address": 21569588,
       "size": 1292
     },
@@ -55,7 +55,7 @@
   ],
   "state_checks": [
     {
-      "name": "serial NAND driver mode",
+      "name": "serial flash driver mode",
       "address": 980416,
       "size": 4,
       "value": 1
