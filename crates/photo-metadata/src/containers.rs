@@ -66,7 +66,8 @@ pub(crate) fn extract(b: &[u8]) -> Result<Cow<'_, [u8]>> {
 }
 fn boxes(mut b: &[u8]) -> Result<Vec<([u8; 4], &[u8])>> {
     let mut out = Vec::new();
-    while !b.is_empty() {
+    // The X-T50 zero-fills a HIF to the next 512-byte boundary after its last box.
+    while b.iter().any(|&byte| byte != 0) {
         let size = u32::from_be_bytes(slice(b, 0, 4)?.try_into().unwrap());
         let kind = slice(b, 4, 4)?.try_into().unwrap();
         let (size, header) = match size {
@@ -350,6 +351,8 @@ pub(crate) fn rewrite_heif(b: &[u8], tiff: &[u8]) -> Result<Vec<u8>> {
         }
         pos += body.len() + if size == 1 { 16 } else { 8 };
     }
+    // Zero padding left before the appended mdat would read as an open-ended box.
+    let b = &b[..pos];
     let meta = top
         .iter()
         .find(|(k, _)| k == b"meta")
@@ -544,6 +547,39 @@ mod tests {
             .map(|(i, _)| i)
             .collect();
         assert!(diffs.last().unwrap() - diffs.first().unwrap() < 8);
+    }
+    #[test]
+    fn heif_zero_padding_after_the_last_box_is_dropped() {
+        let location = crate::Location {
+            latitude: 48.0,
+            longitude: 2.0,
+            altitude_meters: None,
+        };
+        let unpadded = fixture();
+        let expected = crate::write_heif_gps(&unpadded, location).unwrap();
+        // 7 zeros cannot hold a box header; 8 would read as an open-ended box.
+        for padding in [1, 7, 8, 511] {
+            let mut b = unpadded.clone();
+            b.resize(unpadded.len() + padding, 0);
+            assert_eq!(crate::read(&b), crate::read(&unpadded), "{padding}");
+            assert_eq!(
+                crate::write_heif_gps(&b, location).as_ref(),
+                Ok(&expected),
+                "{padding}"
+            );
+        }
+        let mut open_ended = unpadded.clone();
+        open_ended.extend(b"\0\0\0\0mdat");
+        assert_eq!(
+            crate::write_heif_gps(&open_ended, location),
+            Err(Error::Unsupported("open-ended BMFF box"))
+        );
+        let mut trailing = unpadded;
+        trailing.extend([0, 0, 1]);
+        assert_eq!(
+            crate::read(&trailing),
+            Err(Error::Invalid("truncated data"))
+        );
     }
     #[test]
     fn invalid_box_sizes_are_errors() {
