@@ -226,7 +226,11 @@ impl<'a> Reader<'a> {
                 .card
                 .sector(self.fat + copy * self.fat_sectors + cluster / 128)?;
             let raw_val = u32_at(sector, (cluster % 128 * 4) as usize);
-            let value = if self.exfat { raw_val } else { raw_val & 0x0fffffff };
+            let value = if self.exfat {
+                raw_val
+            } else {
+                raw_val & 0x0fffffff
+            };
             if previous.is_some_and(|p| p != value) {
                 return err("Mirrored FAT entries disagree");
             }
@@ -920,7 +924,10 @@ mod input_tests {
             &options,
             &[
                 ("FFBOOT.BIN".into(), payload.clone()),
-                ("FUJIMOD/FILMS/CINESTILL_800T.JSN".into(), b"{\"a\":1}".to_vec()),
+                (
+                    "FUJIMOD/FILMS/CINESTILL_800T.JSN".into(),
+                    b"{\"a\":1}".to_vec(),
+                ),
                 ("EMPTY.BIN".into(), vec![]),
             ],
         )
@@ -935,7 +942,10 @@ mod input_tests {
         );
         assert_eq!(reader.read("EMPTY.BIN", 1024).unwrap(), b"");
         let tree = reader.tree().unwrap();
-        assert!(tree.iter().any(|e| e.path == "/FFBOOT.BIN" && e.bytes == 70001));
+        assert!(
+            tree.iter()
+                .any(|e| e.path == "/FFBOOT.BIN" && e.bytes == 70001)
+        );
         assert!(tree.iter().any(|e| e.path == "/FUJIMOD"));
     }
 }
