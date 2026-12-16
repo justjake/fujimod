@@ -122,13 +122,16 @@ impl Mailbox<'_> {
         self.submit(op, size, None).await
     }
 
-    async fn submit(&mut self, op: u32, size: u32, offset: Option<u32>) -> Result<(u32, u32)> {
+    // Keep the command builder's shared mailbox borrow out of the
+    // asynchronous transfer. The USB session can move between workers.
+    fn request_commands(
+        &self,
+        op: u32,
+        size: u32,
+        path: Option<Vec<u8>>,
+        offset: Option<u32>,
+    ) -> Result<Vec<crate::ff80::sequence::SequenceCommand>> {
         use crate::ff80::sequence::SequenceCommand;
-        require(size <= 0xffffff, "File-service argument too large")?;
-        let path = self.pending_path.take();
-        if path.is_none() {
-            self.idle().await?;
-        }
         let mut commands = Vec::new();
         let limit =
             self.host
@@ -162,6 +165,16 @@ impl Mailbox<'_> {
                 expected: None,
             });
         }
+        Ok(commands)
+    }
+
+    async fn submit(&mut self, op: u32, size: u32, offset: Option<u32>) -> Result<(u32, u32)> {
+        require(size <= 0xffffff, "File-service argument too large")?;
+        let path = self.pending_path.take();
+        if path.is_none() {
+            self.idle().await?;
+        }
+        let commands = self.request_commands(op, size, path, offset)?;
         let mut replies = self
             .host
             .session
