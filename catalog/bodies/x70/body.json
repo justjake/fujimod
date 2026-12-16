@@ -1131,12 +1131,13 @@
         "gpio": {
           "gpio_inputs": {
             "0": 3118,
+            "1": 2,
             "11": 0,
             "12": 128,
             "2": 4608,
             "3": 777
           },
-          "profile_name": "virtual power switch on / released known buttons including S1/S2 / absent card, hot-shoe flash, HDMI cable and mic/remote plug / manual lever and tilted LCD / unmeasured other pins"
+          "profile_name": "virtual power switch on / released known buttons including S1/S2 / absent card, hot-shoe flash, HDMI cable and mic/remote plug / manual lever and normal LCD / unmeasured other pins"
         },
         "mcu_packet_hex": "0000000000000000000000000000aa56",
         "power": {
