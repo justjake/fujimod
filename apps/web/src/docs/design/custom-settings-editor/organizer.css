@@ -166,3 +166,19 @@
   font-size: 28px;
   flex: none;
 }
+
+.org-list > [data-kind='action'],
+.org-list > [data-kind='heading'] {
+  margin-left: 0;
+  border-left: 0;
+}
+.org-list > [data-kind='heading'] {
+  min-height: 32px;
+  color: var(--k-dim);
+  background: var(--k-page);
+  font-size: 16px;
+  letter-spacing: 0.08em;
+}
+.org-list > [data-kind='heading'] .org-main {
+  opacity: 1;
+}
