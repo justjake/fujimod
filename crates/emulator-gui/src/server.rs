@@ -25,6 +25,8 @@ const KEYFRAME_INTERVAL: Duration = Duration::from_secs(1);
 const METRICS_INTERVAL: Duration = Duration::from_millis(500);
 /// Speed spans about this much wall time, so menus and live view read alike.
 const SPEED_WINDOW: Duration = Duration::from_secs(2);
+/// How often the session log notes the camera's time and speed.
+const STATUS_INTERVAL: Duration = Duration::from_secs(10);
 /// The shortest press a camera sees, in camera time. A quick click or trackpad
 /// tap lifts after 16 to 33 ms, and an X-T20's key scan drops a 16 ms press,
 /// so a release that comes sooner waits until this much camera time has passed.
@@ -175,13 +177,23 @@ pub fn serve<R: Run>(
     open: &mut dyn FnMut() -> bool,
 ) -> Result<Value, String> {
     let mut viewer = room.join(&mut || !open())?;
-    while open() {
-        viewer.service(&mut run)?;
-        run.step()?;
-        let frames = run.frames()?;
-        viewer.show(&frames)?;
-        viewer.finish_step(&run);
+    crate::log::serving(true);
+    let served = (|| {
+        while open() {
+            crate::log::beat();
+            viewer.service(&mut run)?;
+            run.step()?;
+            let frames = run.frames()?;
+            viewer.show(&frames)?;
+            viewer.finish_step(&run);
+        }
+        Ok::<_, String>(())
+    })();
+    crate::log::serving(false);
+    if let Err(error) = &served {
+        eprintln!("FUJIMOD session stopped: {error}");
     }
+    served?;
     run.finish()
 }
 
@@ -245,6 +257,7 @@ struct Pace {
     started: (Instant, u64),
     samples: VecDeque<(Instant, u64)>,
     published: Instant,
+    logged: Instant,
 }
 
 impl Viewer {
@@ -264,6 +277,7 @@ impl Viewer {
         socket: PeerSocket,
         first: Vec<u8>,
     ) -> Result<(), String> {
+        eprintln!("FUJIMOD gui controller joined {id}");
         if DeviceShare::opens(&first) {
             if self.usb.is_none() {
                 match UsbShare::connect(run, &self.room.endpoint.url) {
@@ -307,6 +321,7 @@ impl Viewer {
 
     /// A controller has gone: drop it and let go of every button it held.
     fn leave(&mut self, id: &str) {
+        eprintln!("FUJIMOD gui controller left {id}");
         self.joining.retain(|(joining, _)| joining != id);
         self.usb_controllers.remove(id);
         self.controllers.retain(|controller| controller.id != id);
@@ -462,6 +477,7 @@ impl Viewer {
             started: (now, ticks),
             samples: VecDeque::from([(now, ticks)]),
             published: now,
+            logged: now,
         });
         if now.duration_since(pace.published) < METRICS_INTERVAL {
             return;
@@ -487,6 +503,20 @@ impl Viewer {
             speed: ratio(pace.samples[0]),
             average_speed: ratio(pace.started),
         };
+        if let Event::Metrics {
+            virtual_seconds,
+            speed,
+            ..
+        } = &event
+            && now.duration_since(pace.logged) >= STATUS_INTERVAL
+        {
+            pace.logged = now;
+            eprintln!(
+                "FUJIMOD status camera_time={virtual_seconds:.1}s speed={:.0}% controllers={}",
+                speed * 100.0,
+                self.controllers.len()
+            );
+        }
         let Ok(text) = event.json() else { return };
         for index in 0..self.controllers.len() {
             self.send_text(index, text.clone());
@@ -552,7 +582,10 @@ impl Viewer {
             command_args(args)
                 .and_then(|args| self.command(run.session_mut(), &id, &action, args))
                 .map(|value| Event::reply(serial, value))
-                .unwrap_or_else(|error| Event::error(Some(serial), error)),
+                .unwrap_or_else(|error| {
+                    eprintln!("FUJIMOD gui command failed: {action}: {error}");
+                    Event::error(Some(serial), error)
+                }),
         )
     }
 

@@ -7,6 +7,7 @@
 //! guest slices.
 
 pub mod launch;
+pub mod log;
 mod protocol;
 mod server;
 mod usb;
@@ -105,6 +106,27 @@ impl Live {
     }
 }
 
+/// Note once in the session log which window controls reach the camera.
+fn log_controls(
+    session: &fujimod_emulator_session::Session,
+    problems: &[fujimod_emulator_controls::Problem],
+) {
+    eprintln!("FUJIMOD controls connected");
+    for problem in problems {
+        eprintln!(
+            "FUJIMOD control problem {}: {}",
+            problem.control, problem.reason
+        );
+    }
+    if let Ok(state) = session.control_state() {
+        for input in state.inputs {
+            if let Some(reason) = &input.unavailable {
+                eprintln!("FUJIMOD control unavailable {}: {reason}", input.id);
+            }
+        }
+    }
+}
+
 /// Where a slice of `ticks` from `now` ends: at least one tick on, and no
 /// later than the next patch's tick.
 fn slice_end(now: u64, ticks: u64, next_patch: Option<u64>) -> u64 {
@@ -141,11 +163,14 @@ impl Run for Live {
         }
         // The wiring is located once the firmware has loaded its configuration.
         if self.camera.session.controls.is_none() {
-            let _ = fujimod_emulator_controls::connect(
+            let connected = fujimod_emulator_controls::connect(
                 &mut self.camera.session,
                 &self.selection,
                 self.camera.ticks_per_second,
             );
+            if let Ok(problems) = connected {
+                log_controls(&self.camera.session, &problems);
+            }
         }
         fujimod_emulator_boot::lcd_frames(&mut self.camera.session)
     }

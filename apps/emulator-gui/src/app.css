@@ -53,6 +53,12 @@ p {
   background: #000;
   object-fit: contain;
 }
+/* At actual size the display is as big as the camera's own screen, centred above the bar. */
+.window.actual-size .stage:not(.idle, :fullscreen, .stage-fullscreen) #lcd-source.flat {
+  margin: auto;
+  width: min(var(--screen-actual-width), 100%);
+  height: min(var(--screen-actual-height), calc(100% - 28px));
+}
 .launcher {
   display: grid;
   align-content: center;

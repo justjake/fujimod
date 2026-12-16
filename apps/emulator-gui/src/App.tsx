@@ -11,10 +11,19 @@ import { mainScreen, nativePanel, otherScreens, type MainScreen, type OtherScree
 import { RemoteEngine } from '@fujimod/emulator-ui/engine/remote';
 import { ViewportControls } from '@fujimod/emulator-ui/ViewportControls';
 import type { NativeCamera, NativeCatalog, NativeSessionState } from './native';
-import type { BootChoice, LauncherCamera, LauncherSetup, LaunchRequest } from './launch';
+import type {
+  BootChoice,
+  LauncherCamera,
+  LauncherSetup,
+  LaunchRequest,
+  SessionTools,
+} from './launch';
 import { desktopBridge } from './desktop';
+import { SCREEN_DIAGONAL_INCHES, actualScreenSize } from './screen-size';
 import '@fujimod/emulator-ui/viewport-controls.css';
 import './app.css';
+
+const ACTUAL_SIZE_KEY = 'fujimod.emulator.actualSize';
 
 export default function App() {
   const bridge = desktopBridge();
@@ -35,6 +44,19 @@ export default function App() {
   const [runtime, setRuntime] = createSignal<ReturnType<typeof startSession>>();
   const [model, setModel] = createSignal('');
   const [realTime, setRealTime] = createSignal(false);
+  const [tools, setTools] = createSignal<SessionTools>({ restartable: false });
+  const [pointsPerInch, setPointsPerInch] = createSignal<number | null>(null);
+  const [actualSize, setActualSize] = createSignal(
+    globalThis.localStorage?.getItem(ACTUAL_SIZE_KEY) !== 'false',
+  );
+  const screenSize = () => {
+    const ppi = pointsPerInch();
+    if (!ppi || !actualSize()) return undefined;
+    const aspect = lcd?.width && lcd.height ? lcd.width / lcd.height : 3 / 2;
+    return actualScreenSize(ppi, aspect, SCREEN_DIAGONAL_INCHES);
+  };
+  /** Copy a message the person saw into the session log. */
+  const logLine = (line: string) => void bridge?.log(line).catch(() => {});
   let viewer!: HTMLDivElement, lcd!: HTMLCanvasElement;
   let engine: RemoteEngine | undefined;
   const updateState = (write: (value: ReturnType<typeof sessionState>) => void) => {
@@ -52,6 +74,7 @@ export default function App() {
     });
     setModel(launched.model);
     const photo = new RemoteEngine(launched.endpoint, (error) => {
+      logLine(`engine error: ${shownError(error)}`);
       updateState((value) => {
         value.message = shownError(error);
         value.error = true;
@@ -210,11 +233,24 @@ export default function App() {
   onSettled(() => {
     window.addEventListener('error', (event) => {
       setPageError(shownError(event.error ?? event.message));
+      logLine(`page error: ${shownError(event.error ?? event.message)}`);
     });
     window.addEventListener('unhandledrejection', (event) => {
       setPageError(shownError(event.reason));
+      logLine(`page error: ${shownError(event.reason)}`);
     });
     if (!bridge) return;
+    void bridge
+      .sessionTools()
+      .then(setTools)
+      .catch(() => {});
+    const measure = () =>
+      void bridge
+        .pointsPerInch()
+        .then(setPointsPerInch)
+        .catch(() => {});
+    measure();
+    const stopScreenChanges = bridge.screenChanges(measure);
     void bridge
       .launcherCameras()
       .then((rows) => {
@@ -244,6 +280,7 @@ export default function App() {
         });
       });
     });
+    return stopScreenChanges;
   });
   onCleanup(() => {
     runtime()?.dispose();
@@ -252,7 +289,13 @@ export default function App() {
   });
 
   return (
-    <main class="window">
+    <main
+      class={['window', { 'actual-size': !!screenSize() }]}
+      style={{
+        '--screen-actual-width': `${screenSize()?.width ?? 0}px`,
+        '--screen-actual-height': `${screenSize()?.height ?? 0}px`,
+      }}
+    >
       <h1 id="emulator-title" class="visually-hidden">
         Fujimod Emulator
       </h1>
@@ -279,6 +322,18 @@ export default function App() {
               const on = !realTime();
               void engine?.setRealTime(on).then(() => setRealTime(on));
             }}
+            actualSize={actualSize()}
+            toggleActualSize={
+              pointsPerInch()
+                ? () => {
+                    const on = !actualSize();
+                    globalThis.localStorage?.setItem(ACTUAL_SIZE_KEY, String(on));
+                    setActualSize(on);
+                  }
+                : undefined
+            }
+            restart={tools().restartable ? () => void bridge?.restart() : undefined}
+            showLog={tools().log ? () => void bridge?.revealLog() : undefined}
             modSupported={false}
             modEnabled={false}
             modDisabled

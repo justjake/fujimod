@@ -18,6 +18,13 @@ export function ViewportControls(props: {
   /** Whether the camera is held to the wall clock; absent where it always is. */
   realTime?: boolean;
   toggleRealTime?: () => void;
+  /** Whether the display is shown at the camera's physical size; absent where it cannot be. */
+  actualSize?: boolean;
+  toggleActualSize?: () => void;
+  /** Start the camera again from its files, where the host can. */
+  restart?: () => void;
+  /** Show the session log, where the host keeps one. */
+  showLog?: () => void;
   modSupported: boolean;
   modEnabled: boolean;
   modDisabled: boolean;
@@ -143,6 +150,42 @@ export function ViewportControls(props: {
         <Show when={props.toggleRealTime}>
           <button id="real-time-toggle" type="button" onClick={() => props.toggleRealTime?.()}>
             {props.realTime ? 'Limit 100%' : 'No limit'}
+          </button>
+        </Show>
+        <Show when={props.toggleActualSize}>
+          <button
+            id="actual-size-toggle"
+            type="button"
+            title={
+              props.actualSize
+                ? 'The display is the size of the camera’s screen. Click to fill the window.'
+                : 'The display fills the window. Click to show it at the camera’s size.'
+            }
+            onClick={() => props.toggleActualSize?.()}
+          >
+            {props.actualSize ? 'Actual size' : 'Fit'}
+          </button>
+        </Show>
+        <Show when={props.restart}>
+          <button
+            id="restart-camera"
+            type="button"
+            title="Start the camera again from its firmware and snapshot"
+            onClick={() => props.restart?.()}
+          >
+            <Icon name="power" size={14} />
+            Restart
+          </button>
+        </Show>
+        <Show when={props.showLog}>
+          <button
+            id="show-log"
+            type="button"
+            title="Show the session log"
+            onClick={() => props.showLog?.()}
+          >
+            <Icon name="file" size={14} />
+            Log
           </button>
         </Show>
       </Show>

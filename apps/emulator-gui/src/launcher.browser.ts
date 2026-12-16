@@ -38,6 +38,12 @@ try {
       connect: () => Promise.reject(Error('The screenshot does not open a camera.')),
       launchConnection: async () => undefined,
       connection: async () => undefined,
+      sessionTools: async () => ({ restartable: false }),
+      restart: async () => {},
+      revealLog: async () => {},
+      log: async () => {},
+      pointsPerInch: async () => null,
+      screenChanges: () => () => {},
       close: async () => {},
     } satisfies DesktopBridge;
     (window as Window & { fujimodDesktop?: DesktopBridge }).fujimodDesktop = bridge;
