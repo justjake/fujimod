@@ -50,7 +50,7 @@
           0,
           0,
           0,
-          0,
+          96,
           0,
           0,
           0,
@@ -156,6 +156,18 @@
             "pin": 1,
             "line": 168,
             "active_high": false
+          },
+          {
+            "port": 15,
+            "pin": 1,
+            "line": 166,
+            "active_high": true
+          },
+          {
+            "port": 0,
+            "pin": 11,
+            "line": 162,
+            "active_high": true
           }
         ]
       },
@@ -1079,7 +1091,8 @@
       "ready_connection_id": "xt3-lens-ready",
       "lens_part_id": "xf16-80-lens",
       "mounted": true,
-      "miso_high": true
+      "miso_high": false,
+      "supply_data_only": true
     }
   },
   "storage_slots": [
@@ -1393,7 +1406,7 @@
         {
           "kind": "interrupt",
           "controller_id": "gic-distributor",
-          "line": 55
+          "line": 182
         }
       ]
     },

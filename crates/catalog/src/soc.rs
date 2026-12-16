@@ -880,6 +880,11 @@ pub enum BlockDevice {
         /// Evidence for this device selection.
         basis: String,
     },
+    /// Main power-hold output word: writing 0 releases power and turns the board off.
+    PowerHold {
+        /// Evidence for this device selection.
+        basis: String,
+    },
     /// Address that only discards reads.
     UnmodeledBusDrain {
         /// Declared basis.
@@ -1160,6 +1165,7 @@ impl BlockDevice {
                         | BlockDevice::InputCapture { .. }
                         | BlockDevice::UnmodeledBusDrain { .. }
                         | BlockDevice::BankCommand { .. }
+                        | BlockDevice::PowerHold { .. }
                         | BlockDevice::RegisterStorage { .. }
                 )
                 | (

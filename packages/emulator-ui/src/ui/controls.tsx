@@ -279,10 +279,12 @@ export class ControlSession {
     let previous = event.clientX;
     let remainder = 0;
     let tickPosition = initialTicks;
+    let travelled = 0;
     const move = (next: PointerEvent) => {
       if (next.pointerId !== event.pointerId) return;
       const delta = next.clientX - previous;
       previous = next.clientX;
+      if (Math.abs(delta) > 0) travelled += Math.abs(delta);
       if (rotation.center !== undefined) {
         // Measure travel in CSS pixels, using the actual, uneven label spacing.
         const center = Math.max(centers[0], Math.min(centers.at(-1)!, rotation.center - delta));
@@ -321,14 +323,17 @@ export class ControlSession {
       else this.renders.get(id)?.();
     };
     const end = (up: PointerEvent) => {
-      if (up.pointerId === event.pointerId) cleanup();
+      if (up.pointerId === event.pointerId) cleanup(up.type === 'pointerup');
     };
-    const cleanup = () => {
+    const cleanup = (tap = false) => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', end);
       window.removeEventListener('pointercancel', end);
       dial.removeEventListener('lostpointercapture', end);
       this.rotation = undefined;
+      // A click without travel turns a positional dial one step, so a tap
+      // moves it the way one detent would; dragging still sets any position.
+      if (tap && travelled < 4 && !ticks && this.step(id, 1)) this.detent.step(this.detentSounds[id]);
       this.changed();
       values.style.transition = ticks
         ? 'background-position-x 140ms ease-out'

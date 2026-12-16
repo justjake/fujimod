@@ -1025,9 +1025,18 @@ pub fn paint_scene_exposed(
     let map = exposure_map(exposure);
     match layout {
         YuvLayout::Packed422 => {
-            rows_422_mapped(&view, w, h, Some(marker), map.as_ref(), |y, row| {
-                cx.ram_write(address + y as u64 * u64::from(stride), row)
-            })?
+            if stride as usize == w * 2 {
+                let mut buf = Vec::with_capacity(h * w * 2);
+                rows_422_mapped(&view, w, h, Some(marker), map.as_ref(), |_, row| {
+                    buf.extend_from_slice(row);
+                    Ok(())
+                })?;
+                cx.ram_write(address, &buf)?;
+            } else {
+                rows_422_mapped(&view, w, h, Some(marker), map.as_ref(), |y, row| {
+                    cx.ram_write(address + y as u64 * u64::from(stride), row)
+                })?
+            }
         }
         YuvLayout::TwoPlane420 {
             chroma,

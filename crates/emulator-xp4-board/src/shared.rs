@@ -478,10 +478,6 @@ pub fn build_at_epoch(
         && graph.supports_parallel_windows()
     {
         factory_options = factory_options.with_parallel_windows(ticks)?;
-        #[cfg(not(target_os = "emscripten"))]
-        {
-            factory_options = factory_options.with_overlapping_settlement(true);
-        }
     }
     let mut board = graph.build(
         factory_options,
@@ -947,6 +943,38 @@ pub fn set_power_input(
         }
     }
     Err(format!("No XP4 serial part declares input word {register}"))
+}
+
+/// Snapshot the 16-byte battery-backed profile header (registers 48..=55) from
+/// the XP4 power controller so a cold power cycle preserves the active NOR
+/// settings journal pointer.
+pub fn power_profile_header(
+    session: &fujimod_emulator_session::Session,
+) -> Result<Option<[u8; 16]>, String> {
+    let mut spis: Vec<usize> = session
+        .nodes
+        .iter()
+        .filter(|(name, _)| name.starts_with("xp4-spi"))
+        .map(|(_, &id)| id)
+        .collect();
+    spis.sort_unstable();
+    spis.dedup();
+    for node in spis {
+        let header = session
+            .board
+            .with_device::<Connected<fujimod_emulator_xp4_io::spi::Spi>, _>(node, |spi| {
+                Ok::<_, String>(
+                    spi.0
+                        .lock()
+                        .map_err(|_| "XP4 SPI lock poisoned")?
+                        .retained_profile_header(),
+                )
+            })??;
+        if header.is_some() {
+            return Ok(header);
+        }
+    }
+    Ok(None)
 }
 
 /// Reset NOR program observation, refusing unsettled commands.

@@ -1293,15 +1293,24 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
     if !card.present || card.write_protected {
         return Err("an application-profile start always has a writable card".into());
     }
+    let trace_output = options.pc_trace();
+    let cpu_backend = resolved.configuration.cpu_backend();
+    let policy =
+        options.execution_policy(trace_output.is_some() || cpu_backend == RunCpuBackend::Dynarmic);
     let request = boot::application::Startup {
         update: options.files.update.clone(),
+        boot_rom: None,
         plan: options.application_plan.clone(),
         card_image: card.image,
+        card_medium: None,
         card_files: card.files,
+        nor: None,
+        profile_header: None,
         second_card: options.cards.sd_card_2.as_ref().map(Boot::card),
         camera_settings: options.settings.clone(),
         discovery: run.discovery,
         quantum: run.quantum,
+        execution_policy: policy,
     };
     let instructions = run.instruction_limit;
     let duration = Boot::duration(run.seconds, "seconds")?;
@@ -1316,10 +1325,6 @@ fn run_application(mut options: Boot) -> Result<Outcome, String> {
     } else {
         boot::host::parse_power_inputs(&options.actions.power.join(","))?
     });
-    let trace_output = options.pc_trace();
-    let cpu_backend = resolved.configuration.cpu_backend();
-    let policy =
-        options.execution_policy(trace_output.is_some() || cpu_backend == RunCpuBackend::Dynarmic);
     let mut patches = boot::patch::Schedule::from_path(options.path(&run.patch).as_deref(), &[])?;
     let scene = options
         .scene
@@ -1548,6 +1553,9 @@ fn run_window(mut options: Boot) -> Result<Outcome, String> {
         update: options.files.update.clone(),
         boot_rom: options.files.boot_rom.clone(),
         nand: options.camera_path(&options.camera.nand_image),
+        nor: None,
+        profile_header: None,
+        card_medium: None,
         settings: None,
         camera: emulator::settings_camera(&options.library, &options.resolved)
             .map_err(|error| error.to_string())?,

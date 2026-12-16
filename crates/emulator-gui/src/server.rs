@@ -26,6 +26,35 @@ const METRICS_INTERVAL: Duration = Duration::from_millis(500);
 /// Speed spans about this much wall time, so menus and live view read alike.
 const SPEED_WINDOW: Duration = Duration::from_secs(2);
 
+const POWER_SWITCH_ID: &str = "power_switch";
+
+fn power_switch_control() -> fujimod_emulator_session::contact_driver::ControlInput {
+    use fujimod_emulator_session::contact_driver::{ControlChoice, ControlInput};
+    ControlInput {
+        id: POWER_SWITCH_ID.to_owned(),
+        label: "ON/OFF switch".to_owned(),
+        kind: "switch".to_owned(),
+        supported: true,
+        unavailable: None,
+        positions: Some(vec![
+            ControlChoice {
+                id: "ON".to_owned(),
+                label: "ON".to_owned(),
+            },
+            ControlChoice {
+                id: "OFF".to_owned(),
+                label: "OFF".to_owned(),
+            },
+        ]),
+        initial: Some("ON".to_owned()),
+        power_on_position: Some("ON".to_owned()),
+        relative: None,
+        width: None,
+        height: None,
+        stages: None,
+    }
+}
+
 /// A camera session a desktop window drives: any processor, any host.
 pub trait Run {
     fn session(&self) -> &Session;
@@ -38,6 +67,18 @@ pub trait Run {
     fn settle(&mut self) -> Result<(), String>;
     /// LCD images shown since the last call.
     fn frames(&mut self) -> Result<Vec<Frame>, String>;
+    /// Whether this body exposes an XP4 power-controller ON/OFF switch.
+    fn has_xp4_power_switch(&self) -> bool {
+        false
+    }
+    /// Move the XP4 power switch (`true` = ON, `false` = OFF).
+    fn set_xp4_power_switch(&mut self, _on: bool) -> Result<(), String> {
+        Err("XP4 power switch is not supported on this body".to_owned())
+    }
+    /// Cold-restart the camera session (power off and back on).
+    fn power_cycle(&mut self) -> Result<(), String> {
+        Err("power cycle is not supported on this session".to_owned())
+    }
     /// End the run and report it.
     fn finish(self) -> Result<Value, String>
     where
@@ -101,8 +142,10 @@ impl Room {
             sequence: 0,
             catalog: None,
             pending_releases: Vec::new(),
+            pending_positions: BTreeMap::new(),
             pace: None,
             real_time: None,
+            power_switch_on: true,
         };
         while viewer.joining.is_empty() {
             if abandoned() {
@@ -130,6 +173,10 @@ pub fn serve<R: Run>(
     let mut viewer = room.join(&mut || !open())?;
     while open() {
         viewer.service(&mut run)?;
+        if run.session().board.is_powered_off() {
+            std::thread::sleep(Duration::from_millis(16));
+            continue;
+        }
         run.step()?;
         let frames = run.frames()?;
         viewer.show(&frames)?;
@@ -145,15 +192,88 @@ fn identity(session: &Session, key: &str) -> String {
         .to_owned()
 }
 
-/// One controller's video: its track and its own encoder, so a controller
-/// that joins late starts from a keyframe.
+/// One controller's video: a background encoder thread fed by a 1-slot
+/// latest-frame mailbox so software H.264 encoding never stalls guest execution.
 struct Video {
-    sender: VideoSender,
-    encoder: Encoder,
-    /// Sequence of the last frame encoded for this controller.
+    mailbox: Arc<(std::sync::Mutex<VideoMailbox>, std::sync::Condvar)>,
+    /// Sequence of the last frame queued for this controller.
     sent: u64,
-    sent_at: Instant,
-    keyframe_at: Option<Instant>,
+}
+
+struct VideoMailbox {
+    pending: Option<Frame>,
+    closed: bool,
+}
+
+impl Drop for Video {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.mailbox.0.lock() {
+            guard.closed = true;
+            self.mailbox.1.notify_one();
+        }
+    }
+}
+
+impl Video {
+    fn spawn(sender: VideoSender) -> Result<Self, String> {
+        let mut enc = encoder()?;
+        let mailbox = Arc::new((
+            std::sync::Mutex::new(VideoMailbox {
+                pending: None,
+                closed: false,
+            }),
+            std::sync::Condvar::new(),
+        ));
+        let worker_mailbox = Arc::clone(&mailbox);
+        std::thread::Builder::new()
+            .name("fujimod-video-encoder".into())
+            .spawn(move || {
+                let mut sent_at = Instant::now();
+                let mut keyframe_at: Option<Instant> = None;
+                loop {
+                    let frame = {
+                        let Ok(mut guard) = worker_mailbox.0.lock() else {
+                            break;
+                        };
+                        while guard.pending.is_none() && !guard.closed {
+                            guard = match worker_mailbox.1.wait(guard) {
+                                Ok(g) => g,
+                                Err(_) => return,
+                            };
+                        }
+                        if guard.closed {
+                            break;
+                        }
+                        guard.pending.take()
+                    };
+                    let Some(frame) = frame else {
+                        continue;
+                    };
+                    if !sender.wants_frame() {
+                        std::thread::sleep(Duration::from_millis(10));
+                        if let Ok(mut guard) = worker_mailbox.0.lock()
+                            && guard.pending.is_none()
+                            && !guard.closed
+                        {
+                            guard.pending = Some(frame);
+                        }
+                        continue;
+                    }
+                    let now = Instant::now();
+                    if keyframe_at.is_none_or(|at| now.duration_since(at) >= KEYFRAME_INTERVAL) {
+                        enc.force_intra_frame();
+                        keyframe_at = Some(now);
+                    }
+                    if let Ok(data) = encode(&mut enc, &frame) {
+                        let duration = now.duration_since(sent_at);
+                        sent_at = now;
+                        let _ = sender.send(VideoFrame { data, duration });
+                    }
+                }
+            })
+            .map_err(|error| error.to_string())?;
+        Ok(Self { mailbox, sent: 0 })
+    }
 }
 
 struct Controller {
@@ -184,9 +304,14 @@ pub struct Viewer {
     catalog: Option<String>,
     /// Buttons whose last holder left, released before the next command.
     pending_releases: Vec<String>,
+    /// Dial/switch positions saved across a power cycle, applied once the
+    /// rebooted session connects its physical controls.
+    pending_positions: BTreeMap<String, String>,
     pace: Option<Pace>,
     /// Wall time and guest tick from which a real-time run is held to the clock.
     real_time: Option<(Instant, u64)>,
+    /// Current XP4 power switch position (`true` = ON, `false` = OFF).
+    power_switch_on: bool,
 }
 
 /// Guest ticks sampled against wall time.
@@ -230,15 +355,7 @@ impl Viewer {
             self.usb_controllers.insert(id);
             return Ok(());
         }
-        let video = socket.video().map(|sender| {
-            Ok::<_, String>(Video {
-                sender,
-                encoder: encoder()?,
-                sent: 0,
-                sent_at: Instant::now(),
-                keyframe_at: None,
-            })
-        });
+        let video = socket.video().map(Video::spawn);
         let video = video.transpose()?;
         self.controllers.push(Controller {
             id,
@@ -334,7 +451,12 @@ impl Viewer {
         for control in std::mem::take(&mut self.pending_releases) {
             run.session_mut().contact_input(&control, None, true)?;
         }
-        self.publish_state(run.session());
+        if !self.pending_positions.is_empty() && run.session().control_state().is_ok() {
+            for (id, pos) in std::mem::take(&mut self.pending_positions) {
+                let _ = run.session_mut().set_position(&id, &pos);
+            }
+        }
+        self.publish_state(run);
         Ok(())
     }
 
@@ -342,10 +464,12 @@ impl Viewer {
     /// track has sent the previous frame.
     pub fn show(&mut self, frames: &[Frame]) -> Result<(), String> {
         if let Some(frame) = frames.iter().max_by_key(|frame| frame.sequence)
-            && self
-                .latest
-                .as_ref()
-                .is_none_or(|latest| latest.rgba != frame.rgba)
+            && self.latest.as_ref().is_none_or(|latest| {
+                !Arc::ptr_eq(&latest.rgba, &frame.rgba)
+                    && (latest.output != frame.output
+                        || latest.sequence != frame.sequence
+                        || latest.rgba != frame.rgba)
+            })
         {
             self.latest = Some(frame.clone());
             self.sequence += 1;
@@ -357,26 +481,14 @@ impl Viewer {
             let Some(video) = &mut controller.video else {
                 continue;
             };
-            if video.sent == self.sequence && video.keyframe_at.is_some() {
+            if video.sent == self.sequence {
                 continue;
             }
-            if !video.sender.wants_frame() {
-                continue;
+            if let Ok(mut guard) = video.mailbox.0.lock() {
+                guard.pending = Some(frame.clone());
+                video.sent = self.sequence;
+                video.mailbox.1.notify_one();
             }
-            let now = Instant::now();
-            if video
-                .keyframe_at
-                .is_none_or(|at| now.duration_since(at) >= KEYFRAME_INTERVAL)
-            {
-                video.encoder.force_intra_frame();
-                video.keyframe_at = Some(now);
-            }
-            let data = encode(&mut video.encoder, frame)?;
-            let duration = now.duration_since(video.sent_at);
-            video.sent = self.sequence;
-            video.sent_at = now;
-            // A closed track is reported when the controller leaves.
-            let _ = video.sender.send(VideoFrame { data, duration });
         }
         Ok(())
     }
@@ -438,16 +550,46 @@ impl Viewer {
         }
     }
 
-    fn publish_state(&mut self, session: &Session) {
-        let Ok(Some(catalog)) = self.catalog(session) else {
+    fn publish_state(&mut self, run: &dyn Run) {
+        let session = run.session();
+        let catalog = match self.catalog(session) {
+            Ok(Some(catalog)) => catalog,
+            Ok(None) => return,
+            Err(err) => {
+                static LAST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+                if let Ok(mut guard) = LAST.lock() {
+                    if guard.as_deref() != Some(err.as_str()) {
+                        eprintln!("[emulator-gui] catalog error: {err}");
+                        *guard = Some(err);
+                    }
+                }
+                return;
+            }
+        };
+        let Ok(mut state) = session.control_state() else {
             return;
         };
-        let Ok(state) = session.control_state() else {
-            return;
-        };
+        if run.has_xp4_power_switch() {
+            if let Some(existing) = state
+                .inputs
+                .iter_mut()
+                .find(|input| input.id == POWER_SWITCH_ID)
+            {
+                if !existing.supported {
+                    *existing = power_switch_control();
+                }
+            } else {
+                state.inputs.push(power_switch_control());
+            }
+            state.positions.insert(
+                POWER_SWITCH_ID.to_owned(),
+                if self.power_switch_on { "ON" } else { "OFF" }.to_owned(),
+            );
+        }
+        let powered_off = session.powered_off() || session.board.is_powered_off();
         let Ok(serialized) = (Event::State {
-            powered_on: !session.powered_off(),
-            powered_off: session.powered_off(),
+            powered_on: !powered_off,
+            powered_off,
             inputs: state.inputs,
             positions: state.positions,
         })
@@ -473,7 +615,7 @@ impl Viewer {
         };
         let (serial, action, args) = match request {
             Request::Hello => {
-                self.publish_state(run.session());
+                self.publish_state(run);
                 return None;
             }
             Request::Rpc {
@@ -495,7 +637,7 @@ impl Viewer {
         }
         Some(
             command_args(args)
-                .and_then(|args| self.command(run.session_mut(), &id, &action, args))
+                .and_then(|args| self.command(run, &id, &action, args))
                 .map(|value| Event::reply(serial, value))
                 .unwrap_or_else(|error| Event::error(Some(serial), error)),
         )
@@ -517,14 +659,27 @@ impl Viewer {
     /// holds it; a dial or switch takes the most recent position.
     fn command(
         &mut self,
-        session: &mut Session,
+        run: &mut dyn Run,
         controller: &str,
         action: &str,
         args: Value,
     ) -> Result<Value, String> {
         match action {
             "boot" => {
-                let state = session.control_state()?;
+                let mut state = run.session().control_state()?;
+                if run.has_xp4_power_switch() {
+                    if let Some(existing) = state
+                        .inputs
+                        .iter_mut()
+                        .find(|input| input.id == POWER_SWITCH_ID)
+                    {
+                        if !existing.supported {
+                            *existing = power_switch_control();
+                        }
+                    } else {
+                        state.inputs.push(power_switch_control());
+                    }
+                }
                 serde_json::to_value(state.inputs).map_err(|error| error.to_string())
             }
             "press" => {
@@ -533,7 +688,7 @@ impl Viewer {
                 let holders = self.holds.entry(id.to_owned()).or_default();
                 // A staged press (half, then full) always reaches the session.
                 if holders.is_empty() || stage.is_some() {
-                    session.contact_input(id, stage, false)?;
+                    run.session_mut().contact_input(id, stage, false)?;
                 }
                 holders.insert(controller.to_owned());
                 Ok(Value::Null)
@@ -544,17 +699,35 @@ impl Viewer {
                 holders.remove(controller);
                 if holders.is_empty() {
                     self.holds.remove(id);
-                    session.contact_input(id, None, true)?;
+                    run.session_mut().contact_input(id, None, true)?;
                 }
                 Ok(Value::Null)
             }
             "set_position" => {
-                session.set_position(string(&args, "id")?, string(&args, "position")?)?;
+                let id = string(&args, "id")?;
+                let position = string(&args, "position")?;
+                if id == POWER_SWITCH_ID && run.has_xp4_power_switch() {
+                    let on = match position {
+                        "ON" => true,
+                        "OFF" => false,
+                        other => return Err(format!("unknown power_switch position '{other}'")),
+                    };
+                    if on && run.session().board.is_powered_off() {
+                        self.restart_session(run)?;
+                        return Ok(Value::Null);
+                    }
+                    run.set_xp4_power_switch(on)?;
+                    self.power_switch_on = on;
+                    return Ok(Value::Null);
+                }
+                self.pending_positions.remove(id);
+                run.session_mut().set_position(id, position)?;
                 Ok(Value::Null)
             }
             "rotate" => {
                 let steps = i32::try_from(integer(&args, "steps")?)
                     .map_err(|_| "rotate steps exceed i32".to_owned())?;
+                let session = run.session_mut();
                 let (node, edges) = session.rotation(string(&args, "id")?, steps)?;
                 session.rotate_edges(&node, edges)?;
                 Ok(Value::Null)
@@ -564,6 +737,7 @@ impl Viewer {
                     .map_err(|_| "touch x exceeds 16 bits".to_owned())?;
                 let y = u16::try_from(integer(&args, "y")?)
                     .map_err(|_| "touch y exceeds 16 bits".to_owned())?;
+                let session = run.session_mut();
                 let (node, script) =
                     session.touch_input(string(&args, "id")?, string(&args, "phase")?, x, y)?;
                 session.touch(&node, &script)?;
@@ -574,12 +748,79 @@ impl Viewer {
                     .get("on")
                     .and_then(Value::as_bool)
                     .ok_or("on must be a boolean")?;
-                self.real_time = on.then(|| (Instant::now(), session.board.now()));
+                self.real_time = on.then(|| (Instant::now(), run.session().board.now()));
+                Ok(Value::Null)
+            }
+            "power" => {
+                let on = args
+                    .get("on")
+                    .and_then(Value::as_bool)
+                    .ok_or("on must be a boolean")?;
+                if on && run.session().board.is_powered_off() {
+                    self.restart_session(run)?;
+                }
+                Ok(Value::Null)
+            }
+            "power_cycle" => {
+                self.restart_session(run)?;
                 Ok(Value::Null)
             }
             "close" => Ok(Value::Null),
             other => Err(format!("unknown native command: {other}")),
         }
+    }
+
+    fn restart_session(&mut self, run: &mut dyn Run) -> Result<(), String> {
+        let saved_positions = run
+            .session()
+            .control_state()
+            .ok()
+            .map(|state| state.positions);
+        run.power_cycle()?;
+        self.holds.clear();
+        self.pending_releases.clear();
+        self.pending_positions.clear();
+        self.pace = None;
+        self.real_time = None;
+        self.power_switch_on = true;
+        if let Some(positions) = saved_positions {
+            for (id, pos) in positions {
+                if id != POWER_SWITCH_ID && run.session_mut().set_position(&id, &pos).is_err() {
+                    self.pending_positions.insert(id, pos);
+                }
+            }
+        }
+        // Clear the stale pre-power-off display (e.g. "SENSOR CLEANING") immediately
+        // by pushing a blank black frame while the rebooted camera initializes LCDC.
+        let (output, width, height) = self
+            .latest
+            .as_ref()
+            .map(|frame| (frame.output, frame.width, frame.height))
+            .unwrap_or((0, 720, 480));
+        let mut black = vec![0u8; (width as usize) * (height as usize) * 4];
+        for px in black.chunks_exact_mut(4) {
+            px[3] = 255;
+        }
+        let blank = Frame {
+            output,
+            sequence: 0,
+            width,
+            height,
+            rgba: Arc::from(black),
+        };
+        self.latest = Some(blank.clone());
+        self.sequence += 1;
+        for controller in &mut self.controllers {
+            controller.last_state = None;
+            if let Some(video) = &mut controller.video
+                && let Ok(mut guard) = video.mailbox.0.lock()
+            {
+                guard.pending = Some(blank.clone());
+                video.sent = self.sequence;
+                video.mailbox.1.notify_one();
+            }
+        }
+        Ok(())
     }
 }
 

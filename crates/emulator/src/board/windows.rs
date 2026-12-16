@@ -369,6 +369,10 @@ impl Board {
         }
         let epoch = state.parallel.take().unwrap();
         #[cfg(not(target_os = "emscripten"))]
+        let dma_poll_stop = self.window_services.has_dma_poll_stop();
+        #[cfg(target_os = "emscripten")]
+        let dma_poll_stop = false;
+        #[cfg(not(target_os = "emscripten"))]
         let (previous_writes, worker_effects, sources) = if host_devices {
             let sources = state.bus.recover_worker_devices();
             let (previous, effects) = self.window_services.finish(&mut state.mprofile);
@@ -379,8 +383,10 @@ impl Board {
         state.active_slice = None;
         state.code_run = RunCode::Unknown;
         state.settled.clear();
-        let interrupted =
-            result.is_err() || self.host_pause.get() || !self.window_fetches.borrow().is_empty();
+        let interrupted = result.is_err()
+            || self.host_pause.get()
+            || dma_poll_stop
+            || !self.window_fetches.borrow().is_empty();
         let end = if interrupted {
             epoch.frontier()?.min(end)
         } else {
@@ -401,7 +407,7 @@ impl Board {
         // A callback can commit a DMA request before any core faults. Keep
         // those effects even when the error ends this window early.
         #[cfg(not(target_os = "emscripten"))]
-        let effects =
+        let effects: Vec<_> =
             worker_effects
                 .into_iter()
                 .chain(epoch.dma.into_iter().map(|(tick, address, bytes)| {
@@ -410,8 +416,16 @@ impl Board {
                 .collect();
         let memory = state.apply_memory(&self.cpus);
         #[cfg(not(target_os = "emscripten"))]
+        let has_dma = effects.iter().any(|(_, effect)| {
+            matches!(
+                effect,
+                parallel_bus::Effect::Write(..) | parallel_bus::Effect::Posted(_)
+            )
+        });
+        #[cfg(not(target_os = "emscripten"))]
         if allow_overlap
             && !interrupted
+            && !has_dma
             && interrupt_delivery.is_ok()
             && memory.is_ok()
             && let Some((next_end, next_scale)) = self.overlap_successor(&state, end, host_devices)
@@ -520,31 +534,38 @@ impl Board {
             board: self,
             tokens: vec![None; self.cpus.len()],
         };
-        let mut state = self.state.borrow_mut();
-        let clock = Clock {
-            now: start,
-            phase: 0,
-            ratio: state.timeline.ratio(),
-        };
-        let budget = clock.ratio.budget(start, 0, end)?;
-        for (core, cpu) in self.cpus.iter().enumerate() {
-            if is_window_aprofile(cpu.model())
-                && cpu.features().guest_clock
-                && !cpu.supports_instruction_grants()
-                && state.released[core]
-                && !state.waiting[core]
-            {
-                state.accounted[core] = 0;
-                runs.tokens[core] = self.start_window_processor(
-                    core,
-                    None,
-                    budget,
-                    clock,
-                    scale,
-                    WindowRun::Independent,
-                    false,
-                )?;
+        let (clock, budget, runnable) = {
+            let mut state = self.state.borrow_mut();
+            let clock = Clock {
+                now: start,
+                phase: 0,
+                ratio: state.timeline.ratio(),
+            };
+            let budget = clock.ratio.budget(start, 0, end)?;
+            let mut runnable = Vec::new();
+            for (core, cpu) in self.cpus.iter().enumerate() {
+                if is_window_aprofile(cpu.model())
+                    && cpu.features().guest_clock
+                    && !cpu.supports_instruction_grants()
+                    && state.released[core]
+                    && !state.waiting[core]
+                {
+                    state.accounted[core] = 0;
+                    runnable.push(core);
+                }
             }
+            (clock, budget, runnable)
+        };
+        for core in runnable {
+            runs.tokens[core] = self.start_window_processor(
+                core,
+                None,
+                budget,
+                clock,
+                scale,
+                WindowRun::Independent,
+                false,
+            )?;
         }
         Ok(runs)
     }
@@ -791,6 +812,11 @@ impl Board {
                     || state.decoders.pending()
                     || super::continuation::lock(&state.continuation).fired
             };
+            #[cfg(not(target_os = "emscripten"))]
+            let dma_poll_stop = self.window_services.has_dma_poll_stop();
+            #[cfg(target_os = "emscripten")]
+            let dma_poll_stop = false;
+            let should_stop = should_stop || dma_poll_stop;
             if should_stop && !stopping {
                 #[cfg(not(target_os = "emscripten"))]
                 if poll_admitted {
@@ -835,7 +861,9 @@ impl Board {
                                     continue;
                                 }
                             }
-                            let result = if (stopping && !boundary_change) || failure.is_some() {
+                            let result = if (stopping && !boundary_change && !dma_poll_stop)
+                                || failure.is_some()
+                            {
                                 cpu.cancel_pending_callback(token)
                             } else {
                                 cpu.service_pending_callback(token)
@@ -1135,7 +1163,12 @@ impl State {
             && let Some(offset) = address.checked_sub(binding.base)
             && let Some(result) = port.access_native(tick, offset, u32::from(size), value)
         {
-            return result.map(|(word, _)| word);
+            return result.and_then(|(word, stop)| {
+                if stop {
+                    cpus[core].stop()?;
+                }
+                Ok(word)
+            });
         }
         // Device events due by the accessor's tick (a command that completes
         // a few ticks after it starts) fire before the access, as between
@@ -1155,6 +1188,15 @@ impl State {
             bus.access(host, core, pc, address, size, value)
         });
         self.memory_access = false;
+        if result.is_ok()
+            && value.is_none()
+            && self
+                .parallel
+                .as_ref()
+                .is_some_and(|epoch| !epoch.dma.is_empty())
+        {
+            cpus[core].stop()?;
+        }
         result
     }
 

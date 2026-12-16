@@ -2223,12 +2223,14 @@ impl Board {
             for (cpu, profile) in self.cpus.iter().zip(&state.armv7a) {
                 if profile.is_some() {
                     cpu.select_armv7a_affinity_policy(state.execution_policy)?;
-                    // Exact runs perform exclusives against the board monitor;
-                    // concurrent windows keep the engine's atomic exclusives,
-                    // and so does an isolated caller, whose store hook must
-                    // see (and guard) every guest store, STREX included.
+                    // Exact runs and serialized Interactive runs (without parallel
+                    // windows) perform exclusives and framework instructions against
+                    // the board monitor; concurrent windows keep the engine's atomic
+                    // exclusives, and an isolated caller's store hook must see every
+                    // guest store, STREX included.
                     cpu.set_armv7a_owner_exclusives(
-                        state.execution_policy == ExecutionPolicy::Exact
+                        (state.execution_policy == ExecutionPolicy::Exact
+                            || self.parallel_window_ticks.is_none())
                             && !self.isolated_caller.get(),
                     )?;
                 }

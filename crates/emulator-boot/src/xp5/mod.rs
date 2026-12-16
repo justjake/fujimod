@@ -372,5 +372,6 @@ pub(super) fn open_startup(
             outputs,
             card_write_back,
         }),
+        xp4_inputs: None,
     })
 }

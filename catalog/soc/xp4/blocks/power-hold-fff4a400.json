@@ -1,0 +1,20 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "power-hold-fff4a400",
+  "base": 4294222848,
+  "size": 4,
+  "kind": "address-window",
+  "device": {
+    "model": "power_hold",
+    "basis": "XP4 main power-hold output word (0xfff4a400). X-T3 5.11 0x10702d4 (called via 0x1070d04 from shutdown paths 0x1147dc8, 0x11687a4, 0x1f10d7c) writes 0 here and immediately loops forever; writing 0 releases the power hold and powers the board off."
+  },
+  "evidence": [
+    {
+      "kind": "located",
+      "firmware_ids": [
+        "xt3-511"
+      ]
+    }
+  ]
+}

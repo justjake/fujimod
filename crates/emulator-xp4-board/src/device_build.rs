@@ -37,6 +37,7 @@ pub(crate) fn build(
         unknown_spi_inputs,
         control_requests,
         bank_command_registers,
+        power_hold_register,
         request_acknowledgment_ticks,
         xp4_functional_system_control,
         storage_geometry,
@@ -726,6 +727,11 @@ pub(crate) fn build(
         devices
             .get_or_insert_with(devices::Devices::empty)
             .bank_control(bank_command_registers)?;
+    }
+    if let Some(address) = power_hold_register {
+        devices
+            .get_or_insert_with(devices::Devices::empty)
+            .power_hold(address)?;
     }
     if !sd_clocks.is_empty() {
         if sd_clocks.iter().any(|(address, ticks)| {

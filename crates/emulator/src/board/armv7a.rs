@@ -1,7 +1,6 @@
 //! ARMv7-A cluster identity and architectural instruction boundaries.
 //! These inputs are processor wiring, independent of any guest program.
 use super::{Board, scalar, set};
-use fujimod_emulator_cpu::ExecutionPolicy;
 use fujimod_emulator_cpu::armv7a::exclusive_instruction;
 use fujimod_emulator_cpu::{Access, Cpu, Hint, Model, Register, arm, exclusive};
 
@@ -311,8 +310,7 @@ impl Board {
         self.cpu(core)?.set_armv7a_affinity(config.mpidr)?;
         self.cpu(core)?
             .set_armv7a_native_cbar(config.configuration_base, config.cycles_per_tick)?;
-        self.cpu(core)?
-            .set_armv7a_owner_exclusives(state.execution_policy == ExecutionPolicy::Exact)?;
+        self.cpu(core)?.set_armv7a_owner_exclusives(true)?;
         // Cortex-A7 exclusive reservation granule: 16 words.
         let owner = state
             .exclusive
@@ -321,13 +319,11 @@ impl Board {
             .register(64)?;
         self.cpu(core)?
             .set_armv7a_exclusive_context(state.exclusive.clone(), owner);
-        if state.execution_policy == ExecutionPolicy::Exact {
-            self.cpu(core)?
-                .set_armv7a_configuration_base(config.configuration_base);
-            let events = std::sync::Arc::new(fujimod_emulator_cpu::armv7a::SendEvents::default());
-            if self.cpu(core)?.set_armv7a_send_events(events.clone()) {
-                state.send_events[core] = Some(events);
-            }
+        self.cpu(core)?
+            .set_armv7a_configuration_base(config.configuration_base);
+        let events = std::sync::Arc::new(fujimod_emulator_cpu::armv7a::SendEvents::default());
+        if self.cpu(core)?.set_armv7a_send_events(events.clone()) {
+            state.send_events[core] = Some(events);
         }
         state.armv7a[core] = Some(Profile::new(config, owner));
         Ok(())
@@ -342,6 +338,7 @@ mod tests {
         factory,
     };
     use fujimod_catalog_configuration::RunEngine;
+    use fujimod_emulator_cpu::ExecutionPolicy;
     use serde_json::json;
 
     #[test]

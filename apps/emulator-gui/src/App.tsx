@@ -108,14 +108,25 @@ export default function App() {
     const bootWhenReady = () => {
       if (!catalog || !nativeState || sessionInitialized) return;
       sessionInitialized = true;
-      void boot(nativeState, catalog);
+      void boot(nativeState, catalog).catch((error) => {
+        updateState((value) => {
+          value.message = shownError(error);
+          value.error = true;
+        });
+      });
     };
     const stopCatalog = photo.catalog((value) => {
       catalog = value;
+      updateState((s) => {
+        if (!sessionInitialized) s.message = 'Catalog received, waiting for state…';
+      });
       bootWhenReady();
     });
     const stopState = photo.sessionState((latest) => {
       nativeState = latest;
+      updateState((s) => {
+        if (!sessionInitialized) s.message = 'State received, waiting for catalog…';
+      });
       bootWhenReady();
     });
     async function boot(initial: NativeSessionState, metadata: NativeCatalog | undefined) {

@@ -63,7 +63,9 @@ export function nativePanel(
   const device = bodyPanel(body);
   if (
     device?.schema === DEVICE_PANEL_SCHEMA &&
-    (device.body === 'xh2' || unknownDevicePanelInputIds(device, inputs).length === 0)
+    (device.body === 'xh2' ||
+      device.body === 'xt3' ||
+      unknownDevicePanelInputIds(device, inputs).length === 0)
   )
     return { ...device, body };
   const layout = defaultLayout(inputs, controls);

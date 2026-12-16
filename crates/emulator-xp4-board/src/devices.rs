@@ -242,6 +242,32 @@ impl<T: Device> fujimod_emulator_devices::capability::UsbPort for Connected<T> {
             .packet_bytes()
     }
 }
+/// The shared model's lens aperture ring, through its lock.
+impl<T: Device> fujimod_emulator_devices::capability::LensApertureRing for Connected<T> {
+    fn aperture_ring(&self) -> Result<u16, String> {
+        self.0
+            .lock()
+            .map_err(|_| "XP4 lens lock poisoned")?
+            .lens_aperture_ring()
+            .ok_or("XP4 device has no lens aperture ring")?
+            .aperture_ring()
+    }
+    fn set_aperture_ring(&mut self, f_tenths: u16) -> Result<(), String> {
+        self.0
+            .lock()
+            .map_err(|_| "XP4 lens lock poisoned")?
+            .lens_aperture_ring_mut()
+            .ok_or("XP4 device has no lens aperture ring")?
+            .set_aperture_ring(f_tenths)
+    }
+    fn aperture_ring_stops(&self) -> Option<Vec<u16>> {
+        self.0
+            .lock()
+            .ok()?
+            .lens_aperture_ring()?
+            .aperture_ring_stops()
+    }
+}
 impl<T: Device> Device for Connected<T> {
     fn name(&self) -> &'static str {
         self.0.lock().unwrap().name()
@@ -260,6 +286,18 @@ impl<T: Device> Device for Connected<T> {
     }
     fn serial_status_mut(&mut self) -> Option<&mut (dyn SerialStatus + 'static)> {
         self.0.lock().ok()?.serial_status_mut()?;
+        Some(self)
+    }
+    fn lens_aperture_ring(
+        &self,
+    ) -> Option<&(dyn fujimod_emulator_devices::capability::LensApertureRing + 'static)> {
+        self.0.lock().ok()?.lens_aperture_ring()?;
+        Some(self)
+    }
+    fn lens_aperture_ring_mut(
+        &mut self,
+    ) -> Option<&mut (dyn fujimod_emulator_devices::capability::LensApertureRing + 'static)> {
+        self.0.lock().ok()?.lens_aperture_ring_mut()?;
         Some(self)
     }
     fn analog_inputs(
@@ -830,6 +868,25 @@ impl Devices {
                 .map(|address| (address, address + 4, id)),
         );
         self.models.push(Some(Box::new(model)));
+        Ok(())
+    }
+    pub fn power_hold(&mut self, address: u64) -> Result<(), String> {
+        let Some(end) = address.checked_add(4) else {
+            return Err("Invalid XP4 power hold window".into());
+        };
+        if end > 1u64 << 32
+            || self
+                .windows
+                .iter()
+                .any(|&(lo, hi, _)| address < hi && lo < end)
+        {
+            return Err("Invalid or overlapping XP4 power hold window".into());
+        }
+        let model = fujimod_emulator_xp4_system::power_hold::PowerHold::new(address)?;
+        let id = self.models.len();
+        self.windows.push((address, end, id));
+        self.models.push(Some(Box::new(model)));
+        self.deadline_inputs.insert(id, Vec::new());
         Ok(())
     }
     pub fn functional_system_control(
@@ -1521,6 +1578,9 @@ impl Devices {
                 *n += 1;
                 format!("{kind}#{}", *n - 1)
             };
+            if model.touch_panel().is_some() {
+                names.insert("xp4-touch".into(), index);
+            }
             names.insert(name, index);
             let mut mappings = Vec::new();
             for &(lo, hi, owner) in &self.windows {
@@ -1556,6 +1616,59 @@ impl Devices {
             } else {
                 graph.register_windows(mappings, model)?;
             }
+        }
+        for (dial_name, input) in self.dials {
+            struct CountdownDialDevice {
+                input: fujimod_emulator_devices::parts::encoder_input::EncoderInput,
+            }
+            impl fujimod_emulator_devices::capability::RotaryInput for CountdownDialDevice {
+                fn admit_edges(&self, now: u64, edges: i32) -> Result<(), String> {
+                    self.input.admit_edges(now, edges)
+                }
+                fn queue_edges(&mut self, now: u64, edges: i32) -> Result<(), String> {
+                    self.input.queue_edges(now, edges)
+                }
+            }
+            impl fujimod_emulator_devices::Device for CountdownDialDevice {
+                fn name(&self) -> &'static str {
+                    "xp4-countdown-dial"
+                }
+                fn rotary_input(
+                    &self,
+                ) -> Option<&(dyn fujimod_emulator_devices::capability::RotaryInput + 'static)>
+                {
+                    Some(self)
+                }
+                fn rotary_input_mut(
+                    &mut self,
+                ) -> Option<&mut (dyn fujimod_emulator_devices::capability::RotaryInput + 'static)>
+                {
+                    Some(self)
+                }
+                fn read(
+                    &mut self,
+                    cx: &mut fujimod_emulator_devices::Cx<'_>,
+                    _address: u64,
+                    _size: u8,
+                ) -> u64 {
+                    cx.fail("XP4 countdown dial has no MMIO window");
+                    0
+                }
+                fn write(
+                    &mut self,
+                    cx: &mut fujimod_emulator_devices::Cx<'_>,
+                    _address: u64,
+                    _size: u8,
+                    _value: u64,
+                ) {
+                    cx.fail("XP4 countdown dial has no MMIO window");
+                }
+                fn next_deadline(&self, _now: u64) -> Option<u64> {
+                    None
+                }
+            }
+            let id = graph.attach(Box::new(CountdownDialDevice { input }));
+            names.insert(format!("xp4-dial-{dial_name}"), id);
         }
         // XP4 models share state through ports they do not declare (the
         // serial-flash controller and its DMA, the imaging chain), and this

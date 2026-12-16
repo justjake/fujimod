@@ -267,6 +267,13 @@ pub fn encoder(
     nodes: &Nodes,
     calibration: Option<&dyn Calibration>,
 ) -> Result<Option<contact_driver::Interface>, String> {
+    if nodes.xp4_dials.iter().any(|name| name == &row.id) {
+        return Ok(Some(contact_driver::Interface::Rotary {
+            id: row.id.clone(),
+            node: format!("xp4-dial-{}", row.id),
+            edges_per_step: 1,
+        }));
+    }
     let mut sources: Vec<&Wire> = Vec::new();
     for action in ["decrease", "increase"] {
         let Some(keys) = row.action(action) else {
@@ -493,6 +500,15 @@ pub fn touch(
         ..
     }) = &row.interface
     else {
+        if nodes.xp4_touch && row.id == "touchscreen" {
+            return Ok(Some(contact_driver::Interface::Touch {
+                id: row.id.clone(),
+                node: "xp4-touch".into(),
+                width: 720,
+                height: 480,
+                offsets: [0, 0],
+            }));
+        }
         return Ok(None);
     };
     let matching: Vec<&Value> = nodes
