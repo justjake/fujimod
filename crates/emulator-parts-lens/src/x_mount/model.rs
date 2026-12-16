@@ -11,6 +11,11 @@ use std::sync::{Arc, Mutex};
 pub mod family {
     pub const SYNC: u16 = 0xff;
     pub const IDENTIFICATION: u16 = 0x14;
+    /// Body identification write: its reply starts a bulk write of one
+    /// 128-byte page. Not in `driven` because descriptions declare its
+    /// reply payload; a description that does not declare it refuses as
+    /// before, and a declared payload is answered unchanged.
+    pub const BODY_IDENTIFICATION: u16 = 0x15;
     pub const PARAMETERS: u16 = 0x18;
     pub const STATUS: u16 = 0x20;
     /// Focus position.
@@ -299,6 +304,14 @@ enum Phase {
         source: Source,
         next: u16,
     },
+    /// Receiving a body identification page; `next` is the header the
+    /// lens sends for the current transfer (`BULK_END` for the page,
+    /// `BULK_FINISH` for the closing transfer) and `stored` records a
+    /// page accepted in this session.
+    BulkWrite {
+        next: u16,
+        stored: bool,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -314,6 +327,10 @@ struct Link {
     identification_reads: u64,
     extended_reads: u64,
     catalog_reads: u64,
+    #[serde(default)]
+    body_identification: Vec<u8>,
+    #[serde(default)]
+    body_identification_writes: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -758,6 +775,22 @@ impl Unit {
             }),
         }
     }
+    /// What the lens sends in a write transfer (the body's receive
+    /// side), inferred from the read side's framing: the current
+    /// header, then zeroes for the page and the same `0x5a` dummy a
+    /// read transfer carries in place of a checksum. The transmit
+    /// side is observed instead: the body sends block 0 plus the page
+    /// and its wrapping sum, then `BULK_END` plus the same page and
+    /// its sum. Whether the body checks these lens bytes is not
+    /// known; it may ignore them.
+    fn bulk_write_byte(next: u16, index: usize) -> u8 {
+        let header = next.to_be_bytes();
+        match index {
+            0..=1 => header[index],
+            i if i < IDENTIFICATION_BYTES + 2 => 0,
+            _ => 0x5a,
+        }
+    }
     fn accept(&mut self, byte: u8, now: u64) -> Result<u8, String> {
         self.settle(now);
         self.state.link.frames = self.state.link.frames.wrapping_add(1);
@@ -800,11 +833,19 @@ impl Unit {
                     } else {
                         None
                     };
+                    let bulk_write = !(word != 0 && valid_word(word) && !Packet(word).ack())
+                        && sent.packet != 0
+                        && Packet(sent.packet).family() == BODY_IDENTIFICATION;
                     self.state.link.phase = if word != 0 && valid_word(word) && !Packet(word).ack()
                     {
                         Phase::Acknowledgment {
                             received: word,
                             sent: IDLE,
+                        }
+                    } else if bulk_write {
+                        Phase::BulkWrite {
+                            next: BULK_END,
+                            stored: false,
                         }
                     } else if let Some(source) = source {
                         Phase::Bulk { source, next: 0 }
@@ -856,6 +897,52 @@ impl Unit {
                 }
                 out
             }
+            Phase::BulkWrite { next, stored } => {
+                let index = self.state.link.input.len();
+                let out = Self::bulk_write_byte(next, index);
+                self.state.link.input.push(byte);
+                if self.state.link.input.len() == IDENTIFICATION_BYTES + 3 {
+                    let chunk: Vec<u8> = self.state.link.input.drain(..).collect();
+                    if next == BULK_END {
+                        // The page transfer, as observed on the body
+                        // transmit side: block 0, the page, and the
+                        // wrapping sum over header and page. A page
+                        // that fails either check is not stored, but
+                        // the session still closes so the body is not
+                        // stranded mid-transfer.
+                        let block = u16::from_be_bytes([chunk[0], chunk[1]]);
+                        let expected = chunk[..IDENTIFICATION_BYTES + 2]
+                            .iter()
+                            .fold(0u8, |sum, byte| sum.wrapping_add(*byte));
+                        let accepted = block == 0 && chunk[IDENTIFICATION_BYTES + 2] == expected;
+                        if accepted {
+                            self.state.link.body_identification =
+                                chunk[2..IDENTIFICATION_BYTES + 2].to_vec();
+                        } else {
+                            self.log_once(EVENT_BULK_WRITE, || {
+                                "body identification page refused; not stored".into()
+                            });
+                        }
+                        self.state.link.phase = Phase::BulkWrite {
+                            next: BULK_FINISH,
+                            stored: accepted,
+                        };
+                    } else {
+                        // The closing transfer: observed on the body
+                        // transmit side as the same page resent under
+                        // `BULK_END` with its wrapping sum, while the
+                        // lens receive-side reply above sends the
+                        // `BULK_FINISH` header with dummy bytes. Its
+                        // contents are not checked and carry no page
+                        // to store; the session just closes.
+                        if stored {
+                            self.state.link.body_identification_writes += 1;
+                        }
+                        self.state.link.phase = Phase::Header;
+                    }
+                }
+                out
+            }
         })
     }
     fn header_byte(&mut self, byte: u8, _now: u64) -> u8 {
@@ -901,6 +988,7 @@ const EVENT_OUT_OF_PHASE: u32 = 0x1_0001;
 const EVENT_BULK_ABORT: u32 = 0x1_0002;
 const EVENT_NOT_SERVING: u32 = 0x1_0003;
 const EVENT_REPLY_OVERFLOW: u32 = 0x1_0004;
+const EVENT_BULK_WRITE: u32 = 0x1_0005;
 const EVENT_FIRST_FOCUS: u32 = 0x1_0006;
 const EVENT_FIRST_APERTURE: u32 = 0x1_0007;
 
@@ -1062,6 +1150,22 @@ impl Port {
     pub fn catalog_reads(&self) -> u64 {
         self.0.lock().unwrap().state.link.catalog_reads
     }
+    /// Completed body identification writes.
+    pub fn body_identification_writes(&self) -> u64 {
+        self.0.lock().unwrap().state.link.body_identification_writes
+    }
+    /// The last accepted body identification page, when one was stored.
+    pub fn body_identification(&self) -> Option<Vec<u8>> {
+        let record = self
+            .0
+            .lock()
+            .unwrap()
+            .state
+            .link
+            .body_identification
+            .clone();
+        (!record.is_empty()).then_some(record)
+    }
     pub fn take_logs(&self) -> Vec<String> {
         std::mem::take(&mut self.0.lock().unwrap().logs)
     }
@@ -1087,6 +1191,8 @@ fn validate_state(unit: &Unit, state: &State) -> Result<(), String> {
             && (link.frames != 0 || state.operation_until.is_some())
         || (matches!(state.power, Power::Off) != !state.pins.active())
         || state.aperture_ring > unit.spec.ring_stops().len() as u16
+        || !(link.body_identification.is_empty()
+            || link.body_identification.len() == IDENTIFICATION_BYTES)
     {
         return Err("invalid X-mount lens checkpoint".into());
     }
@@ -1101,6 +1207,12 @@ fn validate_state(unit: &Unit, state: &State) -> Result<(), String> {
         Phase::Bulk { source, next }
             if (*next < unit.bulk_geometry(*source).1 || *next == BULK_END)
                 && link.input.len() < unit.bulk_geometry(*source).0 + 3
+                && link.outgoing.is_none() => {}
+        Phase::BulkWrite { next, stored }
+            if ((*next == BULK_END && !*stored)
+                || (*next == BULK_FINISH
+                    && (!*stored || link.body_identification.len() == IDENTIFICATION_BYTES)))
+                && link.input.len() < IDENTIFICATION_BYTES + 3
                 && link.outgoing.is_none() => {}
         _ => return Err("invalid X-mount lens link phase checkpoint".into()),
     }
