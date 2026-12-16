@@ -205,6 +205,25 @@ impl Query {
     }
 }
 
+// Without bulk I/O, disjoint ranges can share one proxy request.
+async fn verify_ranges(
+    session: &mut Session,
+    limits: DebugMemoryLimits,
+    checks: &[Sha256Check],
+) -> Result<()> {
+    let ranges = checks.iter().map(|check| check.range).collect::<Vec<_>>();
+    let bytes = memory::read_ranges(session, &ranges, limits).await?;
+    for (check, raw) in checks.iter().zip(bytes) {
+        if sha256_bytes(&raw) != check.expected {
+            return Err(Error::Card(format!(
+                "Code differs at {:#x}",
+                check.range.address().0
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn stock_checks(facts: &QueryService) -> Result<Vec<Sha256Check>> {
     facts
         .checks
@@ -269,6 +288,9 @@ impl Service {
             )?,
             expected: sha256_bytes(&IMAGE[..IMAGE.len() - 4]),
         });
+        if io.is_none() {
+            return verify_ranges(session, limits, &checks).await;
+        }
         verify_sha256(session, limits, &checks, io).await
     }
     pub async fn install(
@@ -300,14 +322,7 @@ impl Service {
         // Before installation there is no qualified bulk mapping. Pipeline
         // the exact stock ranges even when they are far apart in memory.
         let checks = stock_checks(facts)?;
-        let ranges = checks.iter().map(|check| check.range).collect::<Vec<_>>();
-        let bytes = memory::read_ranges(session, &ranges, limits).await?;
-        for (check, raw) in checks.iter().zip(bytes) {
-            require(
-                sha256_bytes(&raw) == check.expected,
-                "Owned service stock code differs",
-            )?;
-        }
+        verify_ranges(session, limits, &checks).await?;
         let table = word(&read(session, limits, callback_table as u32, 4).await?) & !ALIAS;
         let query = Query {
             slot: table + callback_offset as u32,

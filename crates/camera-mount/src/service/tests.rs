@@ -379,7 +379,9 @@ fn a_changed_bootstrap_routine_refuses_before_any_write() {
     });
 }
 
-async fn install_wait_count(checks: Option<Vec<fujimod_catalog_bulk::CodeCheck>>) -> (u64, usize) {
+async fn service_wait_counts(
+    checks: Option<Vec<fujimod_catalog_bulk::CodeCheck>>,
+) -> (u64, usize, u64) {
     let (state, mut facts, bulk, limits) = fixture();
     if let Some(checks) = checks {
         facts.checks = checks;
@@ -398,13 +400,15 @@ async fn install_wait_count(checks: Option<Vec<fujimod_catalog_bulk::CodeCheck>>
         session.round_trips() - before,
         state.lock().unwrap().commands[0],
     );
+    let before_release = session.round_trips();
     service.release(&mut session, limits).await.unwrap();
+    let release = session.round_trips() - before_release;
     session.close().await.unwrap();
-    install
+    (install.0, install.1, release)
 }
 
 #[test]
-fn install_pipelines_x70_stock_checks_in_one_wait() {
+fn install_and_release_pipeline_x70_stock_checks_in_one_wait() {
     block_on(async {
         let catalog = ReferenceCatalog::bundled().unwrap();
         let checks = &catalog
@@ -419,12 +423,13 @@ fn install_pipelines_x70_stock_checks_in_one_wait() {
             .map(|c| c.size.div_ceil(256) as usize)
             .sum::<usize>();
         assert!(reads > 1);
-        let one = install_wait_count(None).await;
-        let many = install_wait_count(Some(checks.clone())).await;
+        let one = service_wait_counts(None).await;
+        let many = service_wait_counts(Some(checks.clone())).await;
         assert_eq!(
             many.0, one.0,
             "the X70 stock reads share one host round trip"
         );
+        assert_eq!(many.2, one.2, "release pipelines the same checks");
         assert_eq!(
             many.1,
             one.1 - 1 + reads,
