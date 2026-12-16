@@ -36,6 +36,8 @@ mod mprofile_blocks;
 mod mprofile_blocks_tests;
 pub mod observation;
 #[cfg(test)]
+mod observation_schedule_tests;
+#[cfg(test)]
 mod observation_tests;
 mod observe;
 #[cfg(not(target_os = "emscripten"))]
@@ -2241,6 +2243,11 @@ impl Board {
         self.idle_stopped.set(false);
         let mut idle_mark = None;
         let mut completed_slice = None;
+        // An interactive turn ends at the processor's next exit, but only once
+        // the run goes on to another turn. A run that returns to the host
+        // (its budget, clock limit, pause or an observer stop) leaves the
+        // turn to resume, so stopping and resuming never changes the order.
+        let mut ended_turn = None;
         let mut next_progress = 0;
         loop {
             if self.watch_recorded.get() {
@@ -2328,6 +2335,11 @@ impl Board {
                         .is_some_and(|core| (core + 1..n).all(|c| !s.released[c] || s.waiting[c])))
             {
                 return Ok(());
+            }
+            if let Some(core) = ended_turn.take() {
+                completed_slice = Some(core);
+                self.next_core.set((core + 1) % n);
+                self.slice_left.set(0);
             }
             // A read watch's hooks reach board state from the thread that runs the load, so its
             // board runs neither fixed windows nor concurrent cohorts: one processor at a time.
@@ -2524,14 +2536,12 @@ impl Board {
                     self.slice_left
                         .set(slice.room(s.instructions[core]) as usize);
                     completed_slice = None;
-                    if s.execution_policy == ExecutionPolicy::Interactive
-                        || self.slice_left.get() == 0
-                        || s.waiting[core]
-                        || !s.released[core]
-                    {
+                    if self.slice_left.get() == 0 || s.waiting[core] || !s.released[core] {
                         completed_slice = Some(core);
                         self.next_core.set((core + 1) % n);
                         self.slice_left.set(0);
+                    } else if s.execution_policy == ExecutionPolicy::Interactive {
+                        ended_turn = Some(core);
                     }
                     continue;
                 }
@@ -2862,14 +2872,12 @@ impl Board {
                 row.1 += slice_started.elapsed().as_nanos();
             }
             completed_slice = None;
-            if s.execution_policy == ExecutionPolicy::Interactive
-                || self.slice_left.get() == 0
-                || s.waiting[core]
-                || !s.released[core]
-            {
+            if self.slice_left.get() == 0 || s.waiting[core] || !s.released[core] {
                 completed_slice = Some(core);
                 self.next_core.set((core + 1) % n);
                 self.slice_left.set(0);
+            } else if s.execution_policy == ExecutionPolicy::Interactive {
+                ended_turn = Some(core);
             }
             drop(s);
             self.spin_hold(core, entered >= budget as u64)?;
