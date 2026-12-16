@@ -46,11 +46,21 @@ fn capture_contracts_resolve_with_the_selected_firmware() {
             .iter()
             .find(|region| region.name == "boot-rom")
             .unwrap();
-        assert_eq!(
-            (rom.address, rom.size, rom.constant),
-            (0xffc00000, 0x40000, true)
-        );
+        assert_eq!((rom.address, rom.size), (0xffc00000, 0x40000));
     }
+    // The XP5 boot ROM window changes between reads of one boot, so its
+    // region is not constant. The X100VI record predates that and keeps the
+    // flag until it is regenerated.
+    let rom = catalog
+        .resolve_firmware("xm5-130")
+        .unwrap()
+        .state
+        .unwrap()
+        .regions
+        .into_iter()
+        .find(|region| region.name == "boot-rom")
+        .unwrap();
+    assert!(!rom.constant);
     for firmware in ["x70-110", "xe2-411", "xm1-150"] {
         let state = catalog.resolve_firmware(firmware).unwrap().state.unwrap();
         let rom = state.regions.iter().find(|r| r.name == "boot-rom").unwrap();
