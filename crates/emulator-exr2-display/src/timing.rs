@@ -561,6 +561,10 @@ pub enum ClockMode {
 pub struct TimingProfile {
     /// Measured output callback period in virtual clock ticks.
     pub frame_ticks: u64,
+    /// Delay all three edges from the start of cadence, once per enable.
+    /// This varies alignment with other clocks without changing frequency.
+    #[serde(default)]
+    pub phase_delay_ticks: u64,
 }
 
 #[derive(Clone, Copy, serde::Deserialize)]
@@ -615,7 +619,12 @@ impl TimingHost for Connected<'_, '_> {
 }
 impl DisplayTiming {
     pub fn new(mut options: Options, wiring: Wiring) -> std::result::Result<Self, String> {
+        let mut delay = 0;
         if let Some(profile) = options.timing {
+            if profile.phase_delay_ticks >= profile.frame_ticks {
+                return Err("display phase delay must be less than one frame".into());
+            }
+            delay = profile.phase_delay_ticks;
             options.frame_ticks = Some(profile.frame_ticks);
         }
         if options.stop_ticks == 0
@@ -627,7 +636,10 @@ impl DisplayTiming {
         {
             return Err("display timing requires bounded physical clock/stop delays".into());
         }
-        let ceiling = i64::MAX as u64 - options.stop_ticks.max(options.frame_ticks.unwrap_or(0));
+        let ceiling = i64::MAX as u64
+            - options
+                .stop_ticks
+                .max(options.frame_ticks.unwrap_or(0) + delay);
         if wiring.start_tick > ceiling {
             return Err("display initial clock exceeds its time range".into());
         }
@@ -651,12 +663,17 @@ impl DisplayTiming {
             ClockMode::ConfiguredClocked => "configured-clocked",
             ClockMode::External => EXTERNAL,
         };
-        let state = Timing::new(
+        let mut state = Timing::new(
             options.frame_ticks.map(|v| v as i64),
             options.stop_ticks as i64,
             profile.into(),
             wiring.start_tick as i64,
         );
+        if let Some(offsets) = &mut state.offsets {
+            for edge in offsets {
+                *edge += delay as i64;
+            }
+        }
         let status_snapshots =
             std::array::from_fn(|i| Arc::new(AtomicU32::new(state.banks[i].status)));
         Ok(Self {
@@ -945,9 +962,11 @@ mod native_tests {
         exr2::{clock, irq},
     };
     fn fixture() -> (DisplayTiming, clock::Clocks, TestHost) {
-        with_period(None)
+        with_profile(None).unwrap()
     }
-    fn with_period(period: Option<u64>) -> (DisplayTiming, clock::Clocks, TestHost) {
+    fn with_profile(
+        timing: Option<TimingProfile>,
+    ) -> std::result::Result<(DisplayTiming, clock::Clocks, TestHost), String> {
         let mut host = TestHost::new();
         let clock = clock::Clocks::new(
             clock::Options {
@@ -976,7 +995,7 @@ mod native_tests {
         let timing = DisplayTiming::new(
             Options {
                 mode: ClockMode::ConfiguredClocked,
-                timing: period.map(|frame_ticks| TimingProfile { frame_ticks }),
+                timing,
                 frame_ticks: Some(12),
                 stop_ticks: 2,
                 output_hold: false,
@@ -987,19 +1006,53 @@ mod native_tests {
                 start_tick: 0,
                 output_hold: None,
             },
-        )
-        .unwrap();
-        (timing, clock, host)
+        )?;
+        Ok((timing, clock, host))
     }
     #[test]
     fn measured_period_overrides_recipe_and_pins_checkpoints() {
         let (mut baseline, _, _) = fixture();
-        let (mut measured, _, _) = with_period(Some(19));
+        let (mut measured, _, _) =
+            with_profile(Some(serde_json::from_str(r#"{"frame_ticks":19}"#).unwrap())).unwrap();
         assert_eq!(baseline.state.frame_period_ticks, Some(12));
         assert_eq!(measured.state.frame_period_ticks, Some(19));
         assert!(baseline.restore(&measured.save()).is_err());
         assert!(measured.restore(&baseline.save()).is_err());
         assert!(serde_json::from_str::<TimingProfile>(r#"{"frame_ticks":19,"extra":0}"#).is_err());
+    }
+
+    #[test]
+    fn phase_delay_shifts_the_first_edges_without_drifting_or_crossing_checkpoints() {
+        let profile = |phase_delay_ticks| {
+            Some(TimingProfile {
+                frame_ticks: 12,
+                phase_delay_ticks,
+            })
+        };
+        assert!(with_profile(profile(12)).is_err());
+        let (mut timing, mut clock, mut host) = with_profile(profile(3)).unwrap();
+        let (mut baseline, _, _) = fixture();
+        assert!(
+            baseline
+                .restore_checkpoint(&timing.checkpoint().unwrap())
+                .is_err()
+        );
+        for (offset, _) in MASKS {
+            let value = match offset {
+                4 => 0x10001,
+                0x2c => 1,
+                _ => 0,
+            };
+            write(&mut timing, &mut host, BASES[1] + offset as u64, value);
+        }
+        write(&mut clock, &mut host, clock::BASE + 0x48, 1 << 28);
+        advance(&mut clock, &mut host, 5);
+        advance(&mut timing, &mut host, 5);
+        for edge in [14, 17, 20, 26, 29, 32] {
+            assert_eq!(timing.next_deadline(host.now), Some(edge));
+            advance(&mut timing, &mut host, edge);
+        }
+        assert_eq!(timing.display_frame_count(1).unwrap(), 2);
     }
 
     #[test]
