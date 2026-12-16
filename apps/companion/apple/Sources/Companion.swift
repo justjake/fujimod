@@ -153,6 +153,7 @@ private struct PairCamera: View {
       }
       if let issue = session.view.connection.issue { Text(issue).foregroundStyle(.orange) }
     }.formStyle(.grouped).navigationTitle("Pair Camera")
+      .onAppear { entry.restoreHotspot() }
   }
 }
 
