@@ -1,0 +1,358 @@
+diff --git a/src/dynarmic/backend/arm64/a32_address_space.cpp b/src/dynarmic/backend/arm64/a32_address_space.cpp
+index 0d4d03487..d1cdbc47f 100644
+--- a/src/dynarmic/backend/arm64/a32_address_space.cpp
++++ b/src/dynarmic/backend/arm64/a32_address_space.cpp
+@@ -49,14 +49,14 @@ static void* EmitCallTrampoline(oaknut::CodeGenerator& code, T* this_) {
+ 
+ template<auto mfp, bool timed = false, typename T>
+ static void* EmitWrappedReadCallTrampoline(
+-    oaknut::CodeGenerator& code, T* this_, A32::TimedRead32Cache* cache = nullptr) {
++    oaknut::CodeGenerator& code, T* this_, A32::TimedRead32Cache* cache = nullptr, bool scalar = false) {
+     using namespace oaknut::util;
+ 
+     const auto info = Devirtualize<mfp>(this_);
+ 
+     oaknut::Label l_addr, l_this;
+ 
+-    constexpr u64 save_regs = ABI_CALLER_SAVE & ~ToRegList(Xscratch0);
++    const u64 save_regs = (scalar ? ABI_CALLER_SAVE_GPRS : ABI_CALLER_SAVE) & ~ToRegList(Xscratch0);
+     oaknut::Label l_cache;
+ 
+     void* target = code.xptr<void*>();
+@@ -160,14 +160,14 @@ static void* EmitExclusiveReadCallTrampoline(oaknut::CodeGenerator& code, const
+ }
+ 
+ template<auto mfp, typename T>
+-static void* EmitWrappedWriteCallTrampoline(oaknut::CodeGenerator& code, T* this_) {
++static void* EmitWrappedWriteCallTrampoline(oaknut::CodeGenerator& code, T* this_, bool scalar = false) {
+     using namespace oaknut::util;
+ 
+     const auto info = Devirtualize<mfp>(this_);
+ 
+     oaknut::Label l_addr, l_this;
+ 
+-    constexpr u64 save_regs = ABI_CALLER_SAVE;
++    const u64 save_regs = (scalar ? ABI_CALLER_SAVE_GPRS : ABI_CALLER_SAVE);
+ 
+     void* target = code.xptr<void*>();
+     ABI_PushRegisters(code, save_regs, 0);
+@@ -361,6 +361,12 @@ void A32AddressSpace::EmitPrelude() {
+         ? EmitWrappedReadCallTrampoline<&A32::UserCallbacks::MemoryRead32Timed, true>(code, conf.callbacks, conf.timed_read32_cache)
+         : EmitWrappedReadCallTrampoline<&A32::UserCallbacks::MemoryRead32>(code, conf.callbacks);
+     prelude_info.wrapped_read_memory_64 = EmitWrappedReadCallTrampoline<&A32::UserCallbacks::MemoryRead64>(code, conf.callbacks);
++    prelude_info.scalar_read_memory_8 = EmitWrappedReadCallTrampoline<&A32::UserCallbacks::MemoryRead8>(code, conf.callbacks, nullptr, true);
++    prelude_info.scalar_read_memory_16 = EmitWrappedReadCallTrampoline<&A32::UserCallbacks::MemoryRead16>(code, conf.callbacks, nullptr, true);
++    prelude_info.scalar_read_memory_32 = conf.enable_cycle_counting
++        ? EmitWrappedReadCallTrampoline<&A32::UserCallbacks::MemoryRead32Timed, true>(code, conf.callbacks, conf.timed_read32_cache, true)
++        : EmitWrappedReadCallTrampoline<&A32::UserCallbacks::MemoryRead32>(code, conf.callbacks, nullptr, true);
++    prelude_info.scalar_read_memory_64 = EmitWrappedReadCallTrampoline<&A32::UserCallbacks::MemoryRead64>(code, conf.callbacks, nullptr, true);
+     prelude_info.exclusive_read_memory_8 = EmitExclusiveReadCallTrampoline<&A32::UserCallbacks::MemoryRead8, u8>(code, conf);
+     prelude_info.exclusive_read_memory_16 = EmitExclusiveReadCallTrampoline<&A32::UserCallbacks::MemoryRead16, u16>(code, conf);
+     prelude_info.exclusive_read_memory_32 = EmitExclusiveReadCallTrampoline<&A32::UserCallbacks::MemoryRead32, u32>(code, conf);
+@@ -373,6 +379,10 @@ void A32AddressSpace::EmitPrelude() {
+     prelude_info.wrapped_write_memory_16 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite16>(code, conf.callbacks);
+     prelude_info.wrapped_write_memory_32 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite32>(code, conf.callbacks);
+     prelude_info.wrapped_write_memory_64 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite64>(code, conf.callbacks);
++    prelude_info.scalar_write_memory_8 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite8>(code, conf.callbacks, true);
++    prelude_info.scalar_write_memory_16 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite16>(code, conf.callbacks, true);
++    prelude_info.scalar_write_memory_32 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite32>(code, conf.callbacks, true);
++    prelude_info.scalar_write_memory_64 = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite64>(code, conf.callbacks, true);
+     prelude_info.exclusive_write_memory_8 = EmitExclusiveWriteCallTrampoline<&A32::UserCallbacks::MemoryWriteExclusive8, u8>(code, conf);
+     prelude_info.exclusive_write_memory_16 = EmitExclusiveWriteCallTrampoline<&A32::UserCallbacks::MemoryWriteExclusive16, u16>(code, conf);
+     prelude_info.exclusive_write_memory_32 = EmitExclusiveWriteCallTrampoline<&A32::UserCallbacks::MemoryWriteExclusive32, u32>(code, conf);
+diff --git a/src/dynarmic/backend/arm64/abi.h b/src/dynarmic/backend/arm64/abi.h
+index 609b06cd2..7359d50f1 100644
+--- a/src/dynarmic/backend/arm64/abi.h
++++ b/src/dynarmic/backend/arm64/abi.h
+@@ -72,6 +72,8 @@ constexpr RegisterList ToRegList(oaknut::Reg reg) {
+ constexpr RegisterList ABI_CALLEE_SAVE = 0x0000ff00'7ff80000;
+ constexpr RegisterList ABI_CALLER_SAVE = 0xffffffff'4000ffff;
+ 
++constexpr RegisterList ABI_CALLER_SAVE_GPRS = ABI_CALLER_SAVE & 0xffffffff;
++
+ void ABI_PushRegisters(oaknut::CodeGenerator& code, RegisterList rl, size_t stack_space);
+ void ABI_PopRegisters(oaknut::CodeGenerator& code, RegisterList rl, size_t stack_space);
+ 
+diff --git a/src/dynarmic/backend/arm64/address_space.cpp b/src/dynarmic/backend/arm64/address_space.cpp
+index 8022debd8..0a127792b 100644
+--- a/src/dynarmic/backend/arm64/address_space.cpp
++++ b/src/dynarmic/backend/arm64/address_space.cpp
+@@ -162,15 +162,27 @@ void AddressSpace::Link(const EmittedBlockInfo& block_info) {
+         case LinkTarget::ReadMemory128:
+             c.BL(prelude_info.read_memory_128);
+             break;
++        case LinkTarget::ScalarReadMemory8:
++            c.BL(prelude_info.scalar_read_memory_8);
++            break;
+         case LinkTarget::WrappedReadMemory8:
+             c.BL(prelude_info.wrapped_read_memory_8);
+             break;
++        case LinkTarget::ScalarReadMemory16:
++            c.BL(prelude_info.scalar_read_memory_16);
++            break;
+         case LinkTarget::WrappedReadMemory16:
+             c.BL(prelude_info.wrapped_read_memory_16);
+             break;
++        case LinkTarget::ScalarReadMemory32:
++            c.BL(prelude_info.scalar_read_memory_32);
++            break;
+         case LinkTarget::WrappedReadMemory32:
+             c.BL(prelude_info.wrapped_read_memory_32);
+             break;
++        case LinkTarget::ScalarReadMemory64:
++            c.BL(prelude_info.scalar_read_memory_64);
++            break;
+         case LinkTarget::WrappedReadMemory64:
+             c.BL(prelude_info.wrapped_read_memory_64);
+             break;
+@@ -207,15 +219,27 @@ void AddressSpace::Link(const EmittedBlockInfo& block_info) {
+         case LinkTarget::WriteMemory128:
+             c.BL(prelude_info.write_memory_128);
+             break;
++        case LinkTarget::ScalarWriteMemory8:
++            c.BL(prelude_info.scalar_write_memory_8);
++            break;
+         case LinkTarget::WrappedWriteMemory8:
+             c.BL(prelude_info.wrapped_write_memory_8);
+             break;
++        case LinkTarget::ScalarWriteMemory16:
++            c.BL(prelude_info.scalar_write_memory_16);
++            break;
+         case LinkTarget::WrappedWriteMemory16:
+             c.BL(prelude_info.wrapped_write_memory_16);
+             break;
++        case LinkTarget::ScalarWriteMemory32:
++            c.BL(prelude_info.scalar_write_memory_32);
++            break;
+         case LinkTarget::WrappedWriteMemory32:
+             c.BL(prelude_info.wrapped_write_memory_32);
+             break;
++        case LinkTarget::ScalarWriteMemory64:
++            c.BL(prelude_info.scalar_write_memory_64);
++            break;
+         case LinkTarget::WrappedWriteMemory64:
+             c.BL(prelude_info.wrapped_write_memory_64);
+             break;
+diff --git a/src/dynarmic/backend/arm64/address_space.h b/src/dynarmic/backend/arm64/address_space.h
+index 8fa9f87cd..33f6a3d72 100644
+--- a/src/dynarmic/backend/arm64/address_space.h
++++ b/src/dynarmic/backend/arm64/address_space.h
+@@ -119,9 +119,13 @@ protected:
+         void* read_memory_64;
+         void* read_memory_128;
+         void* wrapped_read_memory_8;
++        void* scalar_read_memory_8 = nullptr;
+         void* wrapped_read_memory_16;
++        void* scalar_read_memory_16 = nullptr;
+         void* wrapped_read_memory_32;
++        void* scalar_read_memory_32 = nullptr;
+         void* wrapped_read_memory_64;
++        void* scalar_read_memory_64 = nullptr;
+         void* wrapped_read_memory_128;
+         void* exclusive_read_memory_8;
+         void* exclusive_read_memory_16;
+@@ -134,9 +138,13 @@ protected:
+         void* write_memory_64;
+         void* write_memory_128;
+         void* wrapped_write_memory_8;
++        void* scalar_write_memory_8 = nullptr;
+         void* wrapped_write_memory_16;
++        void* scalar_write_memory_16 = nullptr;
+         void* wrapped_write_memory_32;
++        void* scalar_write_memory_32 = nullptr;
+         void* wrapped_write_memory_64;
++        void* scalar_write_memory_64 = nullptr;
+         void* wrapped_write_memory_128;
+         void* observed_write_memory;
+         void* exclusive_write_memory_8;
+diff --git a/src/dynarmic/backend/arm64/emit_arm64.h b/src/dynarmic/backend/arm64/emit_arm64.h
+index 565634a7b..2ae6b1b88 100644
+--- a/src/dynarmic/backend/arm64/emit_arm64.h
++++ b/src/dynarmic/backend/arm64/emit_arm64.h
+@@ -51,9 +51,13 @@ enum class LinkTarget {
+     ReadMemory64,
+     ReadMemory128,
+     WrappedReadMemory8,
++    ScalarReadMemory8,
+     WrappedReadMemory16,
++    ScalarReadMemory16,
+     WrappedReadMemory32,
++    ScalarReadMemory32,
+     WrappedReadMemory64,
++    ScalarReadMemory64,
+     WrappedReadMemory128,
+     ExclusiveReadMemory8,
+     ExclusiveReadMemory16,
+@@ -66,9 +70,13 @@ enum class LinkTarget {
+     WriteMemory64,
+     WriteMemory128,
+     WrappedWriteMemory8,
++    ScalarWriteMemory8,
+     WrappedWriteMemory16,
++    ScalarWriteMemory16,
+     WrappedWriteMemory32,
++    ScalarWriteMemory32,
+     WrappedWriteMemory64,
++    ScalarWriteMemory64,
+     WrappedWriteMemory128,
+     ObservedWriteMemory,
+     ExclusiveWriteMemory8,
+diff --git a/src/dynarmic/backend/arm64/emit_arm64_memory.cpp b/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
+index ed5e2838a..380db6806 100644
+--- a/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
++++ b/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
+@@ -66,32 +66,32 @@ LinkTarget WriteMemoryLinkTarget(size_t bitsize) {
+     UNREACHABLE();
+ }
+ 
+-LinkTarget WrappedReadMemoryLinkTarget(size_t bitsize) {
++LinkTarget WrappedReadMemoryLinkTarget(size_t bitsize, bool scalar) {
+     switch (bitsize) {
+     case 8:
+-        return LinkTarget::WrappedReadMemory8;
++        return scalar ? LinkTarget::ScalarReadMemory8 : LinkTarget::WrappedReadMemory8;
+     case 16:
+-        return LinkTarget::WrappedReadMemory16;
++        return scalar ? LinkTarget::ScalarReadMemory16 : LinkTarget::WrappedReadMemory16;
+     case 32:
+-        return LinkTarget::WrappedReadMemory32;
++        return scalar ? LinkTarget::ScalarReadMemory32 : LinkTarget::WrappedReadMemory32;
+     case 64:
+-        return LinkTarget::WrappedReadMemory64;
++        return scalar ? LinkTarget::ScalarReadMemory64 : LinkTarget::WrappedReadMemory64;
+     case 128:
+         return LinkTarget::WrappedReadMemory128;
+     }
+     UNREACHABLE();
+ }
+ 
+-LinkTarget WrappedWriteMemoryLinkTarget(size_t bitsize) {
++LinkTarget WrappedWriteMemoryLinkTarget(size_t bitsize, bool scalar) {
+     switch (bitsize) {
+     case 8:
+-        return LinkTarget::WrappedWriteMemory8;
++        return scalar ? LinkTarget::ScalarWriteMemory8 : LinkTarget::WrappedWriteMemory8;
+     case 16:
+-        return LinkTarget::WrappedWriteMemory16;
++        return scalar ? LinkTarget::ScalarWriteMemory16 : LinkTarget::WrappedWriteMemory16;
+     case 32:
+-        return LinkTarget::WrappedWriteMemory32;
++        return scalar ? LinkTarget::ScalarWriteMemory32 : LinkTarget::WrappedWriteMemory32;
+     case 64:
+-        return LinkTarget::WrappedWriteMemory64;
++        return scalar ? LinkTarget::ScalarWriteMemory64 : LinkTarget::WrappedWriteMemory64;
+     case 128:
+         return LinkTarget::WrappedWriteMemory128;
+     }
+@@ -535,7 +535,9 @@ void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx
+         EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered);
+     }
+ 
+-    ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end] {
++    // Capture liveness now. Deferred emission runs after register allocation.
++    const bool scalar = ctx.conf.timed_a32_memory && !ordered && bitsize <= 64 && !ctx.reg_alloc.HasLiveVectors();
++    ctx.deferred_emits.emplace_back([&code, &ctx, inst, scalar, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end] {
+         code.l(*fallback);
+         EmitRecordAccessPosition(code, ctx, inst);
+         code.MOV(Xscratch0, Xaddr);
+@@ -545,7 +547,7 @@ void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx
+                 code.MOV(Xscratch1, prefix);
+             }
+         }
+-        EmitRelocation(code, ctx, WrappedReadMemoryLinkTarget(bitsize));
++        EmitRelocation(code, ctx, WrappedReadMemoryLinkTarget(bitsize, scalar));
+         if (ordered) {
+             code.DMB(oaknut::BarrierOp::ISH);
+         }
+@@ -619,7 +621,9 @@ void InlinePageTableEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ct
+         });
+     }
+ 
+-    ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end] {
++    // Capture liveness now. Deferred emission runs after register allocation.
++    const bool scalar = ctx.conf.timed_a32_memory && !ordered && bitsize <= 64 && !ctx.reg_alloc.HasLiveVectors();
++    ctx.deferred_emits.emplace_back([&code, &ctx, inst, scalar, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end] {
+         code.l(*fallback);
+         EmitRecordAccessPosition(code, ctx, inst);
+         if constexpr (bitsize == 128) {
+@@ -632,7 +636,7 @@ void InlinePageTableEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ct
+         if (ordered) {
+             code.DMB(oaknut::BarrierOp::ISH);
+         }
+-        EmitRelocation(code, ctx, WrappedWriteMemoryLinkTarget(bitsize));
++        EmitRelocation(code, ctx, WrappedWriteMemoryLinkTarget(bitsize, scalar));
+         if (ordered) {
+             code.DMB(oaknut::BarrierOp::ISH);
+         }
+@@ -699,7 +703,9 @@ void FastmemEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::In
+     const auto [Xbase, Xoffset] = FastmemEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback);
+     const auto fastmem_location = EmitMemoryLdr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered, ShouldExt32(ctx));
+ 
+-    ctx.deferred_emits.emplace_back([&code, &ctx, inst, marker, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end, fastmem_location] {
++    // Capture liveness now. Deferred emission runs after register allocation.
++    const bool scalar = ctx.conf.timed_a32_memory && !ordered && bitsize <= 64 && !ctx.reg_alloc.HasLiveVectors();
++    ctx.deferred_emits.emplace_back([&code, &ctx, inst, scalar, marker, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end, fastmem_location] {
+         ctx.ebi.fastmem_patch_info.emplace(
+             fastmem_location - ctx.ebi.entry_point,
+             FastmemPatchInfo{
+@@ -719,7 +725,7 @@ void FastmemEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::In
+                 code.MOV(Xscratch1, prefix);
+             }
+         }
+-        EmitRelocation(code, ctx, WrappedReadMemoryLinkTarget(bitsize));
++        EmitRelocation(code, ctx, WrappedReadMemoryLinkTarget(bitsize, scalar));
+         if (ordered) {
+             code.DMB(oaknut::BarrierOp::ISH);
+         }
+@@ -763,7 +769,9 @@ void FastmemEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::I
+     const auto [Xbase, Xoffset] = FastmemEmitVAddrLookup<bitsize>(code, ctx, Xaddr, fallback);
+     const auto fastmem_location = EmitMemoryStr<bitsize>(code, Rvalue->index(), Xbase, Xoffset, ordered, ShouldExt32(ctx));
+ 
+-    ctx.deferred_emits.emplace_back([&code, &ctx, inst, marker, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end, fastmem_location] {
++    // Capture liveness now. Deferred emission runs after register allocation.
++    const bool scalar = ctx.conf.timed_a32_memory && !ordered && bitsize <= 64 && !ctx.reg_alloc.HasLiveVectors();
++    ctx.deferred_emits.emplace_back([&code, &ctx, inst, scalar, marker, Xaddr = *Xaddr, Rvalue = *Rvalue, ordered, fallback, end, fastmem_location] {
+         ctx.ebi.fastmem_patch_info.emplace(
+             fastmem_location - ctx.ebi.entry_point,
+             FastmemPatchInfo{
+@@ -786,7 +794,7 @@ void FastmemEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::I
+         if (ordered) {
+             code.DMB(oaknut::BarrierOp::ISH);
+         }
+-        EmitRelocation(code, ctx, WrappedWriteMemoryLinkTarget(bitsize));
++        EmitRelocation(code, ctx, WrappedWriteMemoryLinkTarget(bitsize, scalar));
+         if (ordered) {
+             code.DMB(oaknut::BarrierOp::ISH);
+         }
+diff --git a/src/dynarmic/backend/arm64/reg_alloc.cpp b/src/dynarmic/backend/arm64/reg_alloc.cpp
+index cbf4e262e..eefedea25 100644
+--- a/src/dynarmic/backend/arm64/reg_alloc.cpp
++++ b/src/dynarmic/backend/arm64/reg_alloc.cpp
+@@ -505,6 +505,15 @@ void RegAlloc::ReadWriteFlags(Argument& read, IR::Inst* write) {
+     }
+ }
+ 
++bool RegAlloc::HasLiveVectors() const {
++    for (const auto& reg : fprs) {
++        if (!reg.IsCompletelyEmpty()) {
++            return true;
++        }
++    }
++    return false;
++}
++
+ void RegAlloc::SpillFlags() {
+     ASSERT(!flags.locked && !flags.realized);
+     if (flags.values.empty()) {
+diff --git a/src/dynarmic/backend/arm64/reg_alloc.h b/src/dynarmic/backend/arm64/reg_alloc.h
+index 522455ff0..15012f4f0 100644
+--- a/src/dynarmic/backend/arm64/reg_alloc.h
++++ b/src/dynarmic/backend/arm64/reg_alloc.h
+@@ -280,6 +280,7 @@ public:
+     void DefineAsRegister(IR::Inst* inst, oaknut::Reg reg);
+ 
+     void ReadWriteFlags(Argument& read, IR::Inst* write);
++    bool HasLiveVectors() const;
+     void SpillFlags();
+     void SpillAll();
+ 
