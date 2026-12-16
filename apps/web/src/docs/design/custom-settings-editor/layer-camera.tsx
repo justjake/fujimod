@@ -930,9 +930,9 @@ export function LayerCamera(props: { example?: LayerExample }) {
                 {
                   ...action(
                     'current-' + l,
-                    camera.code(l) + ' ' + camera.active(l).name,
+                    'LAYER ' + (l + 1) + ' ' + camera.name(l),
                     () => openRecipe(camera.active(l), { l, j: camera.layers[l].active }),
-                    camera.name(l),
+                    camera.active(l).name + (camera.active(l).draft.size ? ' •' : ''),
                   ),
                   color: camera.color(l),
                 },
