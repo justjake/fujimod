@@ -1,0 +1,188 @@
+{
+  "$schema": "https://fujimod.com/schemas/restart.generated.schema.json",
+  "schema": 3,
+  "id": "xs10-311-restart",
+  "firmware_id": "xs10-311",
+  "product": "X-S10",
+  "internal_version": "1.90",
+  "code_alias": 0,
+  "code_checks": [
+    {
+      "name": "sender",
+      "address": 35231580,
+      "size": 236,
+      "sha256": "2bbe51bd31111bba38e298c374603304eaa7ee925cfa56a6e9589857b741de7e"
+    },
+    {
+      "name": "queue_sender",
+      "address": 35229396,
+      "size": 64,
+      "sha256": "9e75606aa98316ace0b93c82246c836a7cde1067600b5b36e7c2390ed02205c5"
+    },
+    {
+      "name": "clock_reader",
+      "address": 18886196,
+      "size": 56,
+      "sha256": "588e1fa1dc674fb657f217c3f553ebb33f0294febf8977fca24547fadc764d74"
+    },
+    {
+      "name": "register_reader",
+      "address": 18879808,
+      "size": 192,
+      "sha256": "eb50e3aea0480577cfab3cdb1bcbd2bd3abc0c491c839e69340ed6527f224cd8"
+    },
+    {
+      "name": "bulk_poll",
+      "address": 34920736,
+      "size": 252,
+      "sha256": "7d04f331f684099a1d8a8b034eb079a36ad9502db51513c8dc3ac2fb0af704e5"
+    },
+    {
+      "name": "bulk_e1",
+      "address": 34923652,
+      "size": 196,
+      "sha256": "69e98e98fbe0434e1ead0a34fb99fd9dfeb0fa1f32e8a2df05f4fd4bbd870395"
+    },
+    {
+      "name": "bulk_query",
+      "address": 34926988,
+      "size": 144,
+      "sha256": "7ea23e7dc6243ad317fc96859e1ae7de855a9235cf78d6081de762d8dfb6b87e"
+    },
+    {
+      "name": "bulk_forward",
+      "address": 34936700,
+      "size": 40,
+      "sha256": "565a603a688d860d3747bdce69dc25a11f5c4be91b56c3a28478866e2099ecb7"
+    },
+    {
+      "name": "bulk_source",
+      "address": 35284176,
+      "size": 40,
+      "sha256": "daae8f4a90feb37d6aff1c629034c479d3fd3d2850d78d6f89cf99ffdbe80441"
+    },
+    {
+      "name": "bulk_be32",
+      "address": 34921716,
+      "size": 52,
+      "sha256": "82d680da35e199be8abad7f4180a111dd128fc64e91c6153a3b040da5bff664d"
+    },
+    {
+      "name": "bulk_selector_0",
+      "address": 35335400,
+      "size": 620,
+      "sha256": "7d583493e7749f3d2f53575def2163dd5bc4b8003570b7a24726c58d3b433803"
+    },
+    {
+      "name": "bulk_opcode_compare",
+      "address": 34928288,
+      "size": 16,
+      "sha256": "f52d8aa121164b6c5ba2e55a666c3570de9f476c6c30cada02d4e09e9294aa99"
+    },
+    {
+      "name": "bulk_opcode_case",
+      "address": 34928464,
+      "size": 20,
+      "sha256": "15127c8b1e88d4866e7495bf716f69cecfd25e229b170525b9b1b2033198ce91"
+    },
+    {
+      "name": "restart_query_tag_u32",
+      "address": 34921768,
+      "size": 52,
+      "sha256": "fd8d195a69e3ab7f1ea4fb72ba93c30a87131e866fa973f2fd509d0b05c87a1c"
+    },
+    {
+      "name": "restart_query_full_forward",
+      "address": 34936700,
+      "size": 144,
+      "sha256": "b3d23d25f4bda617ab8dc189da0bb01eb449099bbe608554f83a9ca3c95326bb"
+    }
+  ],
+  "mechanism": {
+    "kind": "xp4-wake-deadline",
+    "transport": {
+      "kind": "borrowed_query",
+      "callback_table": 52942636,
+      "callback_offset": 12,
+      "stock_callback": 35335400,
+      "output_fields": 54137920,
+      "output_bytes": 8,
+      "tag_decoder": 34921768,
+      "forward": 34936700,
+      "command": 60
+    },
+    "sender": 35231580,
+    "request": 134,
+    "request_offset": 0,
+    "deadline_offset": 4,
+    "parameter_bytes": 12,
+    "deadline": {
+      "payload_offset": 8,
+      "unit": "epoch-seconds"
+    },
+    "queue": {
+      "id": 2,
+      "sender": 35229396,
+      "enqueue": 19554436,
+      "payload_bytes": 16,
+      "parameters": {
+        "0": 0,
+        "8": 4,
+        "12": 8
+      },
+      "uninitialized_payload_offsets": [
+        4
+      ]
+    },
+    "request_conversion": {
+      "source": 281,
+      "target": 134
+    },
+    "configuration_override": {
+      "enable_key": 949,
+      "delay_keys": [
+        946,
+        947,
+        948
+      ]
+    },
+    "clock": {
+      "reader": 18886196,
+      "writer": null,
+      "register_reader": 18879808,
+      "register_writer": null,
+      "transaction": null,
+      "bank_pointer": 24859840,
+      "registers": {
+        "control": null,
+        "low": 34,
+        "high": 35
+      },
+      "read_order": [
+        34,
+        35
+      ],
+      "start_value": null,
+      "stop_value": null,
+      "absent_reason": "No checked counter writer or control register has been located.",
+      "live_reader": 18879592
+    },
+    "ui": {
+      "mode_address": 29472648,
+      "mode_size": 1,
+      "rec_mode": 3,
+      "pending_mode_address": 29472651,
+      "menu_active_address": 28170512
+    },
+    "power_off": null,
+    "parameter_storage": {
+      "address": 54137920,
+      "bytes": 12
+    },
+    "runtime_qualified": false,
+    "request_token": {
+      "offset": 8,
+      "value": 16908289
+    }
+  }
+}
