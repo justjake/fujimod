@@ -69,7 +69,12 @@ fn upcase_table() -> Vec<u8> {
     table
 }
 
-fn entry_set(name: &str, first_cluster: u32, data_length: u64, attributes: u16) -> Result<Vec<u8>, String> {
+fn entry_set(
+    name: &str,
+    first_cluster: u32,
+    data_length: u64,
+    attributes: u16,
+) -> Result<Vec<u8>, String> {
     let utf16: Vec<u16> = name.encode_utf16().collect();
     let char_count = utf16.len();
     if char_count == 0 || char_count > 255 {
@@ -259,10 +264,24 @@ pub(super) fn format<T: AsRef<[u8]>>(
 
     let mut fat = BTreeMap::from([(0u32, 0xfffffff8u32), (1u32, u32::MAX)]);
     for c in 2..upcase_cluster {
-        fat.insert(c, if c + 1 < upcase_cluster { c + 1 } else { u32::MAX });
+        fat.insert(
+            c,
+            if c + 1 < upcase_cluster {
+                c + 1
+            } else {
+                u32::MAX
+            },
+        );
     }
     for c in upcase_cluster..root_cluster {
-        fat.insert(c, if c + 1 < root_cluster { c + 1 } else { u32::MAX });
+        fat.insert(
+            c,
+            if c + 1 < root_cluster {
+                c + 1
+            } else {
+                u32::MAX
+            },
+        );
     }
     fat.insert(root_cluster, u32::MAX);
 
@@ -368,10 +387,7 @@ pub(super) fn format<T: AsRef<[u8]>>(
     for c in 0..allocated_clusters as usize {
         bitmap[c / 8] |= 1 << (c % 8);
     }
-    card.write_bytes(
-        (start + heap_offset) as u64 * SECTOR_BYTES as u64,
-        &bitmap,
-    )?;
+    card.write_bytes((start + heap_offset) as u64 * SECTOR_BYTES as u64, &bitmap)?;
     card.write_bytes(
         (start + heap_offset + (upcase_cluster - 2) * spc) as u64 * SECTOR_BYTES as u64,
         &upcase,
@@ -404,7 +420,11 @@ pub(super) fn format<T: AsRef<[u8]>>(
     Ok(())
 }
 
-pub(super) fn parse_boot(card: &Card, start: u32, count: u32) -> Result<(u32, u32, u32, u32, u32, u32), String> {
+pub(super) fn parse_boot(
+    card: &Card,
+    start: u32,
+    count: u32,
+) -> Result<(u32, u32, u32, u32, u32, u32), String> {
     let boot = card.sector(start)?;
     if boot[510..] != [0x55, 0xaa] || &boot[3..11] != b"EXFAT   " {
         return err("Unsupported exFAT boot sector");
