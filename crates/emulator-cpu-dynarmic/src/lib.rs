@@ -627,6 +627,10 @@ struct CoreShared {
     observed_backings: RefCell<Vec<BackingObserver>>,
     has_observed_backings: Cell<bool>,
 
+    // Keep one hot flat translation per access kind. A device access
+    // cannot displace the RAM page used by the surrounding instructions.
+    recent_ram: [Cell<Option<NativePage>>; 3],
+    recent_device: [Cell<Option<NativePage>>; 2],
     native_pages: [[Cell<Option<NativePage>>; NATIVE_PAGES_PER_ACCESS]; 3],
     native_sections: [[Cell<Option<NativeSection>>; NATIVE_SECTIONS_PER_ACCESS]; 3],
     fault: RefCell<Option<ExecutionError>>,
@@ -2164,6 +2168,25 @@ impl CoreShared {
             Access::Write => 1,
             Access::Fetch => 2,
         };
+        // Descriptor-backed entries must still validate both live words.
+        // An identity mapping can reuse its translation until the generation
+        // changes. Always recheck mapping bounds and access permissions.
+        let ram = &self.recent_ram[group];
+        if let Some(cached) = ram.get()
+            && cached.page == page
+            && cached.generation == generation
+            && let Some(prepared) = cached.prepare(offset, len, access)
+        {
+            return Some((cached, prepared));
+        }
+        let device = self.recent_device.get(group);
+        if let Some(cached) = device.and_then(Cell::get)
+            && cached.page == page
+            && cached.generation == generation
+            && let Some(prepared) = cached.prepare(offset, len, access)
+        {
+            return Some((cached, prepared));
+        }
         // Fold page-number bits so equal offsets in distant regions can coexist.
         let index = (page ^ (page >> 4) ^ (page >> 8)) as usize & (NATIVE_PAGES_PER_ACCESS - 1);
         let slot = &self.native_pages[group][index];
@@ -2177,6 +2200,12 @@ impl CoreShared {
                 .all(|(pointer, value)| u32::from_le_bytes(self.load_ram_word(pointer)) == value)
             && let Some(prepared) = cached.prepare(offset, len, access)
         {
+            if cached.descriptors == [None; 2] {
+                match prepared {
+                    NativeAccess::Ram(..) => ram.set(Some(cached)),
+                    NativeAccess::Mmio(_) => device?.set(Some(cached)),
+                }
+            }
             return Some((cached, prepared));
         }
         let (physical, descriptors) =
@@ -2192,6 +2221,12 @@ impl CoreShared {
         };
         let prepared = cached.prepare(offset, len, access)?;
         slot.set(Some(cached));
+        if descriptors == [None; 2] {
+            match prepared {
+                NativeAccess::Ram(..) => ram.set(Some(cached)),
+                NativeAccess::Mmio(_) => device?.set(Some(cached)),
+            }
+        }
         Some((cached, prepared))
     }
 
@@ -3122,6 +3157,8 @@ impl Core {
             observed_backings: RefCell::new(Vec::new()),
             has_observed_backings: Cell::new(false),
 
+            recent_ram: std::array::from_fn(|_| Cell::new(None)),
+            recent_device: std::array::from_fn(|_| Cell::new(None)),
             native_pages: std::array::from_fn(|_| std::array::from_fn(|_| Cell::new(None))),
             native_sections: std::array::from_fn(|_| std::array::from_fn(|_| Cell::new(None))),
             fault: RefCell::new(None),
@@ -9081,8 +9118,15 @@ mod tests {
             )
             .unwrap();
         }
+        let access = |address| cpu.shared.native_access(address, 4, Access::Read);
+        assert!(matches!(access(0x1000), Some(NativeAccess::Ram(..))));
+        assert!(matches!(access(0x11000), Some(NativeAccess::Mmio(..))));
+        assert_eq!(cpu.shared.recent_ram[0].get().unwrap().page, 1);
+        assert_eq!(cpu.shared.recent_device[0].get().unwrap().page, 0x11);
+        assert!(access(0x11fff).is_none());
         assert!(cpu.unmap(0x11800, 0x800).is_err());
         cpu.unmap(0x11000, 0x1000).unwrap();
+        assert!(access(0x11000).is_none());
         let mut byte = [0];
         assert!(cpu.read_memory(0x11000, &mut byte).is_err());
         for (address, page) in [(0x10000u64, 0u8), (0x12000, 2), (0x13ffc, 3)] {
@@ -9090,6 +9134,12 @@ mod tests {
             assert_eq!(byte[0], page, "{address:#x}");
         }
         cpu.map_zeroed(0x11000, 0x1000, 3).unwrap();
+        assert!(matches!(access(0x11000), Some(NativeAccess::Ram(..))));
+        assert!(
+            cpu.shared
+                .native_access(0x11000, 4, Access::Fetch)
+                .is_none()
+        );
         // ldr r0, [r1]; ldr r2, [r3]: the guest sees the device offset too.
         cpu.write_memory(0x1000, &0xe591_0000u32.to_le_bytes())
             .unwrap();
