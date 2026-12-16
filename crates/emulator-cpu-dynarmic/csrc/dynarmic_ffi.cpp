@@ -557,10 +557,6 @@ inline std::uint8_t* UserCallbacksImpl::ram_write_ptr(VAddr vaddr, size_t size) 
     return reinterpret_cast<std::uint8_t*>(entry) + vaddr;
 }
 
-extern "C" void fujimod_dynarmic_guard_transfer(std::uint64_t ctx, std::uint64_t word, std::uint64_t base) {
-    UserCallbacksImpl::GuardTransfer(ctx, word, base);
-}
-
 extern "C" void fujimod_dynarmic_exclusive(std::uint64_t ctx, std::uint64_t word_and_orig_rd, std::uint64_t rt_and_addr) {
     UserCallbacksImpl::ExecuteExclusive(ctx, word_and_orig_rd, rt_and_addr);
 }
@@ -869,7 +865,7 @@ bool UserCallbacksImpl::PreCodeReadHook(bool thumb, VAddr pc, IREmitter& ir) {
     }
     if (kind == 3) {
         const auto reg = static_cast<Reg>((*word >> 16) & 15);
-        ir.CallHostFunction(&fujimod_dynarmic_guard_transfer,
+        ir.CallHostFunction(&UserCallbacksImpl::GuardTransfer,
             ir.Imm64(reinterpret_cast<uintptr_t>(this)), ir.Imm64(*word),
             ir.ZeroExtendWordToLong(ir.GetRegister(reg)));
     }
@@ -986,6 +982,7 @@ DynarmicInstance* dynarmic_create(const DynarmicCallbacks* callbacks, bool thumb
     conf.global_monitor = &inst->monitor;
     conf.arch_version = ArchVersion::v7;
     conf.thumb_only = thumb_only;
+    conf.transfer_guard = &UserCallbacksImpl::GuardTransfer;
     conf.always_little_endian = thumb_only;
     // x64 can address an adjacent store table with a displacement. Arm64
     // can test the tag directly. Thumb code watches need per-word checks.
