@@ -558,8 +558,16 @@ pub enum ClockMode {
 }
 #[derive(Clone, Copy, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct TimingProfile {
+    /// Measured output callback period in virtual clock ticks.
+    pub frame_ticks: u64,
+}
+
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Options {
     pub mode: ClockMode,
+    pub timing: Option<TimingProfile>,
     pub frame_ticks: Option<u64>,
     pub stop_ticks: u64,
     /// Connect the external output-hold wire, which withholds frame-boundary
@@ -606,7 +614,10 @@ impl TimingHost for Connected<'_, '_> {
     }
 }
 impl DisplayTiming {
-    pub fn new(options: Options, wiring: Wiring) -> std::result::Result<Self, String> {
+    pub fn new(mut options: Options, wiring: Wiring) -> std::result::Result<Self, String> {
+        if let Some(profile) = options.timing {
+            options.frame_ticks = Some(profile.frame_ticks);
+        }
         if options.stop_ticks == 0
             || options.stop_ticks > i64::MAX as u64
             || options
@@ -934,6 +945,9 @@ mod native_tests {
         exr2::{clock, irq},
     };
     fn fixture() -> (DisplayTiming, clock::Clocks, TestHost) {
+        with_period(None)
+    }
+    fn with_period(period: Option<u64>) -> (DisplayTiming, clock::Clocks, TestHost) {
         let mut host = TestHost::new();
         let clock = clock::Clocks::new(
             clock::Options {
@@ -962,6 +976,7 @@ mod native_tests {
         let timing = DisplayTiming::new(
             Options {
                 mode: ClockMode::ConfiguredClocked,
+                timing: period.map(|frame_ticks| TimingProfile { frame_ticks }),
                 frame_ticks: Some(12),
                 stop_ticks: 2,
                 output_hold: false,
@@ -976,6 +991,17 @@ mod native_tests {
         .unwrap();
         (timing, clock, host)
     }
+    #[test]
+    fn measured_period_overrides_recipe_and_pins_checkpoints() {
+        let (mut baseline, _, _) = fixture();
+        let (mut measured, _, _) = with_period(Some(19));
+        assert_eq!(baseline.state.frame_period_ticks, Some(12));
+        assert_eq!(measured.state.frame_period_ticks, Some(19));
+        assert!(baseline.restore(&measured.save()).is_err());
+        assert!(measured.restore(&baseline.save()).is_err());
+        assert!(serde_json::from_str::<TimingProfile>(r#"{"frame_ticks":19,"extra":0}"#).is_err());
+    }
+
     #[test]
     fn frame_count_and_publication_generation_match_saved_changes() {
         let (mut timing, _, mut host) = fixture();
@@ -1083,6 +1109,7 @@ mod native_tests {
             DisplayTiming::new(
                 Options {
                     mode: ClockMode::External,
+                    timing: None,
                     frame_ticks: None,
                     stop_ticks: 2,
                     output_hold: false,
