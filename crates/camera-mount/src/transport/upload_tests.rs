@@ -255,3 +255,31 @@ fn setup_with_configuration_effects_is_skipped_when_its_ram_only_precondition_is
         "no pointer or configuration writes and no E0"
     );
 }
+
+#[test]
+fn upload_checks_and_destination_discovery_cost_two_waits_even_on_fallback() {
+    block_on(async {
+        let mut upload = upload();
+        let mut steps = Vec::new();
+        for i in 0..8 {
+            let mut check = upload.code_checks[0].clone();
+            check.address += i * 1024;
+            steps.extend(read(check.address as u32, b"code"));
+            if i > 0 {
+                upload.code_checks.push(check);
+            }
+        }
+        steps.extend(read(upload.pointer, &0x8000u32.to_le_bytes()));
+        steps.extend(read(upload.capacity_address, &0u32.to_le_bytes()));
+        let (mut session, script) = session(steps);
+        let before = session.round_trips();
+        let mut io = Transport::new(None, limits(), &session, Some(&upload));
+        assert!(
+            !io.write_owned(&mut session, 0x4000, &[1; 120], 128)
+                .await
+                .unwrap()
+        );
+        assert_eq!(session.round_trips() - before, 2);
+        assert_eq!(script.remaining(), 0);
+    });
+}

@@ -11,7 +11,12 @@ use fujimod_usb::{
             memory::{Address, DebugMemoryLimits, MemoryRange},
         },
     },
-    operations::{borrowed::BorrowedQueries, card::QueryTrigger, memory},
+    operations::{
+        borrowed::BorrowedQueries,
+        card::QueryTrigger,
+        checks::{Sha256Check, sha256_bytes, verify_sha256},
+        memory,
+    },
 };
 use std::num::NonZeroU32;
 
@@ -200,6 +205,39 @@ impl Query {
     }
 }
 
+// Without bulk I/O, disjoint ranges can share one proxy request.
+async fn verify_ranges(
+    session: &mut Session,
+    limits: DebugMemoryLimits,
+    checks: &[Sha256Check],
+) -> Result<()> {
+    let ranges = checks.iter().map(|check| check.range).collect::<Vec<_>>();
+    let bytes = memory::read_ranges(session, &ranges, limits).await?;
+    for (check, raw) in checks.iter().zip(bytes) {
+        if sha256_bytes(&raw) != check.expected {
+            return Err(Error::Card(format!(
+                "Code differs at {:#x}",
+                check.range.address().0
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn stock_checks(facts: &QueryService) -> Result<Vec<Sha256Check>> {
+    facts
+        .checks
+        .iter()
+        .map(|check| {
+            Sha256Check::from_hex(
+                (check.address as u32) | ALIAS,
+                check.size.try_into().map_err(|_| Error::InvalidLength)?,
+                &check.sha256,
+            )
+        })
+        .collect()
+}
+
 pub(crate) struct Service {
     raw: u32,
     pub base: u32,
@@ -242,19 +280,7 @@ impl Service {
         limits: DebugMemoryLimits,
         io: Option<&mut dyn fujimod_usb::operations::card::BufferIo>,
     ) -> Result<()> {
-        use fujimod_usb::operations::checks::{Sha256Check, sha256_bytes, verify_sha256};
-        let mut checks = self
-            .facts
-            .checks
-            .iter()
-            .map(|c| {
-                Sha256Check::from_hex(
-                    (c.address as u32) | ALIAS,
-                    c.size.try_into().map_err(|_| Error::InvalidLength)?,
-                    &c.sha256,
-                )
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let mut checks = stock_checks(&self.facts)?;
         checks.push(Sha256Check {
             range: MemoryRange::new(
                 Address(self.base | ALIAS),
@@ -262,6 +288,9 @@ impl Service {
             )?,
             expected: sha256_bytes(&IMAGE[..IMAGE.len() - 4]),
         });
+        if io.is_none() {
+            return verify_ranges(session, limits, &checks).await;
+        }
         verify_sha256(session, limits, &checks, io).await
     }
     pub async fn install(
@@ -290,19 +319,10 @@ impl Service {
             bulk.code_alias == u64::from(ALIAS),
             "Owned service alias differs",
         )?;
-        for check in &facts.checks {
-            let raw = read(
-                session,
-                limits,
-                (check.address as u32) | ALIAS,
-                check.size.try_into().map_err(|_| Error::InvalidLength)?,
-            )
-            .await?;
-            require(
-                format!("{:x}", sha2::Sha256::digest(&raw)) == check.sha256,
-                "Owned service stock code differs",
-            )?;
-        }
+        // Before installation there is no qualified bulk mapping. Pipeline
+        // the exact stock ranges even when they are far apart in memory.
+        let checks = stock_checks(facts)?;
+        verify_ranges(session, limits, &checks).await?;
         let table = word(&read(session, limits, callback_table as u32, 4).await?) & !ALIAS;
         let query = Query {
             slot: table + callback_offset as u32,
