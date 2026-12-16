@@ -1514,6 +1514,218 @@ fn catalog_lenses_load_and_invented_records_match_the_generator() {
     assert_eq!(seen, 6);
 }
 
+fn synthetic_page(seed: u8) -> Vec<u8> {
+    (0..IDENTIFICATION_BYTES)
+        .map(|i| seed.wrapping_add((i as u8).wrapping_mul(7)).wrapping_add(3))
+        .collect()
+}
+fn body_page_request(block: u16, page: &[u8], corrupt_checksum: bool) -> Vec<u8> {
+    assert_eq!(page.len(), IDENTIFICATION_BYTES);
+    let mut request = block.to_be_bytes().to_vec();
+    request.extend_from_slice(page);
+    let mut checksum = request
+        .iter()
+        .fold(0u8, |sum, byte| sum.wrapping_add(*byte));
+    if corrupt_checksum {
+        checksum = checksum.wrapping_add(1);
+    }
+    request.push(checksum);
+    request
+}
+/// Observed body transmit side of the closing transfer: the same page
+/// resent under `0xffff`, with the wrapping sum over header and page.
+/// (`0xff00` is the lens header for this transfer, not a body header.)
+fn body_closing_request(page: &[u8]) -> Vec<u8> {
+    body_page_request(0xffff, page, false)
+}
+fn body_write_reply(port: &mut Port, time: &mut u64) -> u16 {
+    let request = Packet::encode(0, family::BODY_IDENTIFICATION, false).0;
+    exchange(port, request, time).unwrap();
+    let reply = exchange(port, 0, time).unwrap();
+    assert_eq!(Packet(reply).family(), family::BODY_IDENTIFICATION);
+    Packet(reply).payload()
+}
+/// Inferred lens receive side for a write transfer: its header, then
+/// zeroes with the `0x5a` dummy in place of a checksum.
+fn expected_body_write_reply(header: u16) -> Vec<u8> {
+    let mut reply = header.to_be_bytes().to_vec();
+    reply.resize(IDENTIFICATION_BYTES + 2, 0);
+    reply.push(0x5a);
+    reply
+}
+fn finish_body_write(port: &mut Port, time: &mut u64, page: &[u8]) {
+    assert_eq!(
+        bytes(port, &body_closing_request(page), time),
+        expected_body_write_reply(0xff00)
+    );
+    assert_eq!(
+        port.save()["state"]["link"]["phase"],
+        serde_json::json!({"kind": "header"})
+    );
+}
+
+#[test]
+fn body_identification_write_stores_the_page_and_returns_to_the_header_phase() {
+    let mut port = started(&mut 0);
+    let mut time = 22 * MS;
+    let page = synthetic_page(0x40);
+    assert_eq!(body_write_reply(&mut port, &mut time), 0);
+    assert_eq!(
+        port.save()["state"]["link"]["phase"],
+        serde_json::json!({"kind": "bulk-write", "next": 0xffff, "stored": false})
+    );
+    let page_request = body_page_request(0, &page, false);
+    let first = bytes(&mut port, &page_request[..37], &mut time);
+    let saved = port.checkpoint().unwrap();
+    let mut restored = lens();
+    restored.restore_checkpoint(&saved).unwrap();
+    let mut other_time = time;
+    let suffix = bytes(&mut port, &page_request[37..], &mut time);
+    assert_eq!(
+        bytes(&mut restored, &page_request[37..], &mut other_time),
+        suffix
+    );
+    assert_eq!(restored.save(), port.save());
+    let mut reply = first;
+    reply.extend(suffix);
+    assert_eq!(reply, expected_body_write_reply(0xffff));
+    assert_eq!(port.body_identification(), Some(page.clone()));
+    assert_eq!(port.body_identification_writes(), 0);
+    assert_eq!(
+        port.save()["state"]["link"]["phase"],
+        serde_json::json!({"kind": "bulk-write", "next": 0xff00, "stored": true})
+    );
+    let before = port.save();
+    for bad in [
+        {
+            let mut value = before.clone();
+            value["state"]["link"]["phase"]["next"] = serde_json::json!(0);
+            value
+        },
+        {
+            let mut value = before.clone();
+            value["state"]["link"]["body_identification"] = serde_json::json!([1, 2]);
+            value
+        },
+    ] {
+        assert!(port.restore(&bad).is_err());
+        assert_eq!(port.save(), before);
+    }
+    finish_body_write(&mut port, &mut time, &page);
+    assert_eq!(port.body_identification_writes(), 1);
+    assert_eq!(port.body_identification(), Some(page));
+    assert_eq!(
+        request(&mut port, family::STATUS, 0, &mut time).unwrap(),
+        0x04c0
+    );
+    // An identification read still follows the write.
+    let identification = Packet::encode(0, family::IDENTIFICATION, false).0;
+    exchange(&mut port, identification, &mut time).unwrap();
+    assert_eq!(exchange(&mut port, 0, &mut time).unwrap(), identification);
+    let mut read = vec![0xff, 0xff];
+    read.extend([0; IDENTIFICATION_BYTES]);
+    read.push(0x5a);
+    let spec = Spec::preset("xf18-55").unwrap();
+    let out = bytes(&mut port, &read, &mut time);
+    assert_eq!(&out[..2], &[0, 0]);
+    assert_eq!(&out[2..130], spec.identification.as_slice());
+    let mut finish = vec![0xff, 0x00];
+    finish.extend([0; IDENTIFICATION_BYTES]);
+    finish.push(0x5a);
+    bytes(&mut port, &finish, &mut time);
+    assert_eq!(port.identification_reads(), 1);
+}
+
+#[test]
+fn malformed_body_identification_writes_are_refused_but_the_session_closes() {
+    for (block, corrupt) in [(0, true), (1, false)] {
+        let mut port = started(&mut 0);
+        let mut time = 22 * MS;
+        port.take_logs();
+        let page = synthetic_page(0x11);
+        assert_eq!(body_write_reply(&mut port, &mut time), 0);
+        assert_eq!(
+            bytes(
+                &mut port,
+                &body_page_request(block, &page, corrupt),
+                &mut time
+            ),
+            expected_body_write_reply(0xffff)
+        );
+        assert!(
+            port.take_logs()
+                .iter()
+                .any(|line| line.contains("body identification page refused")),
+            "block {block} corrupt {corrupt}"
+        );
+        finish_body_write(&mut port, &mut time, &page);
+        assert_eq!(port.body_identification(), None);
+        assert_eq!(port.body_identification_writes(), 0);
+        assert_eq!(
+            request(&mut port, family::STATUS, 0, &mut time).unwrap(),
+            0x04c0
+        );
+    }
+}
+
+#[test]
+fn body_identification_reply_keeps_the_declared_payload_and_undeclared_refuses() {
+    let page = synthetic_page(0x22);
+    let mut spec = Spec::preset("xf18-55").unwrap();
+    for reply in &mut spec.link.replies {
+        if reply.family == family::BODY_IDENTIFICATION {
+            reply.payload = 0x1234;
+        }
+    }
+    let port =
+        Port::with_timing(spec.clone(), timing(), ApertureStateLayout::DriveField, TPS).unwrap();
+    let mut time = 0;
+    let mut port = started_with(port, &mut time);
+    time = 22 * MS;
+    assert_eq!(body_write_reply(&mut port, &mut time), 0x1234);
+    assert_eq!(
+        bytes(&mut port, &body_page_request(0, &page, false), &mut time),
+        expected_body_write_reply(0xffff)
+    );
+    finish_body_write(&mut port, &mut time, &page);
+    assert_eq!(port.body_identification_writes(), 1);
+
+    let mut undeclared = spec;
+    undeclared
+        .link
+        .replies
+        .retain(|reply| reply.family != family::BODY_IDENTIFICATION);
+    let port = Port::with_timing(
+        undeclared.clone(),
+        timing(),
+        ApertureStateLayout::DriveField,
+        TPS,
+    )
+    .unwrap();
+    let mut time = 0;
+    let mut port = started_with(port, &mut time);
+    time = 22 * MS;
+    assert!(request(&mut port, family::BODY_IDENTIFICATION, 0, &mut time).is_err());
+
+    let discovery =
+        Port::with_timing(undeclared, timing(), ApertureStateLayout::DriveField, TPS).unwrap();
+    discovery.set_discovery(true);
+    let mut time = 0;
+    let mut discovery = started_with(discovery, &mut time);
+    time = 22 * MS;
+    assert_eq!(body_write_reply(&mut discovery, &mut time), 0);
+    assert_eq!(
+        bytes(
+            &mut discovery,
+            &body_page_request(0, &page, false),
+            &mut time
+        ),
+        expected_body_write_reply(0xffff)
+    );
+    finish_body_write(&mut discovery, &mut time, &page);
+    assert_eq!(discovery.body_identification_writes(), 1);
+}
+
 #[test]
 fn a_captured_lens_without_an_extended_record_refuses_family_96() {
     let directory =
