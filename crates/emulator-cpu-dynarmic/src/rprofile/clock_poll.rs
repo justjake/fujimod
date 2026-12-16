@@ -65,3 +65,6 @@ impl Core {
         Ok(true)
     }
 }
+
+#[cfg(test)]
+mod tests;
