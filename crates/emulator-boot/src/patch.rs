@@ -132,6 +132,19 @@ fn load(path: &Path, allowed: &[Range<u64>]) -> Result<Vec<Patch>, String> {
     Ok(patches)
 }
 
+/// Patches up to this long are printed byte for byte.
+const SHOWN_BYTES: usize = 32;
+
+/// `bytes` for a message: in full when short, else by length. A patch that
+/// fills a large region printed in full held the session for seconds.
+fn shown(bytes: &[u8]) -> String {
+    if bytes.len() <= SHOWN_BYTES {
+        format!("{bytes:02x?}")
+    } else {
+        format!("[{} bytes]", bytes.len())
+    }
+}
+
 impl Patch {
     /// Guest ticks after the run starts at which the patch applies.
     pub(crate) fn at_ticks(&self, ticks_per_second: u64) -> u64 {
@@ -146,16 +159,21 @@ impl Patch {
             .map_err(|e| format!("patch at {:#x}: {e}", self.address))?;
         if current != self.original {
             return Err(format!(
-                "patch at {:#x} expects {:02x?} but the guest holds {:02x?}",
-                self.address, self.original, current
+                "patch at {:#x} expects {} but the guest holds {}",
+                self.address,
+                shown(&self.original),
+                shown(&current)
             ));
         }
         memory
             .write(self.address, &self.patched)
             .map_err(|e| format!("patch at {:#x}: {e}", self.address))?;
         eprintln!(
-            "FUJIMOD patch: {:#x} {:02x?} -> {:02x?} at {now}: {}",
-            self.address, self.original, self.patched, self.reason
+            "FUJIMOD patch: {:#x} {} -> {} at {now}: {}",
+            self.address,
+            shown(&self.original),
+            shown(&self.patched),
+            self.reason
         );
         Ok(())
     }
@@ -165,6 +183,12 @@ impl Patch {
 mod tests {
     use super::*;
     const RANGES: [Range<u64>; 2] = [0..0x8000_0000, 0xfa20_0000..0xfa30_0000];
+
+    #[test]
+    fn a_long_patch_is_printed_by_length() {
+        assert_eq!(shown(&[0xf9, 0xd0]), "[f9, d0]");
+        assert_eq!(shown(&[0; 4096]), "[4096 bytes]");
+    }
 
     #[test]
     fn hex_strings_decode_and_odd_ones_are_refused() {
