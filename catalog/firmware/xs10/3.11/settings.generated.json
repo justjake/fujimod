@@ -1,0 +1,121 @@
+{
+  "$schema": "https://fujimod.com/schemas/settings.generated.schema.json",
+  "schema": 1,
+  "id": "xs10-311-settings",
+  "firmware_id": "xs10-311",
+  "source": {
+    "flash_offset": 2490368,
+    "address": 16912384,
+    "size": 8012912,
+    "sha256": "c86c9446a15a39e6e761c4ca96383e943cdb3a09cab6e609b85b3e48f3e91aff"
+  },
+  "defaults": {
+    "address": 24153916,
+    "size": 576,
+    "sha256": "91e9c54fb68d545edf17099af29a9b5b030641d7b8b1b42ff5743823333f97ae"
+  },
+  "fields": [],
+  "profile": {
+    "header": {
+      "address": 24155688,
+      "size": 8,
+      "sha256": "7eeba9e49bc4bd278d85741e360aabcb5a57e17c0d14d9ccc68f95f355e348d9"
+    },
+    "loader_offset": 328,
+    "power_register": 42,
+    "records": {
+      "main": {
+        "block": 1018,
+        "bytes": 32768,
+        "defaults_offset": 260,
+        "parity_offset": 31740,
+        "defaults": {
+          "address": 24893852,
+          "size": 31444,
+          "sha256": "99d15b0cdfbf5a909b326c01cce7027ba0d84b7e4e8dac62d5deb4cd1b5a7ee4"
+        },
+        "fields": [
+          {
+            "offset": 31736,
+            "bytes": [
+              3,
+              17
+            ],
+            "basis": "Stock main journal writer stamps the update version."
+          },
+          {
+            "offset": 572,
+            "bytes": [
+              8
+            ],
+            "basis": "Stock UI migration commits backup version 8; this virtual profile is current."
+          },
+          {
+            "offset": 3741,
+            "bytes": [
+              1
+            ],
+            "basis": "Stock startup checks setup setting 8; this virtual profile has finished setup."
+          }
+        ]
+      },
+      "custom": {
+        "block": 992,
+        "bytes": 32768,
+        "defaults_offset": 260,
+        "parity_offset": 31740,
+        "defaults": {
+          "address": 24155696,
+          "size": 7168,
+          "sha256": "aadbf826c06a31dcf519ad6b6c6e53fbc18c16d535ad504210c7c4b98458214a"
+        },
+        "fields": []
+      },
+      "format": {
+        "block": 1016,
+        "bytes": 16,
+        "defaults": {
+          "address": 24879068,
+          "size": 8,
+          "sha256": "ec243aa91cf1dcd155864e695f721f7dd309c6edbd142b36a340718d5c4f5f72"
+        },
+        "defaults_offset": 0,
+        "parity_offset": 8,
+        "fields": []
+      }
+    }
+  },
+  "settings": {
+    "debug": {
+      "store": "ram",
+      "offset": 247,
+      "values": {
+        "off": [
+          0
+        ],
+        "on": [
+          1
+        ]
+      }
+    },
+    "setup": {
+      "store": "header",
+      "offset": 4,
+      "values": {
+        "done": [
+          14
+        ]
+      }
+    },
+    "language": {
+      "store": "main",
+      "offset": 675,
+      "values": {
+        "en": [
+          1
+        ]
+      }
+    }
+  },
+  "sections": []
+}
