@@ -15,7 +15,7 @@ pub enum DynarmicExitReason {
     Breakpoint = 8,
     Error = 9,
     Replay = 10,
-    MProfileRecheck = 11,
+    InterruptRecheck = 11,
 }
 
 #[repr(C)]
@@ -132,6 +132,7 @@ unsafe extern "C" {
         cache_ids: *const u32,
     );
     pub fn dynarmic_data_pages(inst: *mut DynarmicInstance) -> *mut *mut u8;
+    pub fn dynarmic_store_pages(inst: *mut DynarmicInstance) -> *mut *mut u8;
     pub fn dynarmic_code_watch_pages(inst: *mut DynarmicInstance) -> *mut *const u64;
     pub fn dynarmic_fastmem_page_size() -> usize;
     pub fn dynarmic_fastmem_map(

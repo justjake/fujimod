@@ -624,7 +624,7 @@ impl Core {
                     recheck = true;
                     continue;
                 }
-                if status == ffi::DynarmicExitReason::MProfileRecheck {
+                if status == ffi::DynarmicExitReason::InterruptRecheck {
                     recheck = true;
                     continue;
                 }
