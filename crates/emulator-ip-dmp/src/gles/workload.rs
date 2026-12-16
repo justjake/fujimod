@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 /// Fragments of draws with any texture unit enabled also count as textured.
 /// Vertices are shaded vertices; a target change is a draw whose color target
 /// address differs from the previous draw's (across lists, as the hardware's
-/// target state persists).
+/// target state persists). The first draw establishes the initial target.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Workload {
     pub draws: u64,
@@ -78,8 +78,8 @@ impl Assembly {
     ) -> Result<(), String> {
         workload.vertices += 1;
         let target = state.targets.color_address;
-        if self.color_target != Some(target) {
-            self.color_target = Some(target);
+        let previous = self.color_target.replace(target);
+        if previous.is_some_and(|address| address != target) {
             workload.target_changes += 1;
         }
         let mode = state.raster.primitive_mode;

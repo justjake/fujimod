@@ -712,11 +712,27 @@ fn workload_counts_draw_calls_and_scissored_fragments_by_blend_state() {
             blended_pixels: 64,
             textured_pixels: 0,
             vertices: 8,
-            target_changes: 1,
+            target_changes: 0,
         }
     );
     #[cfg(not(target_arch = "wasm32"))]
     assert_host_gpu_matches_cpu(&words, |_, length| vec![0; length]);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn target_changes_require_a_previous_draw_and_persist_across_lists() {
+    let mut engine = Engine::default();
+    let a = COLOR_TARGET as u32;
+    let b = a + 0x10000;
+    for (target, expected) in [(a, 0), (a, 0), (b, 1), (b, 0), (a, 1)] {
+        engine
+            .execute_cpu(&triangle_list(&[(0x31d, target)]), &mut |_, length| {
+                Ok(vec![0; length])
+            })
+            .unwrap();
+        assert_eq!(engine.workload().target_changes, expected);
+    }
 }
 
 fn edge(a: [i64; 2], b: [i64; 2], p: [i64; 2]) -> i64 {
