@@ -128,7 +128,10 @@ test('custom settings browsing exposes stable move handles, creation and removal
     );
     expect(host.querySelectorAll('.org-grip')).toHaveLength(15);
     expect(host.querySelectorAll('.org-remove')).toHaveLength(15);
-    keys('▼', '▶');
+    host.querySelector<HTMLButtonElement>('[data-entry="0-0"] .org-main')!.click();
+    flush();
+    keys('BACK');
+    keys('▶');
     const before = Array.from(
       host.querySelectorAll<HTMLElement>('[data-entry]'),
       (e) => e.dataset.entry,
@@ -234,7 +237,8 @@ test('shooting, individual recipes and playback enter the same editor with disti
     expect(host.querySelector('.organizer .k-title')?.textContent).toContain(
       'EDIT/SAVE CUSTOM SETTING',
     );
-    pressKeys('▼', 'OK');
+    host.querySelector<HTMLButtonElement>('[data-entry="0-0"] .org-main')!.click();
+    flush();
     expect(host.querySelector('[data-anchor="layer-move"]')?.textContent).toContain(
       'ADD TO FAVORITES',
     );
@@ -309,4 +313,75 @@ test('saving to a lower layer copies the visible value without clearing the winn
   camera.setValue(4, 1);
   expect(camera.active(2).values[4]).toBe(1);
   expect(camera.contributors(4).some((m) => m.dirty)).toBe(false);
+});
+
+test('global setting control keeps the current value while custom setting activation changes', () => {
+  const camera = createLayers(createInitialState());
+  const before = camera.current(4);
+  camera.setGlobal(4, true);
+  camera.activate(2, -1);
+  expect(camera.current(4)).toBe(before);
+  expect(camera.contributors(4)).toHaveLength(0);
+  camera.setGlobal(4, false);
+  expect(camera.contributors(4).map((m) => m.code)).toEqual(['C1', 'C11']);
+  expect(camera.current(4)).not.toBe(before);
+});
+test('the root menu includes current actions and working library filters around favorites', async () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const dispose = render(() => <LayerCamera />, host);
+  const key = (k: string) => {
+    host.querySelector<HTMLButtonElement>('button[aria-label="' + k + '"]')!.click();
+    flush();
+  };
+  const open = (id: string) => {
+    host.querySelector<HTMLButtonElement>('[data-entry="' + id + '"] .org-main')!.click();
+    flush();
+  };
+  try {
+    await new Promise<void>((done) => queueMicrotask(done));
+    for (let i = 0; i < 5; i++) key('▼');
+    key('OK');
+    const text = host.querySelector('.organizer')!.textContent!;
+    for (const title of [
+      'CURRENT',
+      'FAVORITES',
+      'LIBRARY',
+      'MY RECIPES',
+      'BY NAME',
+      'BY FILM SIMULATION',
+      'BY AUTHOR',
+      'ANY COLOR',
+      'ANY MONOCHROME',
+      'USES CUSTOM FILM',
+      'HIDDEN',
+      'ERASE HIDDEN',
+      'SETTING CONTROL',
+      'ENTER AUTHOR INFO',
+    ])
+      expect(text).toContain(title);
+    open('mono');
+    expect(host.querySelector('.shooting-panel')?.textContent).toContain('Mono');
+    expect(host.querySelector('.shooting-panel')?.textContent).not.toContain('Golden hour');
+    key('BACK');
+    open('by-film');
+    expect(host.querySelector('.layer-panel')?.textContent).toContain('CLASSIC');
+    key('BACK');
+    open('0-0');
+    host.querySelector<HTMLButtonElement>('[data-anchor="layer-stack"] button')!.click();
+    flush();
+    expect(host.querySelector('[data-anchor="layer-stack"]')?.textContent).toContain(
+      'MOVE TO LIBRARY',
+    );
+    key('BACK');
+    open('hidden');
+    expect(host.querySelector('.shooting-panel')?.textContent).toContain('Chrome');
+    key('BACK');
+    open('unselect');
+    expect(host.querySelector('[data-entry=none]')?.textContent).toContain('NONE');
+    expect(host.querySelectorAll('.org-grip')).toHaveLength(15);
+  } finally {
+    dispose();
+    host.remove();
+  }
 });
