@@ -77,7 +77,11 @@ impl ClockPoll {
             Ok((now, counter.count(now)))
         };
         let (_, first) = at(0)?;
-        let (_, last) = at(maximum - 1)?;
+        // The loop may exit well before this speculative sample. An
+        // unrepresentable horizon must not fault an earlier, valid read.
+        let Ok((_, last)) = at(maximum - 1) else {
+            return Ok(None);
+        };
         // A wrap can make the predicate true again. Leave such windows to
         // ordinary execution; all accepted reads are monotonic in one epoch.
         if last < first || first >> 32 != last >> 32 || first as u32 >= limit {

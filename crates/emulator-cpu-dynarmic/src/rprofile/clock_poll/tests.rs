@@ -93,6 +93,29 @@ fn frozen_and_wrapping_counters_match_ordinary_pmu_reads() {
 }
 
 #[test]
+fn speculative_clock_overflow_does_not_fault_an_earlier_exit() {
+    let off = setup(LoopMode::Disabled, CMP, 0, 0, false);
+    let on = setup(LoopMode::Accelerate, CMP, 0, 0, false);
+    for cpu in [&off, &on] {
+        let profile = cpu.shared.rprofile.as_ref().unwrap();
+        let now = u64::MAX - 10;
+        cpu.set_guest_clock(Clock {
+            now,
+            phase: 0,
+            ratio: Ratio::new(1, 1).unwrap(),
+        })
+        .unwrap();
+        let mut pmu = profile.pmu.get();
+        pmu.access(13, 0, Some(19), now).unwrap();
+        profile.pmu.set(pmu);
+        execute(cpu, START, 60, None, true);
+    }
+    assert_same(&on, &off);
+    assert_eq!(skipped(&on), 0);
+    assert_eq!(on.reg(0), 22);
+}
+
+#[test]
 fn a_new_window_rechecks_code_and_services_unmasked_interrupts() {
     for irq in [false, true] {
         let off = setup(LoopMode::Disabled, CMP, 0, 0, false);
