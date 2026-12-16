@@ -104,6 +104,7 @@ class Peer:
                 self.put(0x3000, (2 if op == 1 else 1).to_bytes(4, "little"))
             if op == 4:
                 self.put(0x204C, (1).to_bytes(4, "little"))
+            hook = int.from_bytes(self.get(0x3000, 4), "little")
             self.put(
                 0x2060,
                 struct.pack(
@@ -112,8 +113,8 @@ class Peer:
                     op,
                     0,
                     2 if op == 4 else 0,
-                    0,
-                    0,
+                    int(hook == 2),
+                    int(hook == 1),
                     3,
                     token + int(self.replay),
                     1,
