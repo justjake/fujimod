@@ -7,6 +7,7 @@ const CMP: u32 = 0xe350_0014;
 
 fn setup(mode: LoopMode, compare: u32, phase: u64, initial: u32, frozen: bool) -> Core {
     let cpu = Core::new(Model::CortexR5F).unwrap();
+    cpu.set_armv7a_owner_exclusives(true).unwrap();
     cpu.map_zeroed(0, 4096, 7).unwrap();
     for (i, word) in [0xe1a0_0000, 0xee19_0f1d, compare, 0x3aff_fffc, 0xeaff_fffe]
         .into_iter()
