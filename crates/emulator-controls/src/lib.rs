@@ -299,8 +299,21 @@ fn compile_with(
                 .retain(|_| *keep.next().expect("one flag per action"));
         }
     }
+    // A power switch the body's interface owns is compiled as one GPIO and
+    // serial-status circuit. Compiling its generic panel row as well would
+    // offer the same control twice.
+    let powers = controls
+        .iter()
+        .map(|row| interfaces::power(row, &nodes))
+        .collect::<Vec<_>>();
+    let panel_controls: Vec<LocatedControl> = controls
+        .iter()
+        .zip(&powers)
+        .filter(|(_, power)| !matches!(power, Ok(Some(_))))
+        .map(|(row, _)| row.clone())
+        .collect();
     let mut plan = panel::compile(
-        &controls,
+        &panel_controls,
         calibration,
         &nodes,
         located.analog_levels,
@@ -384,12 +397,11 @@ fn compile_with(
     let mut accepted = BTreeSet::new();
     let mut interface_errors = BTreeMap::new();
     let mut driver_interfaces = Vec::new();
-    for (row, encoder) in located.controls.iter().zip(encoders) {
+    for ((row, encoder), power) in located.controls.iter().zip(encoders).zip(powers) {
         let binding = encoder.and_then(|binding| match binding {
             Some(binding) => Ok(Some(binding)),
             None => interfaces::touch(row, &nodes, calibration),
         });
-        let power = interfaces::power(row, &nodes);
         let (binding, power) = match (binding, power) {
             (Ok(binding), Ok(power)) => (binding, power),
             (Err(error), _) | (_, Err(error)) => {
@@ -757,6 +769,115 @@ mod tests {
             (0x1000 + 21, &[1u8][..])
         );
         assert_eq!(pressed.ready.len(), 3);
+    }
+
+    #[test]
+    fn a_body_power_interface_is_the_only_power_switch_control() {
+        use fujimod_catalog_wiring::{Interface, LocatedPosition};
+
+        let wire = |active_level| Wire {
+            kind: WireKind::Gpio {
+                port: 1,
+                pin: 3,
+                active_level,
+            },
+            scanner_record: Some(record(0)),
+        };
+        let switch = LocatedControl {
+            id: "power_switch".into(),
+            name: "ON/OFF switch".into(),
+            kind: "switch".into(),
+            mechanical: false,
+            unavailable: None,
+            keys: vec!["ON".into(), "OFF".into()],
+            input: BTreeMap::from([
+                ("ON".into(), vec![wire(1)]),
+                ("OFF".into(), vec![wire(0)]),
+            ]),
+            actions: Vec::new(),
+            positions: vec![
+                LocatedPosition {
+                    position: "ON".into(),
+                    keys: vec!["ON".into()],
+                    active: None,
+                },
+                LocatedPosition {
+                    position: "OFF".into(),
+                    keys: vec!["OFF".into()],
+                    active: None,
+                },
+            ],
+            interface: Some(Interface::PowerSwitch {
+                gpio_base: 0x1000,
+                port: 1,
+                pin: 3,
+                on_level: 1,
+                saved_inputs: 0,
+                endpoint: 0,
+                register: 0x10,
+                mask: 1,
+                on_value: 1,
+                off_value: 0,
+                controller_id: None,
+            }),
+        };
+        let located = Located {
+            controls: vec![switch],
+            scanner_stable_offset: None,
+            calibration: None,
+            analog_levels: 1024,
+        };
+        let definition = json!({
+            "devices": {"nodes": [
+                {
+                    "name": "gpio",
+                    "windows": [{"base": 0x1000}],
+                    "model": {"kind": "gpio", "options": {"input_levels": [0, 1 << 3]}}
+                },
+                {
+                    "name": "adc",
+                    "model": {"kind": "adc", "options": {"samples": [0, 0]}}
+                },
+                {
+                    "name": "serial",
+                    "model": {
+                        "kind": "spi-controller",
+                        "routes": [{
+                            "options": {"base": 0},
+                            "endpoint": {
+                                "kind": "registers",
+                                "options": {
+                                    "readable": true,
+                                    "status_registers": [0x10],
+                                    "registers": [[0x10, 1]]
+                                }
+                            }
+                        }]
+                    }
+                },
+            ]},
+            "execution": {"mappings": [], "ram": [{"base": 0, "size": 0x10000}]},
+        });
+        let controls = super::compile(&located, &definition, None, 12_000_000).unwrap();
+        assert!(controls.problems.is_empty(), "{:?}", controls.problems);
+        assert_eq!(
+            controls
+                .wiring
+                .controls
+                .iter()
+                .filter(|control| control.id == "power_switch")
+                .count(),
+            1
+        );
+        assert_eq!(
+            controls
+                .confirmation
+                .catalog
+                .iter()
+                .filter(|input| input.id == "power_switch")
+                .count(),
+            1
+        );
     }
 
     fn literal(lower: u16, upper: u16) -> AdcInterval {
