@@ -7864,6 +7864,7 @@ mod tests {
             assert_eq!(cpu.reg(14), 0x108);
             assert_eq!(cpu.spsr().unwrap(), 0x53);
             // User mode cannot change interrupt masks, including at a cached PC.
+            cpu.set_loop_window(true).unwrap();
             cpu.set_cpsr(0xd0).unwrap();
             cpu.run(Run {
                 begin: 0x100,
