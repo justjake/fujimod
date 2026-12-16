@@ -25,6 +25,51 @@ const KEYFRAME_INTERVAL: Duration = Duration::from_secs(1);
 const METRICS_INTERVAL: Duration = Duration::from_millis(500);
 /// Speed spans about this much wall time, so menus and live view read alike.
 const SPEED_WINDOW: Duration = Duration::from_secs(2);
+/// The shortest press a camera sees, in camera time. A quick click or trackpad
+/// tap lifts after 16 to 33 ms, and an X-T20's key scan drops a 16 ms press,
+/// so a release that comes sooner waits until this much camera time has passed.
+const MIN_PRESS_MS: u64 = 100;
+
+/// Releases held back until their press has lasted [`MIN_PRESS_MS`].
+#[derive(Default)]
+struct Releases {
+    /// Each pressed button's guest tick at its press.
+    pressed: BTreeMap<String, u64>,
+    /// Buttons let go too soon, with the guest tick from which to release them.
+    due: Vec<(String, u64)>,
+}
+
+impl Releases {
+    /// A press at `now`. A release still waiting for this button goes first,
+    /// so two quick taps stay two presses; returns it to send before the press.
+    fn press(&mut self, id: &str, now: u64) -> Option<String> {
+        let waiting = self.due.iter().position(|(due, _)| due == id);
+        let earlier = waiting.map(|index| self.due.remove(index).0);
+        self.pressed.insert(id.to_owned(), now);
+        earlier
+    }
+
+    /// A release at `now`; true when it may go to the camera now.
+    fn release(&mut self, id: &str, now: u64, min_ticks: u64) -> bool {
+        let Some(at) = self.pressed.remove(id) else {
+            return true;
+        };
+        if now >= at.saturating_add(min_ticks) {
+            return true;
+        }
+        self.due.push((id.to_owned(), at + min_ticks));
+        false
+    }
+
+    /// The held-back releases whose time has come by `now`.
+    fn ready(&mut self, now: u64) -> Vec<String> {
+        let (ready, waiting) = std::mem::take(&mut self.due)
+            .into_iter()
+            .partition(|(_, due)| *due <= now);
+        self.due = waiting;
+        ready.into_iter().map(|(id, _)| id).collect()
+    }
+}
 
 /// A camera session a desktop window drives: any processor, any host.
 pub trait Run {
@@ -101,6 +146,8 @@ impl Room {
             sequence: 0,
             catalog: None,
             pending_releases: Vec::new(),
+            releases: Releases::default(),
+            min_press_ticks: 0,
             pace: None,
             real_time: None,
         };
@@ -184,6 +231,10 @@ pub struct Viewer {
     catalog: Option<String>,
     /// Buttons whose last holder left, released before the next command.
     pending_releases: Vec<String>,
+    /// Releases that came too soon after their press, held back.
+    releases: Releases,
+    /// [`MIN_PRESS_MS`] in guest ticks.
+    min_press_ticks: u64,
     pace: Option<Pace>,
     /// Wall time and guest tick from which a real-time run is held to the clock.
     real_time: Option<(Instant, u64)>,
@@ -297,6 +348,10 @@ impl Viewer {
     pub fn service(&mut self, run: &mut dyn Run) -> Result<(), String> {
         while let Ok(event) = self.room.events.try_recv() {
             self.event(event);
+        }
+        self.min_press_ticks = run.ticks_per_second() * MIN_PRESS_MS / 1000;
+        for control in self.releases.ready(run.session().board.now()) {
+            run.session_mut().contact_input(&control, None, true)?;
         }
         for control in std::mem::take(&mut self.pending_releases) {
             run.session_mut().contact_input(&control, None, true)?;
@@ -533,6 +588,9 @@ impl Viewer {
                 let holders = self.holds.entry(id.to_owned()).or_default();
                 // A staged press (half, then full) always reaches the session.
                 if holders.is_empty() || stage.is_some() {
+                    if let Some(earlier) = self.releases.press(id, session.board.now()) {
+                        session.contact_input(&earlier, None, true)?;
+                    }
                     session.contact_input(id, stage, false)?;
                 }
                 holders.insert(controller.to_owned());
@@ -544,7 +602,12 @@ impl Viewer {
                 holders.remove(controller);
                 if holders.is_empty() {
                     self.holds.remove(id);
-                    session.contact_input(id, None, true)?;
+                    if self
+                        .releases
+                        .release(id, session.board.now(), self.min_press_ticks)
+                    {
+                        session.contact_input(id, None, true)?;
+                    }
                 }
                 Ok(Value::Null)
             }
@@ -633,4 +696,46 @@ fn encode(encoder: &mut Encoder, frame: &Frame) -> Result<Vec<u8>, String> {
     let yuv = YUVBuffer::from_rgb_source(RgbaSliceU8::new(&rgba, (width, height)));
     let stream = encoder.encode(&yuv).map_err(|error| error.to_string())?;
     Ok(stream.to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Releases;
+
+    #[test]
+    fn a_short_press_is_held_to_the_minimum() {
+        let mut releases = Releases::default();
+        assert_eq!(releases.press("menu_ok_button", 1_000), None);
+        assert!(!releases.release("menu_ok_button", 1_030, 100));
+        assert!(releases.ready(1_099).is_empty());
+        assert_eq!(releases.ready(1_100), ["menu_ok_button"]);
+        assert!(releases.ready(1_200).is_empty());
+    }
+
+    #[test]
+    fn a_long_press_is_released_at_once() {
+        let mut releases = Releases::default();
+        releases.press("q_button", 0);
+        assert!(releases.release("q_button", 100, 100));
+        assert!(releases.ready(u64::MAX).is_empty());
+    }
+
+    #[test]
+    fn a_second_tap_lets_the_first_go_before_it() {
+        let mut releases = Releases::default();
+        releases.press("up_button", 0);
+        assert!(!releases.release("up_button", 20, 100));
+        assert_eq!(
+            releases.press("up_button", 50).as_deref(),
+            Some("up_button")
+        );
+        assert!(releases.ready(u64::MAX).is_empty());
+        assert!(!releases.release("up_button", 70, 100));
+        assert_eq!(releases.ready(150), ["up_button"]);
+    }
+
+    #[test]
+    fn a_release_without_a_press_goes_at_once() {
+        assert!(Releases::default().release("down_button", 5, 100));
+    }
 }
