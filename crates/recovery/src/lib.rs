@@ -575,10 +575,10 @@ impl Recipe {
             fujimod_firmware::sha256(identity.to_string().as_bytes())
         })
     }
-    /// Build an EXR II card entry that loads stage 1 from NAND, then stage 2.
+    /// Build the EXR II SD card header and stage 1, without a release loader.
     /// The board's memory setup header is verified against the supplied update;
-    /// the packaged loaders are the same for every EXR II body.
-    pub fn build_ota_startup(&self, source: &[u8]) -> Result<Vec<File>> {
+    /// the stage 1 loader is the same for every EXR II body.
+    pub fn build_ota_stage1(&self, source: &[u8]) -> Result<Vec<File>> {
         require(
             matches!(self.generation, Generation::Exr2),
             "OTA startup requires EXR II",
@@ -596,11 +596,18 @@ impl Recipe {
         // One universal stage-1 loader for every EXR II body: no early LED
         // table is staged in, so the same FFBOOT.BIN boots any of them.
         let stage1 = include_bytes!("../assets/sd-boot-v2-stage1-sd-card.generated.bin").to_vec();
-        let mut files = packaging.package_bytes(&inverted, packaging.entry, stage1)?;
-        files.push(File::new(
-            "FM_EXR2.BIN",
-            include_bytes!("../assets/sd-boot-v2-stage2.generated.bin").to_vec(),
-        )?);
+        packaging.package_bytes(&inverted, packaging.entry, stage1)
+    }
+
+    /// Pair the SD card header and stage 1 with the selected release's FM_EXR2.BIN.
+    pub fn build_ota_startup(&self, source: &[u8], stage2: &[u8]) -> Result<Vec<File>> {
+        let mut files = self.build_ota_stage1(source)?;
+        // Leave the final 4 KiB of the staging area for the chain handoff.
+        require(
+            (1..=0x1f000).contains(&stage2.len()),
+            "Invalid FM_EXR2.BIN length",
+        )?;
+        files.push(File::new("FM_EXR2.BIN", stage2.to_vec())?);
         Ok(files)
     }
 

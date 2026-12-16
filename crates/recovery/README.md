@@ -540,8 +540,11 @@ unexpected word leaves a stock start. The command does not write `FUJIMOD.BIN`.
 The compiled loader is `assets/sd-boot-v2-xp5-loader.generated.bin`; its `.json` companion gives the
 offsets the packager binds. This startup has not run on a camera.
 
-`sd-boot-v2-sd-card FIRMWARE DAT NEW_DIRECTORY` constructs the board's `ffsys.bin`,
-one universal `ffboot.bin`, and `FM_EXR2.BIN`. The first executable loads stage
+`sd-boot-v2-stage1 FIRMWARE DAT NEW_DIRECTORY` builds the board's `ffsys.bin`
+and the universal `ffboot.bin`. For a complete startup set, use
+`sd-boot-v2-sd-card FIRMWARE DAT FM_EXR2.BIN NEW_DIRECTORY`. Supply
+`FM_EXR2.BIN` from the same release as the system files. The JavaScript
+`buildSdBootV2SdCard` function takes its bytes as the third argument. The first executable loads stage
 1 from NAND with the ROM's routines, then calls stage 2 without a firmware
 identity. Stage 2 identifies the installed firmware from the SHA-256 of its
 1 KiB NAND section table and selects the release's stage 3 from the card.

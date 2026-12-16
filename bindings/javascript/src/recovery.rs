@@ -145,12 +145,16 @@ pub fn build(firmware_id: &str, source: &[u8]) -> Result<SdCardFiles, JsValue> {
 
 /// The EXR II card root that loads stage 1 from NAND, then FujiMod stage 2.
 #[wasm_bindgen(js_name = buildSdBootV2SdCard)]
-pub fn build_ota_startup(firmware_id: &str, source: &[u8]) -> Result<SdCardFiles, JsValue> {
+pub fn build_ota_startup(
+    firmware_id: &str,
+    source: &[u8],
+    stage2: &[u8],
+) -> Result<SdCardFiles, JsValue> {
     let recipe = core::Recipe::bundled(firmware_id)
         .map_err(error)?
         .ok_or_else(|| js_sys::Error::new("Missing SD card recipe"))?;
     recipe
-        .build_ota_startup(source)
+        .build_ota_startup(source, stage2)
         .map(|files| SdCardFiles { files })
         .map_err(error)
 }
