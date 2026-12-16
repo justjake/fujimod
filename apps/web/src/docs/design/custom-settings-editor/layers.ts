@@ -15,7 +15,7 @@ type Layer = {
   tile: boolean;
 };
 type Source =
-  | { kind: 'recipe'; recipe: Recipe; code: string; slots?: () => string[] }
+  | { kind: 'recipe'; recipe: Recipe; code: string; hidden?: () => boolean; slots?: () => string[] }
   | { kind: 'raw'; layers: Layer[]; library: Recipe[] };
 export function createLayers(initial: UnifiedState, fresh = false, source?: Source) {
   const colors = ['#bb96ff', '#64e2c3', '#ffc071', '#ff90b6', '#87bcff', '#d3e97a'];
@@ -160,6 +160,7 @@ export function createLayers(initial: UnifiedState, fresh = false, source?: Sour
   let focusId = layers[0].id;
   let isolated = source?.kind === 'recipe';
   let auto = false;
+  const global = new Set<number>();
   let manualFilm: Film | undefined = source?.kind === 'raw' ? initial.film : undefined;
   const target = () => layers.findIndex((a) => a.id === focusId);
   const name = (l: number) => layers[l].name?.trim() || 'LAYER ' + (l + 1);
@@ -227,7 +228,7 @@ export function createLayers(initial: UnifiedState, fresh = false, source?: Sour
   }
   const owners = (i: number, all = false, read = active) =>
     layers.flatMap((a, l) =>
-      (all || !isolated || l === target()) && read(l)?.included.has(i) ? [l] : [],
+      !global.has(i) && (all || !isolated || l === target()) && read(l)?.included.has(i) ? [l] : [],
     );
   const current = (i: number, l = owners(i).at(-1)) =>
     l === undefined ? manual[i] : (active(l).draft.get(i) ?? active(l).values[i]);
@@ -347,6 +348,7 @@ export function createLayers(initial: UnifiedState, fresh = false, source?: Sour
                 ? [{ item: 'open' as const, label: 'APPLY ' + source.slots().join(' · ') }]
                 : []),
               { item: 'control', label: 'INCLUDED SETTINGS' },
+              { item: 'stack', label: source.hidden?.() ? 'MOVE TO LIBRARY' : 'MOVE TO HIDDEN' },
               { item: 'save', label: 'SAVE CHANGES' },
               { item: 'reset', label: 'RESET CHANGES' },
               { item: 'saveas', label: 'SAVE AS NEW' },
@@ -487,6 +489,13 @@ export function createLayers(initial: UnifiedState, fresh = false, source?: Sour
   }
   return {
     layers,
+    setGlobal: (i: number, on: boolean) => {
+      if (on) {
+        manual[i] = current(i);
+        if (i === 0) manualFilm = cloneFilm(compose().film);
+        global.add(i);
+      } else global.delete(i);
+    },
     library,
     banks,
     controlName,

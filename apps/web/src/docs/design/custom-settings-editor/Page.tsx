@@ -142,7 +142,9 @@ function DesignBrief() {
           press Fn to choose which recipes include that setting.
         </p>
         <p>
-          In Edit/Save Custom Setting, open a recipe to work on it alone. Move handles, removal
+          Edit/Save Custom Setting includes Current, Favorites, Library, Setting Control and author
+          information. Browse Library by name, film simulation or author, or filter for color,
+          monochrome and custom films. Open a recipe to work on it alone. Move handles, removal
           controls, Add Slot and New Layer are always available in the list. Press Right to select a
           move handle, then OK to pick up the row. Move it with Up and Down, including across
           layers. OK drops it and Back cancels the move.

@@ -10,9 +10,19 @@ type Stack = ReturnType<typeof createLayers>;
 export type Place = { l: number; j?: number };
 type Move = { from: Place; to: Place };
 export type ListMode = 'browse' | 'assign';
-type Entry = Place & {
+export type OrganizerAction = {
   id: string;
-  kind: 'group' | 'slot' | 'append' | 'between' | 'guide';
+  label: string;
+  detail?: string;
+  color?: string;
+  disabled?: boolean;
+  section?: boolean;
+  run: () => void;
+};
+type Entry = Place & {
+  action?: OrganizerAction;
+  id: string;
+  kind: 'group' | 'slot' | 'append' | 'between' | 'guide' | 'action' | 'heading';
   recipe?: LayerRecipe;
   active?: boolean;
   color: string;
@@ -70,6 +80,8 @@ export function Organizer(props: {
   open: (place: Place) => void;
   add: (layer: number, newLayer: boolean) => void;
   changed: () => void;
+  before: () => OrganizerAction[];
+  after: () => OrganizerAction[];
 }) {
   const [move, setMove] = createSignal<Move>();
   const [handle, setHandle] = createSignal(false);
@@ -77,6 +89,16 @@ export function Organizer(props: {
   const entries = createMemo(() => {
     void props.revision;
     const result: Entry[] = [];
+    const actions = (rows: OrganizerAction[]) =>
+      rows.map((action) => ({
+        id: action.id,
+        l: -1,
+        kind: action.section ? ('heading' as const) : ('action' as const),
+        action,
+        name: action.label,
+        color: action.color ?? '',
+      }));
+    if (browsing()) result.push(...actions(props.before()));
     ordered(props.stack, move()).forEach((a, l) => {
       const base = { l, name: a.name, color: a.color };
       result.push({ ...base, id: 'group' + a.id, kind: 'group' });
@@ -85,11 +107,12 @@ export function Organizer(props: {
         result.push({ ...base, id: 'append' + a.id, kind: 'append', j: a.slots.length });
       result.push({ ...base, id: 'between' + a.id, kind: 'between' });
     });
+    if (browsing()) result.push(...actions(props.after()));
     if (browsing()) result.push({ l: -1, id: 'guide', kind: 'guide', name: '', color: '' });
     return result;
   });
   function selectable(e: Entry) {
-    return e.kind !== 'group' || browsing();
+    return !e.action?.disabled && e.kind !== 'heading' && (e.kind !== 'group' || browsing());
   }
   const [cursor, setCursor] = createSignal(
     entries().find((e) => selectable(e) && props.start && same(e, props.start))?.id ??
@@ -173,6 +196,10 @@ export function Organizer(props: {
     }
     setCursor(e.id);
     setHandle(false);
+    if (e.action) {
+      e.action.run();
+      return;
+    }
     if (e.kind === 'guide') {
       reveal(true);
       return;
@@ -234,7 +261,7 @@ export function Organizer(props: {
         el.offsetTop + el.offsetHeight > y + viewport.scrollTop,
     );
     const hit = entries().find((e) => e.id === item?.dataset.entry);
-    if (!hit || hit.kind === 'guide') return;
+    if (!hit || hit.l < 0 || hit.kind === 'guide') return;
     const l = hit.l;
     const to = m.from.j === undefined ? { l: Math.max(1, l) } : { l, j: hit.j ?? 0 };
     if (!same(m.to, to)) transition({ ...m, to }, false);
@@ -305,6 +332,7 @@ export function Organizer(props: {
               <div
                 data-entry={e().id}
                 data-kind={e().kind}
+                data-layer={e().action?.color ? '' : undefined}
                 data-current={selected() ? '' : undefined}
                 data-handle={selected() && handle() ? '' : undefined}
                 data-moving={selected() && move() ? '' : undefined}
@@ -318,10 +346,17 @@ export function Organizer(props: {
                         class="org-main"
                         disabled={
                           !selectable(e()) ||
-                          (!!move() && (e().kind === 'append' || e().kind === 'between'))
+                          (!!move() &&
+                            (e().kind === 'append' || e().kind === 'between' || !!e().action))
                         }
                         onClick={() => open(e())}
                       >
+                        <Show when={e().action}>
+                          <span class="org-recipe">{e().name}</span>
+                          <Show when={e().action?.detail}>
+                            <span>{e().action?.detail}</span>
+                          </Show>
+                        </Show>
                         <Show when={group()}>
                           <span class="org-number">LAYER {e().l + 1}</span>
                           <strong>{e().name}</strong>
