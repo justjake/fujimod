@@ -591,7 +591,7 @@
           "basis": "Declared catalog input.",
           "level": "low",
           "power_checksum_registers": {
-            "basis": "Four-byte checksum transport; synthetic status inputs and a staged RTC that starts unset. Registers 2 and 14 read 0x0000 and 0x0011, physical service-mode samples stable over five seconds (register 14 with the headphone field clear); writes to register 2 refuse. One physical X-S10 3.11 SD startup with USB attached (2026-12-01), read passively at the stock callers without added transactions, supplied these values: register 25 read 0x0018 at the initializer and the status waiter, registers 37 and 38 read zero, and the status poller read register 3 as 0x01be and register 4 as 0x02c6. Each value was seen in that one startup and is declared as a constant input for the whole run; how they change over time is not modeled. Register 25 keeps its USB-attached value while the virtual USB cable input is low: the firmware tests its bits 0x30 for USB power status, as on the X-E4, and bit 0x08 is unexplained. The same startup read 0xffff from staging registers 29 and 30 at the initializer, declared as their initial value with staging readback, and the stock writes the retained control value again while the clock already holds it latched, which the clock accepts without a reload. Stored words initially read zero. Clock loads preserve retained validity. Control reads retain the load strobe through the declared set window, refuse the unresolved interval, then clear it. After fresh writes to every retained word, the declared validity update latches without a clock reload or persistence effect. Independent control operations and alarm enables refuse.",
+            "basis": "Four-byte checksum transport; synthetic status inputs and a staged RTC that starts unset. Registers 2 and 14 read 0x0000 and 0x0011, physical service-mode samples stable over five seconds (register 14 with the headphone field clear); writes to register 2 refuse. One physical X-S10 3.11 SD startup with USB attached (2026-12-01), read passively at the stock callers without added transactions, supplied these values: register 25 read 0x0018 at the initializer and the status waiter, registers 37 and 38 read zero, and the status poller read register 3 as 0x01be and register 4 as 0x02c6. Each value was seen in that one startup and is declared as a constant input for the whole run; how they change over time is not modeled. Register 25 keeps its USB-attached value while the virtual USB cable input is low: the firmware tests its bits 0x30 for USB power status, as on the X-E4, and bit 0x08 is unexplained. The same startup read 0xffff from staging registers 29 and 30 at the initializer, declared as their initial value with staging readback, and the stock writes the retained control value again while the clock already holds it latched, which the clock accepts without a reload. Stored words initially read zero. Clock loads preserve retained validity. Control reads retain the load strobe through the declared set window, refuse the unresolved interval, then clear it. After fresh writes to every retained word, the declared validity update latches without a clock reload or persistence effect. Independent control operations and alarm enables refuse. Registers 42–45 hold the eight-byte profile header the stock loader reads; they initialize to zero as virtual inputs, as on the X-E4, and a generated user profile writes them.",
             "chip_select": {
               "active_high": true,
               "pin": 5,
@@ -612,7 +612,11 @@
               "3": 446,
               "37": 0,
               "38": 0,
-              "4": 710
+              "4": 710,
+              "42": 0,
+              "43": 0,
+              "44": 0,
+              "45": 0
             },
             "input_masks": {
               "0": 1024
