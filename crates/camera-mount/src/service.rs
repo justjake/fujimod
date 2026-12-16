@@ -11,7 +11,12 @@ use fujimod_usb::{
             memory::{Address, DebugMemoryLimits, MemoryRange},
         },
     },
-    operations::{borrowed::BorrowedQueries, card::QueryTrigger, memory},
+    operations::{
+        borrowed::BorrowedQueries,
+        card::QueryTrigger,
+        checks::{Sha256Check, sha256_bytes, verify_sha256},
+        memory,
+    },
 };
 use std::num::NonZeroU32;
 
@@ -200,6 +205,20 @@ impl Query {
     }
 }
 
+fn stock_checks(facts: &QueryService) -> Result<Vec<Sha256Check>> {
+    facts
+        .checks
+        .iter()
+        .map(|check| {
+            Sha256Check::from_hex(
+                (check.address as u32) | ALIAS,
+                check.size.try_into().map_err(|_| Error::InvalidLength)?,
+                &check.sha256,
+            )
+        })
+        .collect()
+}
+
 pub(crate) struct Service {
     raw: u32,
     pub base: u32,
@@ -242,19 +261,7 @@ impl Service {
         limits: DebugMemoryLimits,
         io: Option<&mut dyn fujimod_usb::operations::card::BufferIo>,
     ) -> Result<()> {
-        use fujimod_usb::operations::checks::{Sha256Check, sha256_bytes, verify_sha256};
-        let mut checks = self
-            .facts
-            .checks
-            .iter()
-            .map(|c| {
-                Sha256Check::from_hex(
-                    (c.address as u32) | ALIAS,
-                    c.size.try_into().map_err(|_| Error::InvalidLength)?,
-                    &c.sha256,
-                )
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let mut checks = stock_checks(&self.facts)?;
         checks.push(Sha256Check {
             range: MemoryRange::new(
                 Address(self.base | ALIAS),
@@ -290,16 +297,14 @@ impl Service {
             bulk.code_alias == u64::from(ALIAS),
             "Owned service alias differs",
         )?;
-        for check in &facts.checks {
-            let raw = read(
-                session,
-                limits,
-                (check.address as u32) | ALIAS,
-                check.size.try_into().map_err(|_| Error::InvalidLength)?,
-            )
-            .await?;
+        // Before installation there is no qualified bulk mapping. Pipeline
+        // the exact stock ranges even when they are far apart in memory.
+        let checks = stock_checks(facts)?;
+        let ranges = checks.iter().map(|check| check.range).collect::<Vec<_>>();
+        let bytes = memory::read_ranges(session, &ranges, limits).await?;
+        for (check, raw) in checks.iter().zip(bytes) {
             require(
-                format!("{:x}", sha2::Sha256::digest(&raw)) == check.sha256,
+                sha256_bytes(&raw) == check.expected,
                 "Owned service stock code differs",
             )?;
         }
