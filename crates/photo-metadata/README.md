@@ -22,8 +22,9 @@ appends replacement IFD0/GPS directories while keeping existing payloads and the
 offsets. JPEG replaces just EXIF APP1 (or inserts it if absent), with a checked
 16-bit segment limit. RAF appends a new JPEG and redirects the documented preview
 header fields. HEIF appends an Exif item in a new `mdat` and updates its `iloc`
-offset/length, leaving encoded image items in place. These are append-based
-updates: old location bytes remain. They are not privacy-erasure operations.
+offset/length, leaving encoded image items in place and dropping zero padding after
+the last box. These are append-based updates: old location bytes remain. They are
+not privacy-erasure operations.
 
 HEIF reading supports local file-offset and `idat` extents. Writing requires an
 existing, single-extent, file-offset Exif item and 32/64-bit offset/length fields.
