@@ -1,0 +1,114 @@
+{
+  "$schema": "https://fujimod.com/schemas/rom-start.generated.schema.json",
+  "schema": 1,
+  "firmware_id": "xs10-311",
+  "update_sha256": "141e8c3882dd456d3b954fd1dd3681b86e7d001f617dca2fb8d8dfd4f7eede53",
+  "boot_rom": {
+    "sha256": "2a8b69986dd3fad0b73808c44e0834fa95c7b4e4f84e6c8664d4b0a82f7b24a4",
+    "basis": "The X-S10 boot ROM window 0xfff00000..0xfff08000, read from an X-S10 3.11 over FF80, is this reference; it is registered in firmware.json.",
+    "evidence": [
+      {
+        "kind": "measured",
+        "firmware_ids": [
+          "xs10-311"
+        ]
+      }
+    ]
+  },
+  "boot_strap": {
+    "block_id": "boot-strap",
+    "sd_card_word": 0,
+    "serial_flash_word": 24,
+    "basis": "The ROM selects the card when bits 0x18 are clear. Both words are declared virtual inputs following the X-T3, X-E4 and X-T4; the physical X-S10 strap is unmeasured.",
+    "evidence": [
+      {
+        "kind": "stand-in"
+      }
+    ]
+  },
+  "last_write_banks": [
+    {
+      "base": 4294185984,
+      "end": 4294189056,
+      "basis": "Virtual last-write words above the GPIO model used by the first-stage setup, following the X-E4; physical behavior is unmeasured.",
+      "evidence": [
+        {
+          "kind": "stand-in"
+        }
+      ]
+    },
+    {
+      "base": 4211081216,
+      "end": 4211085312,
+      "basis": "Virtual last-write page used by the first-stage setup, following the X-E4; physical behavior is unmeasured.",
+      "evidence": [
+        {
+          "kind": "stand-in"
+        }
+      ]
+    },
+    {
+      "base": 4282384384,
+      "end": 4282916864,
+      "basis": "Virtual setup window following the X-T3 and X-E4; physical behavior is unmeasured.",
+      "evidence": [
+        {
+          "kind": "stand-in"
+        }
+      ]
+    },
+    {
+      "base": 4282920960,
+      "end": 4283432960,
+      "basis": "Virtual setup window following the X-T3 and X-E4, without the modeled still DSP page; physical behavior is unmeasured.",
+      "evidence": [
+        {
+          "kind": "stand-in"
+        }
+      ]
+    }
+  ],
+  "fixed_words": [
+    {
+      "base": 4284497920,
+      "words": [
+        {
+          "offset": 1100,
+          "value": 2097184
+        },
+        {
+          "offset": 1568,
+          "value": 2097184
+        }
+      ],
+      "basis": "Virtual DRAM training results following the X-T3 and X-E4; physical X-S10 values are unmeasured.",
+      "evidence": [
+        {
+          "kind": "stand-in"
+        }
+      ]
+    }
+  ],
+  "power_inputs": [
+    {
+      "register": 0,
+      "value": 45063,
+      "basis": "Follows the X-T4. The stock loader polls register 0 until bit 15 is set: with 0x3007 the ROM start never reaches REC. In the code, the X-S10 startup boot decision (0x012b8c40) reads register 0 and takes the cold-boot path only with bit 0x400 clear, which 0xb007 keeps; the X-E4 value 0xfbff sets it, and that path returns 0 into the power-off halt at 0x012b92d8. No physical X-S10 value at power-on is measured.",
+      "evidence": [
+        {
+          "kind": "stand-in"
+        }
+      ]
+    },
+    {
+      "register": 16,
+      "value": 4,
+      "basis": "The X-S10 loader stores register 16 as the boot reason at boot-information offset 0x140 unchanged (4 gives 4 and 0x10 gives 0x10, read back in the emulated ROM start), unlike the X-T4 loader. Startup (0x012b8c40) takes the cold-boot path for reason 4; with 0x10 the emulated start halts at 0x012b92d8 with UI mode 0. No physical X-S10 value is measured.",
+      "evidence": [
+        {
+          "kind": "stand-in"
+        }
+      ]
+    }
+  ]
+}
