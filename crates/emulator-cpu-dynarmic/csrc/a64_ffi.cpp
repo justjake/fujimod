@@ -37,7 +37,6 @@ struct DynarmicA64 final : Dynarmic::A64::UserCallbacks {
         config.guest_profile = &profile;
         config.external_halt_word = callbacks.halt_word;
         config.hook_system_instructions = true;
-        config.check_cycle_budget = true;
         config.coherent_el1_data_cache = true;
         config.hook_hint_instructions = true;
         config.check_halt_on_memory_access = true;
