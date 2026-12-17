@@ -362,6 +362,24 @@ fn message(
 }
 
 #[cfg(any(unix, windows))]
+fn retry_notification(error: &io::Error) -> bool {
+    // Darwin can report EHOSTDOWN while the camera is joining Personal Hotspot.
+    // Retry only the TCP connect, never a NOTIFY already sent to the camera.
+    #[cfg(target_vendor = "apple")]
+    if error.raw_os_error() == Some(rustix::io::Errno::HOSTDOWN.raw_os_error()) {
+        return true;
+    }
+    matches!(
+        error.kind(),
+        io::ErrorKind::TimedOut
+            | io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::HostUnreachable
+            | io::ErrorKind::NetworkUnreachable
+            | io::ErrorKind::AddrNotAvailable
+    )
+}
+
+#[cfg(any(unix, windows))]
 fn notify_camera(
     offer: &Discover,
     name: &str,
@@ -394,16 +412,7 @@ fn notify_camera(
                 .await;
                 match attempt {
                     Ok(stream) => break stream,
-                    Err(e)
-                        if matches!(
-                            e.kind(),
-                            io::ErrorKind::TimedOut
-                                | io::ErrorKind::ConnectionRefused
-                                | io::ErrorKind::HostUnreachable
-                                | io::ErrorKind::NetworkUnreachable
-                                | io::ErrorKind::AddrNotAvailable
-                        ) =>
-                    {
+                    Err(e) if retry_notification(&e) => {
                         futures_timer::Delay::new(Duration::from_secs(1)).await;
                     }
                     Err(e) => return Err(e),
@@ -560,6 +569,18 @@ mod bind_tests {
         assert_eq!(tcp.local_addr().unwrap(), udp.local_addr().unwrap());
         assert_ne!(tcp.local_addr().unwrap(), first.unwrap());
     }
+    #[cfg(target_vendor = "apple")]
+    #[test]
+    fn hotspot_host_down_allows_another_connect() {
+        let error = io::Error::from_raw_os_error(64);
+        assert_eq!(
+            error.raw_os_error(),
+            Some(rustix::io::Errno::HOSTDOWN.raw_os_error())
+        );
+        assert!(retry_notification(&error));
+        assert!(!retry_notification(&io::ErrorKind::PermissionDenied.into()));
+    }
+
     #[test]
     fn retry_budget_and_other_errors() {
         for (kind, expected) in [
