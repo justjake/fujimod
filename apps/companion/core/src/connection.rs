@@ -49,6 +49,10 @@ pub enum Connect {
     Expired(u64),
     RestoreCameras(Vec<String>),
     InspectCamera(String),
+    RenameCamera {
+        id: String,
+        name: String,
+    },
     LinkPlayback {
         sync: String,
         playback: String,
@@ -206,6 +210,7 @@ pub struct Connection {
     sync_model: Option<String>,
     playback_link: Option<(String, bool)>,
     inspected: Option<String>,
+    nicknames: std::collections::BTreeMap<String, String>,
     receiving_stock: bool,
     activities: std::collections::BTreeMap<String, crate::activity::Activity>,
     pub(crate) signals: Vec<crate::delivery::Diagnostic>,
@@ -343,6 +348,14 @@ impl Connection {
             Route(wifi) => {
                 for activity in self.activities.values_mut() {
                     activity.route(wifi);
+                }
+            }
+            RenameCamera { id, name } => {
+                let name = name.trim();
+                if name.is_empty() {
+                    self.nicknames.remove(&id);
+                } else {
+                    self.nicknames.insert(id, name.to_owned());
                 }
             }
             InspectCamera(id) if self.paired.as_ref() == Some(&id) || self.stock.contains(&id) => {
@@ -734,7 +747,7 @@ impl Connection {
                     sync: sync.then(|| endpoint(id, name.clone(), true)),
                     playback: pc.map(|p| endpoint(p, p.clone(), false)),
                     playback_active: !sync || pc == Some(&monitors.active),
-                    name,
+                    name: self.nicknames.get(id).cloned().unwrap_or(name),
                 }
             })
             .collect();
@@ -748,7 +761,14 @@ impl Connection {
             .rev()
             .filter(|r| Some(&r.item.camera) == camera.as_ref())
             .find_map(|r| r.model.clone())
-            .unwrap_or_else(|| display_name.clone());
+            .or_else(|| {
+                selected?
+                    .sync
+                    .as_ref()
+                    .or(selected?.playback.as_ref())
+                    .map(|c| c.name.clone())
+            })
+            .unwrap_or_default();
         let normalized: String = model
             .to_ascii_uppercase()
             .replace(".PNG", "")
@@ -954,6 +974,32 @@ mod tests {
         assert!(c.target().is_none());
     }
     const PLAYBACK: &str = "FUJIFILM-X70-1C93";
+
+    #[test]
+    fn nickname_never_changes_illustration_or_transport_names() {
+        let service = Transfers::default();
+        let mut c = Connection::default();
+        c.update(
+            Connect::Launch(Launch {
+                paired: Some("sync".into()),
+                camera: Some(PLAYBACK.into()),
+                resume: Some(false),
+            }),
+            &service,
+        );
+        let rename = |name: &str| Connect::RenameCamera {
+            id: "sync".into(),
+            name: name.into(),
+        };
+        c.update(rename("  Dinner camera  "), &service);
+        let v = c.view(&service, None);
+        assert_eq!(v.display_name, "Dinner camera");
+        assert_eq!(v.illustration.as_deref(), Some("X70"));
+        assert_eq!(v.cameras[0].playback.as_ref().unwrap().name, PLAYBACK);
+        assert_eq!(v.cameras[0].sync.as_ref().unwrap().id, "sync");
+        c.update(rename(" "), &service);
+        assert_eq!(c.view(&service, None).display_name, "X70");
+    }
 
     #[test]
     fn one_camera_keeps_both_transports_and_opens_its_playback_gallery() {
