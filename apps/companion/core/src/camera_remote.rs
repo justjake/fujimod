@@ -1,6 +1,10 @@
-//! The camera hosts this network. Never probe automatically on a path change.
+//! The camera hosts this network. Only one worker may use its PTP session at a time.
 use fujimod_fuji_wireless::{client::Purpose, native};
 use std::{future::pending, net::Ipv4Addr, time::Duration};
+
+// Both callers run on dedicated worker threads. A location update can wait
+// for discovery to finish, but a probe should yield to an active update.
+pub(crate) static SESSION: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 // A UDP connect resolves the route without sending a datagram. Only attempt
 // Camera Remote on its local subnet, never on a paired delivery peer address.
@@ -36,7 +40,12 @@ pub(crate) async fn open(
 }
 
 /// Check only the remote greeting and PTP session. No mode changes or capture.
-pub(crate) async fn check(wifi: Ipv4Addr) -> Result<String, String> {
+pub(crate) fn check(wifi: Ipv4Addr) -> Result<String, String> {
+    let _guard = SESSION.try_lock().map_err(|_| "Camera Remote is busy.")?;
+    futures_lite::future::block_on(check_session(wifi))
+}
+
+async fn check_session(wifi: Ipv4Addr) -> Result<String, String> {
     let mut link = open(Purpose::Remote, Some(wifi)).await?;
     let name = link.camera.name.trim();
     link.session
@@ -53,8 +62,7 @@ pub(crate) async fn check(wifi: Ipv4Addr) -> Result<String, String> {
 mod tests {
     #[test]
     fn never_send_a_greeting_over_an_unmatched_route() {
-        let error = futures_lite::future::block_on(super::check(std::net::Ipv4Addr::LOCALHOST))
-            .unwrap_err();
+        let error = super::check(std::net::Ipv4Addr::LOCALHOST).unwrap_err();
         assert!(error.contains("Wi-Fi"));
     }
 }

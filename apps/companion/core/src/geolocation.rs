@@ -271,9 +271,13 @@ impl Geolocation {
         };
         let consent = Arc::new(());
         let permit = Arc::downgrade(&consent);
-        match thread::Builder::new()
-            .spawn(move || futures_lite::future::block_on(push(fix, permit)))
-        {
+        match thread::Builder::new().spawn(move || {
+            let _guard = crate::camera_remote::SESSION
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            permit.upgrade().ok_or("Location expired")?;
+            futures_lite::future::block_on(push(fix, permit))
+        }) {
             Ok(worker) => {
                 self.sending = Some(Flight {
                     _consent: consent,
