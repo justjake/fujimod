@@ -166,6 +166,16 @@
       let rightEdge = select.frame.maxX
       XCTAssertGreaterThan(rightEdge, app.frame.width * 0.9)
       capture("Review")
+      last.tap()
+      let info = app.buttons["Photo info"]
+      XCTAssertTrue(info.waitForExistence(timeout: 5))
+      capture("Frame")
+      info.tap()
+      XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 4))
+      capture("Info")
+      app.buttons["Done"].tap()
+      app.navigationBars.buttons.element(boundBy: 0).tap()
+      XCTAssertTrue(select.waitForExistence(timeout: 4))
       select.tap()
       XCTAssertTrue(close.waitForExistence(timeout: 4))
       XCTAssertEqual(close.frame.maxX, rightEdge, accuracy: 5)
