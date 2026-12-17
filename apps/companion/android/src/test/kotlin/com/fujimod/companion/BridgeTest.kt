@@ -52,7 +52,7 @@ class BridgeTest {
             assertTrue(request.effect is Effect.Authorize)
             core.update(Event.Connection(Connect.Stop))
             assertTrue(core.resolve(request.id, Grant(true).bincodeSerialize()).isEmpty())
-            assertEquals("Start Receiving", core.view.connection.primary)
+            assertEquals("Resume", core.view.connection.primary)
         }
     }
 
