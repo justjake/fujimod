@@ -104,6 +104,13 @@ import XCTest
     capture("Remote")
   }
 
+  private func showConnections(_ app: XCUIApplication) {
+    // Keep both section headers below the navigation bar, even on tall phones.
+    let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.79))
+    let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
+    start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+  }
+
   func testOneCameraWithBothConnections() {
     let app = XCUIApplication()
     app.launchArguments = ["-LiveTestPeer", "YES", "-receive", "NO", "-RemoteDiagnostics", "NO",
@@ -113,7 +120,7 @@ import XCTest
     XCTAssertTrue(app.staticTexts["X70"].waitForExistence(timeout: 10))
     XCTAssertTrue(picker.exists)
     capture("OneCamera")
-    app.swipeUp()
+    showConnections(app)
     XCTAssertTrue(app.buttons["Check Camera Connection"].waitForExistence(timeout: 4))
     XCTAssertFalse(app.buttons["Separate Cameras"].exists)
     capture("OneCameraPlayback")
@@ -137,7 +144,7 @@ import XCTest
     let move = app.buttons["Move to Camera"]
     app.launch()
     XCTAssertTrue(app.staticTexts["X70"].waitForExistence(timeout: 10))
-    app.swipeUp()
+    showConnections(app)
     XCTAssertTrue(playback.waitForExistence(timeout: 4))
     XCTAssertFalse(app.buttons["Camera Remote / XApp Options"].exists)
     XCTAssertFalse(app.buttons["Forget"].exists)
@@ -150,7 +157,7 @@ import XCTest
     app.terminate()
     app.launch()
     XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 10))
-    app.swipeUp()
+    showConnections(app)
     XCTAssertTrue(sync.waitForExistence(timeout: 4))
     XCTAssertFalse(playback.exists)
     sync.tap()
