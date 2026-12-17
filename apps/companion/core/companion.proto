@@ -42,6 +42,9 @@ message Frame {
     // Location is 71 ASCII bytes in Camera Remote GPS format (UTC).
     bytes location = 6;
     bool ready = 7;
+    // Isolated idle benchmark. Signed true in odd records 1,3,... from camera,
+    // signed true in the next even record from phone. EOF ends the trial.
+    bool idle_probe = 8;
   }
 }
 message Offer {

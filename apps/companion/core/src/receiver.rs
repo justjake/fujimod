@@ -11,6 +11,7 @@ use fujimod_fuji_wireless::{
 use futures_lite::{future::block_on, io::AssertAsync};
 #[cfg(target_os = "macos")]
 pub use live::benchmark_once;
+pub use live::idle_probe_once;
 use std::{
     io,
     net::{Ipv4Addr, TcpStream},
@@ -81,7 +82,7 @@ pub(super) fn run(
         };
         ports.listen(direct, live.as_ref(), &opts, shell, actions)
     };
-    match (pc(), live.as_ref()) {
+    let outcome = match (pc(), live.as_ref()) {
         (Err(error), Some(listener)) if !shell.stopped() => {
             // A bad address or unavailable discovery socket must not disable paired delivery.
             *shell.core.listener_issue.lock().unwrap() =
@@ -101,7 +102,11 @@ pub(super) fn run(
             Ok(())
         }
         (result, _) => result,
+    };
+    if let Some(listener) = live {
+        listener.stop_probe(shell);
     }
+    outcome
 }
 
 pub(crate) fn local_address(address: &str) -> Result<Ipv4Addr> {
