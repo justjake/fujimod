@@ -118,6 +118,14 @@ pub struct ImageRow {
     selected: bool,
     saved: bool,
     preview: bool,
+    capture_date: String,
+    size: u32,
+    width: u32,
+    height: u32,
+    protected: bool,
+    rating: u8,
+    flagged: bool,
+    rejected: bool,
 }
 #[derive(Serialize, Facet)]
 pub struct ImportRow {
@@ -195,6 +203,9 @@ pub struct ConnectionScreen {
     pub review_title: String,
     pub review_detail: Option<String>,
     pub(crate) gallery: Vec<ImageRow>,
+    gallery_loading: bool,
+    gallery_page: u32,
+    gallery_pages: u32,
     pub(crate) selected: u32,
     pub(crate) previous: bool,
     pub(crate) next: bool,
@@ -1011,6 +1022,9 @@ impl Connection {
             pending_offer,
             review_title,
             review_detail,
+            gallery_loading: g.is_some_and(|g| g.loading),
+            gallery_page: g.map_or(0, |g| g.page + 1),
+            gallery_pages: g.map_or(0, |g| g.pages),
             gallery: g
                 .map(|g| {
                     g.items
@@ -1022,6 +1036,14 @@ impl Connection {
                             selected: g.selected.contains_key(&i.handle),
                             saved: i.saved,
                             preview: i.preview,
+                            capture_date: i.photo.capture_date.clone(),
+                            size: i.photo.size,
+                            width: i.width,
+                            height: i.height,
+                            protected: i.protected,
+                            rating: i.marks.rating,
+                            flagged: i.marks.flagged,
+                            rejected: i.marks.rejected,
                         })
                         .collect()
                 })

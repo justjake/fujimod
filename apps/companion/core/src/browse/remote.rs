@@ -24,12 +24,11 @@ impl Source<'_> {
         &mut self,
         session: &mut Connection<S>,
         handle: u32,
-    ) -> Result<(Photo, Option<Vec<u8>>)> {
+    ) -> Result<(fujimod_ptp::ObjectInfo, Option<Vec<u8>>)> {
         let (info, preview) =
             gallery::original_preview(session, self.gallery.profile, handle, MAX_PREVIEW).await?;
-        let photo = Photo::from(&info);
-        self.originals.insert(handle, info);
-        Ok((photo, preview))
+        self.originals.insert(handle, info.clone());
+        Ok((info, preview))
     }
 }
 

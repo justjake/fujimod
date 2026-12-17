@@ -192,6 +192,9 @@ impl GalleryAction {
     fn diagnostic_name(&self) -> &'static str {
         match self {
             Self::Toggle { .. } => "GalleryAction.toggle",
+            Self::Mark { .. } => "GalleryAction.mark",
+            Self::ClearSelection => "GalleryAction.clearSelection",
+            Self::Choose { .. } => "GalleryAction.choose",
             Self::Next => "GalleryAction.next",
             Self::Previous => "GalleryAction.previous",
             Self::Download | Self::ImportAll { .. } => "GalleryAction.download",
