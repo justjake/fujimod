@@ -34,6 +34,12 @@
       XCTAssertTrue(stars.waitForExistence(timeout: 6))
       XCTAssertFalse(app.buttons["Flag"].exists)
       XCTAssertFalse(app.buttons["Reject"].exists)
+      // The stock fixture already has four stars in its MakerNote. Tapping
+      // the current rating clears it, so exercise that path when present.
+      if stars.isSelected && !app.buttons["5 stars"].isSelected {
+        stars.tap()
+        XCTAssertTrue(stars.wait(for: \.isSelected, toEqual: false, timeout: 5))
+      }
       stars.tap()
       XCTAssertTrue(stars.wait(for: \.isSelected, toEqual: true, timeout: 5))
       capture("RemoteFrame")
