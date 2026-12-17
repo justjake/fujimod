@@ -85,9 +85,8 @@ private struct Thumbnail: View {
   let key: String
   let name: String
   var full = false
-  var preview = false
   var body: some View {
-    let url = preview ? Library.folder.appending(path: key + ".preview") : Library.thumbnail(key)
+    let url = Library.thumbnail(key)
     Color.white.opacity(0.08).aspectRatio(full ? 0.8 : 1, contentMode: .fit)
       .overlay {
         AsyncImage(url: url) { image in

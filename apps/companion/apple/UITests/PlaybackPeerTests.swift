@@ -70,9 +70,21 @@
       XCTAssertEqual(photo.value as? String, "Saved")
       capture("RemoteImport")
       let camera = app.tabBars.buttons["Camera"].firstMatch
-      camera.tap()
-      XCTAssertTrue(camera.wait(for: \.isSelected, toEqual: true, timeout: 5))
-      Thread.sleep(forTimeInterval: 2)
+      let record = app.tabBars.buttons["Record"].firstMatch
+      record.tap()
+      XCTAssertTrue(record.wait(for: \.isSelected, toEqual: true, timeout: 5))
+      review.tap()
+      XCTAssertTrue(photo.waitForExistence(timeout: 4))
+      XCTAssertEqual(photo.value as? String, "Saved")
+      func pauseReceiver() {
+        camera.tap()
+        XCTAssertTrue(camera.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        let pause = app.buttons["Pause"].firstMatch
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        pause.tap()
+        XCTAssertTrue(app.buttons["Resume"].firstMatch.waitForExistence(timeout: 10))
+      }
+      pauseReceiver()
       app.terminate()
       // Allow the peer to bring up the access point again.
       Thread.sleep(forTimeInterval: 6)
@@ -131,8 +143,7 @@
       capture("RemoteUnsaved")
       app.buttons["Cancel"].tap()
       app.buttons["All"].tap()
-      camera.tap()
-      XCTAssertTrue(camera.wait(for: \.isSelected, toEqual: true, timeout: 5))
+      pauseReceiver()
     }
 
     func testReviewAfterConnecting() throws {
