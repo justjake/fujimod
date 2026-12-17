@@ -105,7 +105,7 @@ fn x70_stock_camera_remote() {
     assert_eq!(lease["server"], json!([192, 168, 0, 1]), "{state}");
     let ip: [u8; 4] = serde_json::from_value(lease["address"].clone()).unwrap();
     eprintln!("X70 lease {lease}");
-    assert_ne!(ip, [0; 4]);
+    assert!(fujimod_fuji_wireless::camera_remote_local(ip.into()));
     camera.run_for(0.5).unwrap();
     for live in [false, true] {
         let peer = std::thread::spawn(move || {

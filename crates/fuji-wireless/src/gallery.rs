@@ -606,7 +606,9 @@ pub struct Negotiation {
 }
 async fn optional_number<T: Transport>(s: &mut Session<T>, property: u16) -> Result<Option<u32>> {
     match get(s, property).await {
-        Ok(bytes) => Ok(Some(number(&bytes)?)),
+        Ok(bytes) => number(&bytes).map(Some).map_err(|_| {
+            Error::Protocol(format!("revision {property:#06x} has {} bytes", bytes.len()))
+        }),
         Err(Error::Ptp(fujimod_ptp::Error::Response {
             code: fujimod_ptp::DEVICE_PROP_NOT_SUPPORTED,
             ..

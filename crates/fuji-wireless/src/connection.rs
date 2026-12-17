@@ -6,6 +6,13 @@ use futures_lite::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 /// The camera's TCP port for PTP.
 pub const PTP_PORT: u16 = 55740;
 
+/// Candidate phone address on a camera-hosted network. X70 1.10 uses
+/// 192.168.0.1/16 and assigns 192.168.<low clock byte>.2 to the phone.
+/// This is a route hint only. Verify the actual camera greeting separately.
+pub fn camera_remote_local(ip: std::net::Ipv4Addr) -> bool {
+    matches!(ip.octets(), [192, 168, 0, 2..=254] | [192, 168, _, 2])
+}
+
 const REQUEST_LENGTH: usize = 82;
 const REQUEST: u32 = 1;
 const ACKNOWLEDGE: u32 = 2;
