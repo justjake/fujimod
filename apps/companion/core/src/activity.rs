@@ -230,6 +230,7 @@ mod tests {
     fn snapshot(status: Option<&str>) -> DeliveryScreen {
         DeliveryScreen {
             current: status.map(|s| PhotoTransfer {
+                filename: Some("DSCF0002.JPG".into()),
                 completed: 2,
                 depth: 1,
                 total: 3,
