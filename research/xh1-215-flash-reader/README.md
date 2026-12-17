@@ -86,6 +86,19 @@ is not proposed here.
   reproduces the 128-byte helper byte-for-byte (`helper.bin` =
   `flash-reader.bin`, hash above). The served `flash-reader.json` is staged by
   the public builder from `manifest.json`/`callback.json`.
+- The committed `flash-reader.json` names its image `flash-reader.bin`, which
+  is build output and not committed. `flash_reader_plan` and `flash_backup`
+  validate the image bytes, so they take the staged runtime pair, not the
+  research copy:
+
+  ```sh
+  python3 research/xh1-215-flash-reader/prepare.py --dat FWUP0015.DAT --catalog catalog --out build/xh1-215
+  cargo run -p fujimod-workflows --features artifact-build --example flash_reader_build -- build/xh1-215/stage.json
+  cargo run -q -p fujimod-workflows --features artifact-build --example flash_reader_plan -- build/xh1-215/runtime/xh1-215/flash-reader.json
+  # xh1-215: 128 payload bytes, 67108864 flash bytes, 524288-byte buffer
+  cargo run -q -p fujimod-workflows --features artifact-build --example flash_backup -- build/xh1-215/runtime/xh1-215/flash-reader.json OUT
+  # xh1-215: validated 128 reader bytes; 67108864 flash bytes
+  ```
 - An emulation harness (Unicorn, ARM mode) ran the staged helper three times
   against a fake `flash_read_wait` that clobbers `r1`–`r3` and `r12`, and
   checked each call's 24-byte result (`ok`, status, counter, source, size,
