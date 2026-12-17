@@ -139,11 +139,16 @@ import XCTest
     let app = XCUIApplication()
     app.launchArguments = ["-LiveTestPeer", "YES", "-receive", "NO", "-RemoteDiagnostics", "NO",
                            "-camera", "FUJIFILM-X70-AB12"]
-    let row = app.buttons["Destination Name"]
-    func expect(_ name: String) {
-      let match = NSPredicate(format: "value == %@", name)
-      XCTAssertTrue(app.buttons.matching(match).firstMatch.waitForExistence(timeout: 5))
-      XCTAssertEqual(row.value as? String, name)
+    let destination = app.textFields["Destination Name"]
+    let address = app.textFields["Camera IP"]
+    func expect(_ field: XCUIElement, _ text: String) {
+      let match = NSPredicate(format: "value == %@", text)
+      XCTAssertTrue(app.textFields.matching(match).firstMatch.waitForExistence(timeout: 5))
+      XCTAssertEqual(field.value as? String, text)
+    }
+    func clear(_ field: XCUIElement, _ text: String) {
+      field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+      field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: text.count))
     }
     func launch() {
       app.launch()
@@ -165,28 +170,34 @@ import XCTest
     app.buttons["Show QR Code"].tap()
     XCTAssertTrue(edit.waitForExistence(timeout: 4))
     app.buttons["Done"].firstMatch.tap()
-    expect("Studio-WiFi")
+    expect(destination, "Studio-WiFi")
+    expect(address, "Automatic")
     capture("HotspotDestination")
-    row.tap()
-    let alert = app.alerts["Destination Name"]
-    let field = alert.textFields.firstMatch
-    XCTAssertTrue(field.waitForExistence(timeout: 4))
-    let name = try XCTUnwrap(field.value as? String)
-    field.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-    field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: name.count))
-    field.typeText("Photo Desk")
-    alert.staticTexts["Destination Name"].tap()
-    alert.buttons["Save"].tap()
-    expect("Photo-Desk")
+    destination.tap()
+    destination.typeText("Photo Desk")
+    expect(destination, "Photo Desk")
+    XCTAssertFalse(app.alerts.firstMatch.exists)
+    capture("EditDestination")
+    address.tap()
+    expect(destination, "Photo-Desk")
+    address.typeText("192.168.1.6")
+    expect(address, "192.168.1.6")
+    capture("EditIP")
+    address.typeText("\n")
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
     app.terminate()
     launch()
-    expect("Photo-Desk")
-    row.tap()
-    let reset = alert.buttons["Use Default Name"]
-    XCTAssertTrue(reset.waitForExistence(timeout: 4))
-    capture("EditDestination")
-    reset.tap()
-    expect("Studio-WiFi")
+    expect(destination, "Photo-Desk")
+    expect(address, "192.168.1.6")
+    capture("SavedSettings")
+    clear(address, "192.168.1.6")
+    clear(destination, "Photo-Desk")
+    destination.typeText("\n")
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+    app.terminate()
+    launch()
+    expect(destination, "Studio-WiFi")
+    expect(address, "Automatic")
   }
   #endif
 
