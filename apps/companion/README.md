@@ -249,7 +249,14 @@ The track stays in memory. At import, the nearest usable location within
 five minutes of capture sets the Photos asset location. The original stays
 intact. Switching to Push to Camera also discards the track.
 
-For automatic updates, enable GEOTAGGING on the X70, start WIRELESS
+With a paired camera, enable receiving and use **Push to Camera** or **Both**.
+Fujimod Sync answers a signed request from the selected camera with the
+latest sample up to one minute old. Sync never sends the import track.
+The location exchange has its own connection on the paired hotspot. Its
+contents are authenticated and visible to anyone who can observe the stream.
+Use only a trusted hotspot. PC AUTO SAVE imports use the local track only.
+
+For an unpaired camera, enable GEOTAGGING on the X70, start WIRELESS
 COMMUNICATION and join the camera's Wi-Fi network. Use only a trusted
 network. Camera Remote checks a reported X70 name without authentication
 or encryption. It requires a separate connection from PC AUTO SAVE and

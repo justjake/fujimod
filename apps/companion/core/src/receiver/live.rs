@@ -1,4 +1,4 @@
-//! One JPEG or RAM benchmark per connection. Only control records carry HMAC tags.
+//! One JPEG, location request or RAM benchmark per connection. Only control records carry HMAC tags.
 //! One HMAC key covers both directions, with disjoint record numbers.
 //! Record 0 proves the phone knows the pairing secret before the camera sends metadata.
 //! 1 is metadata, 2 is the decision, 3.. are chunks, and MAX is the receipt.
@@ -200,6 +200,13 @@ impl<'a> Listener<'a> {
             shell.refresh();
         }
         let offer = match request {
+            Request::Location => {
+                if !shell.stopped() {
+                    // A location error must never fail or acknowledge a photo.
+                    let _ = send_location(&mut stream, &session, shell.core, &self.camera);
+                }
+                return Ok(());
+            }
             Request::Benchmark(size) => {
                 // Keep this connection completely outside the photo state machine,
                 // including on failure. The benchmark reports its own outcome.
@@ -257,8 +264,31 @@ impl Connection<'_> {
 
 #[derive(Debug, PartialEq)]
 enum Request {
+    Location,
     Photo(live_protocol::Offer),
     Benchmark(u32),
+}
+
+fn send_location(
+    stream: &mut impl Write,
+    session: &Session,
+    core: &crate::Transfers,
+    camera: &str,
+) -> Result<()> {
+    let body = core
+        .sync_location
+        .lock()
+        .unwrap()
+        .as_ref()
+        .filter(|sync| sync.camera == camera)
+        .map(|sync| {
+            Body::Location(
+                sync.current()
+                    .map(|fix| fix.as_str().to_owned().into())
+                    .unwrap_or_default(),
+            )
+        });
+    session.send(stream, 2, body)
 }
 
 fn authenticate(
@@ -303,8 +333,8 @@ fn frame_kind(mut bytes: &[u8]) -> Result<(u32, &[u8])> {
     let mut value = &[][..];
     while !bytes.is_empty() {
         let (field, wire) = decode_key(&mut bytes)?;
-        if (1..=5).contains(&field) {
-            if kind != 0 && (kind != field || field == 5) {
+        if (1..=6).contains(&field) {
+            if kind != 0 && (kind != field || field >= 5) {
                 return Ok((0, &[]));
             }
             kind = field;
@@ -341,7 +371,7 @@ fn read_offer(stream: &mut impl Read, session: &Session, conn: Connection<'_>) -
                     continue;
                 }
             }
-            3 | 5 => {
+            3 | 5 | 6 => {
                 conn.ok(Stage::ReadOffer);
                 conn.run(Stage::VerifyOffer, || session.verify(stream, 1, &wire))?;
                 // Prost narrows a uint32 varint modulo 2^32. Reject a wider
@@ -357,6 +387,7 @@ fn read_offer(stream: &mut impl Read, session: &Session, conn: Connection<'_>) -
                 let frame = live_protocol::Frame::decode(wire)
                     .inspect_err(|e| conn.error(Stage::ReadOffer, e, 0))?;
                 match frame.body {
+                    Some(Body::Location(v)) if v.is_empty() => return Ok(Request::Location),
                     Some(Body::Offer(offer)) => return Ok(Request::Photo(offer)),
                     Some(Body::BenchmarkBytes(size)) => {
                         benchmark::validate(conn, count, hello_depth, size)?;
@@ -930,6 +961,83 @@ mod tests {
         assert!(Trace::open(&folder).is_err());
         assert_eq!(trace.file.metadata().unwrap().len(), Trace::LIMIT);
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn location_requires_a_signed_request_and_current_camera_consent() {
+        use crate::{
+            connection::Fix,
+            geolocation::{GeoMode, Geolocation},
+        };
+        let session = Session::new(&[1; 32], &[2; 64]);
+        let mut req = Vec::new();
+        session
+            .send(&mut req, 1, Some(Body::Location(Default::default())))
+            .unwrap();
+        assert_eq!(&req[..3], &[2, 50, 0]);
+        assert_eq!(
+            read_offer(&mut req.as_slice(), &session, Connection::accepted()).unwrap(),
+            Request::Location
+        );
+        req[3] ^= 1;
+        assert!(read_offer(&mut req.as_slice(), &session, Connection::accepted()).is_err());
+
+        let core = Transfers::default();
+        let mut geo = Geolocation::default();
+        let reply = |camera| {
+            let mut bytes = Vec::new();
+            send_location(&mut bytes, &session, &core, camera).unwrap();
+            session.read(&mut bytes.as_slice(), 2, |_| {}).unwrap()
+        };
+        let time = time::OffsetDateTime::now_utc().unix_timestamp() as f64 - 978_307_201.;
+        let fix = Fix {
+            time,
+            latitude: -45.5,
+            longitude: 90.25,
+            accuracy: 100.,
+        };
+        for mode in [GeoMode::Push, GeoMode::Record, GeoMode::Both, GeoMode::Off] {
+            geo.select(mode, &core, Some("camera"));
+            geo.permission(true, &core);
+            geo.sample(
+                Fix {
+                    time: time - 61.,
+                    ..fix.clone()
+                },
+                &core,
+            );
+            let push = geo.pushes();
+            assert_eq!(
+                reply("camera"),
+                push.then(|| Body::Location(Default::default()))
+            );
+            geo.sample(fix.clone(), &core);
+            geo.sample(
+                Fix {
+                    time: time - 1.,
+                    latitude: 0.,
+                    ..fix.clone()
+                },
+                &core,
+            );
+            assert!(!geo.busy());
+            assert_eq!(reply("other"), None);
+            if push {
+                let Some(Body::Location(bytes)) = reply("camera") else {
+                    panic!()
+                };
+                assert_eq!(bytes.len(), 71);
+                assert!(bytes.starts_with(b"4530.000000,S 09015.000000,E "));
+            } else {
+                assert_eq!(reply("camera"), None);
+            }
+            assert_eq!(
+                core.closest(time).is_some(),
+                matches!(mode, GeoMode::Record | GeoMode::Both)
+            );
+            geo.permission(false, &core);
+            assert_eq!(reply("camera"), None);
+        }
     }
 
     #[test]
