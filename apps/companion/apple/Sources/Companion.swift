@@ -100,6 +100,7 @@ private struct CameraHome: View {
   @State private var forgetting: ReceiverCamera?
   @StateObject private var network = CameraNetwork()
   @Environment(\.scenePhase) private var scenePhase
+  @State private var pickingBody = false
   @State private var editingName = false
   @State private var nickname = ""
   @AppStorage("RemoteDiagnostics") private var remote = Diagnostics.configured
@@ -119,6 +120,9 @@ private struct CameraHome: View {
           if !Task.isCancelled { network.refresh() }
         }
       }
+      .sheet(isPresented: $pickingBody, onDismiss: { session.connect(.searchBodies(nil)) }) {
+        CameraBodyPicker()
+      }
       .onChange(of: v.camera) { network.reset() }
       .confirmationDialog(
         forgetting.map { "Forget " + $0.name + " in " + ($0.sync ? "Fujimod Sync" : "PC Auto Save") + "?" } ?? "",
@@ -130,9 +134,7 @@ private struct CameraHome: View {
       }
       .scrollDismissesKeyboard(.immediately)
       .toolbar {
-        if v.cameras.count > 1 {
-          ToolbarItem(placement: .topBarLeading) { ReceiverPicker() }
-        }
+        ToolbarItem(placement: .topBarLeading) { ReceiverPicker() }
         ToolbarItem(placement: .topBarTrailing) {
           Text("Build " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"))
             .font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(.primary).padding(.horizontal, 8)
@@ -150,16 +152,6 @@ private struct CameraHome: View {
       }
   }
 
-  private static let images: [String: UIImage] = {
-    var result = [String: UIImage]()
-    for name in ["X70", "X100T"] {
-      if let path = Bundle.main.path(forResource: name, ofType: "png") {
-        result[name] = UIImage(contentsOfFile: path)
-      }
-    }
-    return result
-  }()
-
   private func forget(_ camera: ReceiverCamera, in view: ConnectionScreen) -> some View {
     Button("Forget", role: .destructive) { forgetting = camera }
       .disabled(!view.canReconfigure)
@@ -172,13 +164,19 @@ private struct CameraHome: View {
     let failure = sync == nil ? nil : log.pairingFailure
     Section {
       VStack(spacing: 6) {
-        if let name = v.illustration,
-           let art = Self.images[name] {
-          Image(uiImage: art).renderingMode(.original).resizable().scaledToFit()
-            .frame(height: 112)
-            .shadow(color: .black.opacity(0.18), radius: 8, y: 5)
-            .padding(.bottom, 4).accessibilityHidden(true)
+        Button {
+          session.connect(.searchBodies(""))
+          pickingBody = true
+        } label: {
+          CameraArtwork(asset: v.illustration)
+            .frame(width: 204, height: 112)
+            .shadow(color: .black.opacity(0.16), radius: 8, y: 5)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Choose Camera Body")
+        .accessibilityValue(v.illustration ?? "Automatic")
+        .padding(.bottom, 4)
         HStack(spacing: 8) {
           Text(v.displayName).font(.title2.bold()).accessibilityAddTraits(.isHeader)
           if let selected {
@@ -214,38 +212,36 @@ private struct CameraHome: View {
     }
     GeolocationSection(geo: v.geo, send: session.connect)
     WiFiSection(network: network)
-    if sync != nil || !v.paired {
-      Section {
-        if let pair = v.setup.first(where: { $0.event == .pair }) {
-          Button { session.connect(pair.event) } label: {
-            Label(pair.title, systemImage: "qrcode")
-          }.disabled(!pair.enabled)
-        }
-        if let failure {
-          VStack(alignment: .leading, spacing: 6) {
-            Text(failure.message).font(.headline)
-            Text("Pair again with a QR code to resume transfers.").foregroundStyle(.secondary)
-            if let report = log.row(log.screen.reportIndex),
-               let count = report.fields["depth"], (1...64).contains(count) {
-              Label(count == 1 ? "1 photo queued" : "\(count) photos queued", systemImage: "photo.stack")
-                .font(.subheadline.weight(.medium)).padding(.top, 3)
-            }
-          }.fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
-          DisclosureGroup("How to Pair Again") {
-            Text("1. Tap Forget in Fujimod Sync, then Show Pairing QR Code.")
-            Text("2. On the camera, open Companion App Setup → Scan QR Code. Scan the code and choose Pair.")
-            Text("3. Tap Save Pairing on this iPhone.")
-            Text("Pairing again clears the transfer queue. The photos stay on the SD card.")
-              .foregroundStyle(.secondary)
-          }.font(.subheadline)
-        }
-        TransferDetails(camera: sync)
-        if let sync { forget(sync, in: v) }
-      } header: {
-        Text("Fujimod Sync").font(.headline).foregroundStyle(.primary).textCase(nil)
-      } footer: {
-        Text("Continuously sync photos as you shoot. Works with Personal Hotspot. Requires custom firmware.")
+    Section {
+      if let pair = v.setup.first(where: { $0.event == .pair }) {
+        Button { session.connect(pair.event) } label: {
+          Label(pair.title, systemImage: "qrcode")
+        }.disabled(!pair.enabled)
       }
+      if let failure {
+        VStack(alignment: .leading, spacing: 6) {
+          Text(failure.message).font(.headline)
+          Text("Pair again with a QR code to resume transfers.").foregroundStyle(.secondary)
+          if let report = log.row(log.screen.reportIndex),
+             let count = report.fields["depth"], (1...64).contains(count) {
+            Label(count == 1 ? "1 photo queued" : "\(count) photos queued", systemImage: "photo.stack")
+              .font(.subheadline.weight(.medium)).padding(.top, 3)
+          }
+        }.fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
+        DisclosureGroup("How to Pair Again") {
+          Text("1. Tap Forget in Fujimod Sync, then Show Pairing QR Code.")
+          Text("2. On the camera, open Companion App Setup → Scan QR Code. Scan the code and choose Pair.")
+          Text("3. Tap Save Pairing on this iPhone.")
+          Text("Pairing again clears the transfer queue. The photos stay on the SD card.")
+            .foregroundStyle(.secondary)
+        }.font(.subheadline)
+      }
+      TransferDetails(camera: sync)
+      if let sync { forget(sync, in: v) }
+    } header: {
+      Text("Fujimod Sync").font(.headline).foregroundStyle(.primary).textCase(nil)
+    } footer: {
+      Text("Continuously sync photos as you shoot. Works with Personal Hotspot. Requires custom firmware.")
     }
     Section {
       PCImportPanel(destination: session.destination, camera: playback)

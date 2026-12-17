@@ -31,6 +31,12 @@ struct ReceiverPicker: View {
           Text(verbatim: camera.name).tag(camera.id)
         }
       }
+      #if os(iOS)
+      Divider()
+      Button("Add Camera", systemImage: "plus") {
+        session.connect(.addCamera(UUID().uuidString))
+      }
+      #endif
     } label: {
       HStack(spacing: 5) {
         Image(systemName: "camera")
@@ -38,6 +44,7 @@ struct ReceiverPicker: View {
       }
     }
     .menuIndicator(.hidden)
+    .disabled(!view.canSelectCamera)
     .accessibilityLabel("Camera")
     .accessibilityValue(view.displayName)
   }

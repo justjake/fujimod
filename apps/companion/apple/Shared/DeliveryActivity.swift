@@ -5,6 +5,7 @@ struct DeliveryActivity: ActivityAttributes {
   static let cameraURL = URL(string: "fujimod://camera")!
   static let hotspotURL = URL(string: "fujimod://personal-hotspot")!
   var camera: String
+  var illustration: String?
 
   enum Phase: String, Codable {
     case listening, connected, importing, paused, waiting, disconnected, complete

@@ -28,6 +28,7 @@ extension DeliveryActivity.ContentState {
   @MainActor private final class Receiver {
     let notificationID: String
     var name: String
+    var illustration: String?
     var endpoint: String?
     var revision: UInt64?
     var content: ActivityContent<DeliveryActivity.ContentState>
@@ -36,6 +37,7 @@ extension DeliveryActivity.ContentState {
     init(_ profile: CameraProfile, _ camera: ReceiverCamera) {
       notificationID = "incoming." + profile.id
       name = profile.name
+      illustration = profile.illustration
       content = Self.content(for: camera)
     }
 
@@ -47,7 +49,7 @@ extension DeliveryActivity.ContentState {
     func start() {
       guard activity == nil, UIApplication.shared.applicationState == .active,
         ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-      activity = try? Activity.request(attributes: DeliveryActivity(camera: name), content: content)
+      activity = try? Activity.request(attributes: DeliveryActivity(camera: name, illustration: illustration), content: content)
     }
 
     func end() {
@@ -121,7 +123,7 @@ extension DeliveryActivity.ContentState {
   }
 
   private func update(_ cameras: [CameraProfile]) {
-    let ids = Set(cameras.map(\.id))
+    let ids = Set(cameras.filter { $0.sync != nil || $0.playback != nil }.map(\.id))
     for id in receivers.keys where !ids.contains(id) {
       receivers.removeValue(forKey: id)?.end()
     }
@@ -131,10 +133,11 @@ extension DeliveryActivity.ContentState {
       let receiver: Receiver
       if let existing = receivers[profile.id] {
         receiver = existing
-        if receiver.name != profile.name {
+        if receiver.name != profile.name || receiver.illustration != profile.illustration {
           // Activity attributes are immutable.
           receiver.end()
           receiver.name = profile.name
+          receiver.illustration = profile.illustration
           receiver.revision = nil
         }
         guard receiver.endpoint != camera.id || receiver.revision != view.revision else { continue }

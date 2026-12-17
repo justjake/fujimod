@@ -45,9 +45,7 @@ struct Review: View {
       }
     }.background(.black)
       .toolbar {
-        if v.cameras.count > 1 {
-          ToolbarItem(placement: .navigation) { ReceiverPicker() }
-        }
+        ToolbarItem(placement: .navigation) { ReceiverPicker() }
         ToolbarItem {
           Button("Import History", systemImage: "clock.arrow.circlepath") { session.send(.history) }
         }

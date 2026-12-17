@@ -144,6 +144,8 @@ struct WiFiSection: View {
 }
 
 struct CameraRemoteSection: View {
+  @EnvironmentObject private var session: Session
+  private let profile: String?
   @ObservedObject var network: CameraNetwork
   @AppStorage private var name: String
   @AppStorage private var contact: Double
@@ -151,6 +153,7 @@ struct CameraRemoteSection: View {
 
   init(network: CameraNetwork, profile: String?) {
     self.network = network
+    self.profile = profile
     let key = "CameraRemote." + (profile.map { "profile." + $0 } ?? "unassigned")
     _name = AppStorage(wrappedValue: "", key + ".name")
     _contact = AppStorage(wrappedValue: 0, key + ".contact")
@@ -161,6 +164,7 @@ struct CameraRemoteSection: View {
       Button {
         Task {
           if let camera = await network.check() {
+            if let profile { session.connect(.learnCamera(id: profile, name: camera)) }
             name = camera
             contact = Date.now.timeIntervalSince1970
           }
