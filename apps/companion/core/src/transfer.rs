@@ -155,6 +155,7 @@ pub struct Transfers {
     status: Mutex<View>,
     pub(crate) listener_issue: Mutex<Option<String>>,
     review: Mutex<Option<String>>,
+    pub(crate) review_sources: Mutex<Vec<String>>,
     pub(crate) confirm_imports: AtomicBool,
     offer_sequence: std::sync::atomic::AtomicU64,
 }

@@ -177,7 +177,7 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
             let selected = std::mem::take(&mut g.selected);
             source.completed += remote::download(session, source, inbox, shell, selected).await?;
             for item in &mut g.items {
-                item.saved = inbox.saved(camera, &item.photo);
+                item.saved |= inbox.saved(camera, &item.photo);
             }
             g.done = false;
             dispatch(shell, Event::Resume(g));
@@ -215,7 +215,7 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
                 let info = wifi::object_info(session, handle).await?;
                 let photo = Photo::from(&info);
                 let mut bytes = None;
-                if !inbox.saved(camera, &photo)
+                if inbox.review_receipt(camera, &photo).is_none()
                     && info.thumb_format != 0
                     && info.thumb_size <= MAX_PREVIEW as u32
                 {
@@ -227,8 +227,9 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
                 }
                 (handle, photo, bytes)
             };
-            let id = stage::id(camera, &photo);
-            let saved = inbox.saved(camera, &photo);
+            let receipt = inbox.review_receipt(camera, &photo);
+            let saved = receipt.is_some();
+            let id = receipt.unwrap_or_else(|| stage::id(camera, &photo));
             let mut preview = false;
             if let Some(data) =
                 bytes.filter(|data| data.starts_with(&[0xff, 0xd8]) && data.len() <= MAX_PREVIEW)

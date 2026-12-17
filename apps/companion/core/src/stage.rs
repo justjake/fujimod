@@ -131,6 +131,25 @@ impl<'a> Inbox<'a> {
         Err(fail("Couldn’t read the interrupted import."))
     }
 
+    // Review can show imports through other endpoints linked to this camera.
+    // Keep automatic sender acknowledgments scoped to their own endpoint.
+    pub(super) fn review_receipt(&self, camera: &str, photo: &Photo) -> Option<String> {
+        if self.saved(camera, photo) {
+            return Some(id(camera, photo));
+        }
+        if photo.capture_date.is_empty() {
+            return None;
+        }
+        let sources = self.shell.core.review_sources.lock().unwrap().clone();
+        if !sources.iter().any(|s| s == camera) {
+            return None;
+        }
+        sources
+            .iter()
+            .find(|s| *s != camera && self.saved(s, photo))
+            .map(|s| id(s, photo))
+    }
+
     pub(super) fn new(folder: &'a Path, shell: &'a Shell<'a>) -> Result<Self> {
         fs::create_dir_all(folder).map_err(fail)?;
         Ok(Self {
@@ -459,6 +478,18 @@ mod tests {
         let contents = fs::read(&path).unwrap();
         let inbox = Inbox::new(&folder, &shell).unwrap();
         assert!(inbox.saved("camera", &photo));
+        let remote = "remote:primary";
+        assert!(inbox.review_receipt(remote, &photo).is_none());
+        *shell.core.review_sources.lock().unwrap() = vec![remote.into(), "camera".into()];
+        assert_eq!(
+            inbox.review_receipt(remote, &photo),
+            Some(id("camera", &photo))
+        );
+        assert!(inbox.review_receipt("remote:another", &photo).is_none());
+        let mut other = photo.clone();
+        other.capture_date = "20261213T120000".into();
+        assert!(inbox.review_receipt(remote, &other).is_none());
+        assert!(!inbox.saved(remote, &photo));
         let bad = folder.join(format!("{}.saved", id("other", &photo)));
         fs::write(&bad, contents).unwrap();
         assert!(!inbox.saved("other", &photo));
