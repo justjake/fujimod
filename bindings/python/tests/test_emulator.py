@@ -342,8 +342,29 @@ def test_boot_report_decodes_the_stopped_guest_observation() -> None:
     assert report["instructions"] == 120
     assert report["menu_node"] == 7
     assert report["pending"] is False
-    with pytest.raises(RuntimeError, match="unknown status"):
+    with pytest.raises(RuntimeError, match="unknown status: 'ready'"):
         _boot_report({"status": "ready"})
+
+
+@pytest.mark.parametrize("status", ["time-limit", "powered-off"])
+def test_boot_report_decodes_every_native_end_of_boot(status: str) -> None:
+    # The native EXR II boot ends with these when its time limit passes or
+    # the camera drops its supply, as an X70 restart does.
+    report = _boot_report({
+        "status": status,
+        "instructions": 1,
+        "virtual_ticks": 1,
+        "ui_mode": 0xFFFFFFFF,
+        "system_mode": 0xFFFFFFFF,
+        "menu_active": 0xFFFFFFFF,
+        "pending_mode": 0xFFFFFFFF,
+        "menu_node": 0xFFFFFFFF,
+        "pending": True,
+        "setup_presses": 0,
+        "translation_cache_size_bytes": 0,
+        "failure": None,
+    })
+    assert report["status"] == status
 
 
 def test_failure_poll_preserves_native_values_without_full_observation() -> None:
