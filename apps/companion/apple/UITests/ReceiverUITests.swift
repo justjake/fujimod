@@ -134,6 +134,62 @@ import XCTest
     capture("OneCameraReview")
   }
 
+  #if targetEnvironment(simulator)
+  func testHotspotDestination() throws {
+    let app = XCUIApplication()
+    app.launchArguments = ["-LiveTestPeer", "YES", "-receive", "NO", "-RemoteDiagnostics", "NO",
+                           "-camera", "FUJIFILM-X70-AB12"]
+    let row = app.buttons["Destination Name"]
+    func expect(_ name: String) {
+      let match = NSPredicate(format: "value == %@", name)
+      XCTAssertTrue(app.buttons.matching(match).firstMatch.waitForExistence(timeout: 5))
+      XCTAssertEqual(row.value as? String, name)
+    }
+    func launch() {
+      app.launch()
+      XCTAssertTrue(app.staticTexts["X70"].waitForExistence(timeout: 10))
+      showConnections(app)
+    }
+    launch()
+    app.buttons["Show Pairing QR Code"].tap()
+    let edit = app.buttons["Edit Hotspot"]
+    if edit.waitForExistence(timeout: 2) { edit.tap() }
+    let hotspot = app.textFields["Hotspot name"]
+    XCTAssertTrue(hotspot.waitForExistence(timeout: 4))
+    if hotspot.value as? String != "Studio WiFi" {
+      hotspot.tap()
+      hotspot.typeText("Studio WiFi")
+      app.textFields["Password"].tap()
+      app.textFields["Password"].typeText("testonly")
+    }
+    app.buttons["Show QR Code"].tap()
+    XCTAssertTrue(edit.waitForExistence(timeout: 4))
+    app.buttons["Done"].firstMatch.tap()
+    expect("Studio-WiFi")
+    capture("HotspotDestination")
+    row.tap()
+    let alert = app.alerts["Destination Name"]
+    let field = alert.textFields.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 4))
+    let name = try XCTUnwrap(field.value as? String)
+    field.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+    field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: name.count))
+    field.typeText("Photo Desk")
+    alert.staticTexts["Destination Name"].tap()
+    alert.buttons["Save"].tap()
+    expect("Photo-Desk")
+    app.terminate()
+    launch()
+    expect("Photo-Desk")
+    row.tap()
+    let reset = alert.buttons["Use Default Name"]
+    XCTAssertTrue(reset.waitForExistence(timeout: 4))
+    capture("EditDestination")
+    reset.tap()
+    expect("Studio-WiFi")
+  }
+  #endif
+
   func testMovePairingAndForget() {
     let app = XCUIApplication()
     let registration = "FUJIFILM-X70-" + UUID().uuidString.prefix(4)
