@@ -61,11 +61,16 @@ fn phone(camera: &Camera) -> Value {
 fn gray_jpeg(width: u16, height: u16, thumbnail: Option<&[u8]>) -> Vec<u8> {
     let mut jpeg = vec![0xff, 0xd8];
     if let Some(thumb) = thumbnail {
-        // Little-endian TIFF: empty IFD0 followed by IFD1 at offset 14.
-        let mut exif = b"Exif\0\0II*\0\x08\0\0\0\0\0\x0e\0\0\0\x03\0".to_vec();
+        // IFD0 links the Exif directory at 26 and the thumbnail IFD at 74.
+        // The MakerNote at 44 contains a four-star rating, absent in GetThumb.
+        let mut exif = b"Exif\0\0II*\0\x08\0\0\0\x01\0".to_vec();
+        exif.extend(b"\x69\x87\x04\0\x01\0\0\0\x1a\0\0\0\x4a\0\0\0");
+        exif.extend(b"\x01\0\x7c\x92\x07\0\x1e\0\0\0\x2c\0\0\0\0\0\0\0");
+        exif.extend(b"FUJIFILM\x0c\0\0\0\x01\0\x31\x14\x04\0\x01\0\0\0\x04\0\0\0\0\0\0\0");
+        exif.extend(3u16.to_le_bytes());
         for (tag, kind, value) in [
             (0x103u16, 3u16, 6u32), // Compression: JPEG
-            (0x201, 4, 56),         // JPEGInterchangeFormat, relative to TIFF
+            (0x201, 4, 116),        // JPEGInterchangeFormat, relative to TIFF
             (0x202, 4, thumb.len() as u32),
         ] {
             exif.extend(tag.to_le_bytes());
@@ -147,6 +152,13 @@ impl Browse {
         let thumb = thumb.expect("thumbnail");
         assert_eq!(thumb.len(), self.thumbnail.len());
         assert_eq!(thumb, self.thumbnail);
+        // A partial header read must leave the gallery usable for Import.
+        gallery::prepare_download(command, profile, handle, gallery::TransferSize::Original)
+            .await
+            .unwrap();
+        let header = command.partial(handle, 0, 512).await.unwrap();
+        assert_eq!(header, self.original[..512]);
+        gallery::finish_download(command, profile).await.unwrap();
         let mut output = None;
         let mut disk = Disk::open(self.root.join("downloads"))
             .unwrap()
