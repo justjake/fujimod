@@ -1289,6 +1289,28 @@ fn statistics_dma_uses_its_selected_latency_instead_of_the_scene_frame_period() 
 mod output_timing;
 
 #[test]
+fn exr2_recipes_use_the_calibrated_gpu_without_a_run_profile() {
+    for id in ["x70-110-rec", "xe2s-111"] {
+        let spec = prepare(id, &[]).unwrap();
+        let gpu = &model(&spec, "graphics")["options"];
+        assert_eq!(gpu["copy_bytes_per_tick"], 61);
+        assert_eq!(gpu["gles_base_ticks"], 340);
+        assert_eq!(gpu["gles_draw_ticks"], 23);
+        assert_eq!(gpu["gles_blended_pixel_microticks"], 121_153);
+        assert_eq!(gpu["gles_filled_pixel_microticks"], 158_400);
+    }
+}
+
+#[test]
+fn x70_rec_lcd_uses_the_measured_output_cadence() {
+    let lcd = prepare("x70-110", &["x70-110-display-rec-lcd".into()]).unwrap();
+    assert_eq!(
+        model(&lcd, "display_timing")["options"]["frame_ticks"],
+        219_993
+    );
+}
+
+#[test]
 fn exr2_display_overlay_changes_only_the_display_period() {
     let base = prepare("xe2s-111", &[]).unwrap();
     let lcd = prepare("xe2s-111", &["xe2s-111-display-lcd".into()]).unwrap();
