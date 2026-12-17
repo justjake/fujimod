@@ -9,6 +9,11 @@ pub(crate) static SESSION: std::sync::Mutex<()> = std::sync::Mutex::new(());
 // A UDP connect resolves the route without sending a datagram. Only attempt
 // Camera Remote on its local subnet, never on a paired delivery peer address.
 const CAMERA: Ipv4Addr = Ipv4Addr::new(192, 168, 0, 1);
+pub(crate) fn candidate(ip: Ipv4Addr) -> bool {
+    fujimod_fuji_wireless::camera_remote_local(ip)
+        || (cfg!(all(feature = "studio", target_abi = "sim")) && ip == Ipv4Addr::LOCALHOST)
+}
+
 fn camera_route() -> Option<Ipv4Addr> {
     let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
     socket
@@ -24,11 +29,15 @@ pub(crate) async fn open(
     purpose: Purpose,
     wifi: Option<Ipv4Addr>,
 ) -> Result<native::Direct, String> {
-    let local = camera_route()
-        .filter(|ip| wifi.is_none_or(|expected| expected == *ip))
+    let mut endpoints = camera_route().map(|local| (CAMERA, local));
+    if cfg!(all(feature = "studio", target_abi = "sim")) && wifi == Some(Ipv4Addr::LOCALHOST) {
+        endpoints = Some((Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST));
+    }
+    let (camera, local) = endpoints
+        .filter(|(_, ip)| wifi.is_none_or(|expected| expected == *ip))
         .ok_or("Join the camera’s Wi-Fi network in Settings first.")?;
     native::open(
-        CAMERA,
+        camera,
         Some(local),
         "Fujimod",
         purpose,
@@ -36,7 +45,7 @@ pub(crate) async fn open(
         pending(),
     )
     .await
-    .map_err(|error| format!("Couldn’t connect to the camera at {CAMERA}. {error}"))
+    .map_err(|error| format!("Couldn’t connect to the camera at {camera}. {error}"))
 }
 
 /// Check only the remote greeting and PTP session. No mode changes or capture.
