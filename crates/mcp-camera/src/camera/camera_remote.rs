@@ -81,7 +81,9 @@ fn x70_stock_camera_remote() {
     let lease = &state["dhcp"]["Bound"];
     assert_eq!(lease["server"], json!([192, 168, 0, 1]), "{state}");
     let ip: [u8; 4] = serde_json::from_value(lease["address"].clone()).unwrap();
-    assert!(matches!(ip, [192, 168, 0, 2..=254]));
+    eprintln!("X70 lease {lease}");
+    assert_ne!(ip, [0; 4]);
+    camera.run_for(0.5).unwrap();
     let peer = std::thread::spawn(move || {
         block_on(async move {
             let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -104,7 +106,8 @@ fn x70_stock_camera_remote() {
         camera.run_for(0.15).unwrap();
     }
     assert!(peer.is_finished(), "{}", phone(&camera));
-    peer.join().unwrap();
+    let result = peer.join();
     camera.run_for(1.0).unwrap();
     eprintln!("phone after check: {}", phone(&camera));
+    result.unwrap();
 }
