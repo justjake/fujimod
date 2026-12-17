@@ -197,23 +197,7 @@ fn the_x100t_sends_a_photo_to_the_registered_pc() {
     run_import("x100t", "1.11", "x100t-111", Trial::Import);
 }
 
-struct StreamPorts([u16; 2]);
-impl fujimod_fuji_wireless::remote_session::Connector for StreamPorts {
-    type Stream = AssertAsync<TcpStream>;
-    async fn connect(&mut self, port: u16) -> ImportResult<Self::Stream> {
-        use fujimod_fuji_wireless::remote::{EVENT_PORT, VIDEO_PORT};
-        let host = match port {
-            EVENT_PORT => self.0[0],
-            VIDEO_PORT => self.0[1],
-            _ => panic!("unexpected port {port}"),
-        };
-        let socket = TcpStream::connect(("127.0.0.1", host)).unwrap();
-        socket
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
-        Ok(AssertAsync::new(socket))
-    }
-}
+use super::camera_remote::StreamPorts;
 
 /// Exercise the SDK's low-level sequences directly. The high-level client
 /// correctly refuses state 3 before attempting remote negotiation.
