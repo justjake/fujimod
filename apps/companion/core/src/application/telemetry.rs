@@ -201,7 +201,6 @@ impl GalleryAction {
             Self::DownloadOne { .. } => "GalleryAction.downloadOne",
             Self::LoadMore { .. } => "GalleryAction.loadMore",
             Self::Download | Self::ImportAll { .. } => "GalleryAction.download",
-            Self::Done => "GalleryAction.done",
         }
     }
 }
