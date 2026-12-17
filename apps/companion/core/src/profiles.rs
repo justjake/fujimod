@@ -2,6 +2,7 @@
 use crate::bodies::{find, identify};
 use facet::Facet;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 #[derive(Clone, Debug, Serialize, Deserialize, Facet)]
 pub struct CameraDirectory {
@@ -19,6 +20,58 @@ pub struct CameraEntry {
     pub body: Option<String>,
     pub manual: bool,
     pub reported: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, Facet)]
+#[repr(C)]
+pub enum PairingKind {
+    Sync,
+    Playback,
+    Remote,
+}
+
+// Keychain accounts and Remote receipt hashes are stable even when their
+// owning profile changes. Each slot remains assigned to exactly one profile.
+#[derive(Clone, Debug, Serialize, Deserialize, Facet)]
+pub struct CameraSlot {
+    pub profile: String,
+    pub sync: String,
+    pub remote: String,
+    pub remote_name: Option<String>,
+    pub contact: f64,
+}
+
+impl CameraSlot {
+    pub fn new(id: &str) -> Self {
+        Self {
+            profile: id.into(),
+            sync: id.into(),
+            remote: id.into(),
+            remote_name: None,
+            contact: 0.,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Facet)]
+pub struct CameraBook {
+    pub directory: CameraDirectory,
+    pub slots: Vec<CameraSlot>,
+}
+
+impl CameraBook {
+    pub fn valid(&self) -> bool {
+        let ids: HashSet<_> = self.directory.entries.iter().map(|e| &e.id).collect();
+        self.directory.valid()
+            && self.slots.len() == ids.len()
+            && self.slots.iter().map(|s| &s.profile).eq(self
+                .directory
+                .entries
+                .iter()
+                .map(|e| &e.id))
+            && self.slots.iter().map(|s| &s.sync).collect::<HashSet<_>>() == ids
+            && self.slots.iter().map(|s| &s.remote).collect::<HashSet<_>>() == ids
+    }
 }
 
 impl Default for CameraDirectory {
@@ -65,6 +118,71 @@ impl CameraDirectory {
             id,
             ..Default::default()
         });
+    }
+
+    // Move exactly one endpoint. A stale menu must never replace a pairing.
+    pub fn move_pairing(
+        &mut self,
+        slots: &mut Vec<CameraSlot>,
+        kind: PairingKind,
+        from: &str,
+        to: &str,
+        create: bool,
+    ) -> bool {
+        if self.selected != from
+            || to.is_empty()
+            || from == to
+            || self.entries.iter().any(|e| e.id == to) == create
+        {
+            return false;
+        }
+        let slot = |id: &str| slots.iter().position(|s| s.profile == id);
+        let Some(i) = slot(from) else { return false };
+        let j = slot(to);
+        let src = self.current();
+        let dst = self.entries.iter().find(|e| e.id == to);
+        let allowed = match kind {
+            PairingKind::Sync => src.sync.is_some() && dst.is_none_or(|e| e.sync.is_none()),
+            PairingKind::Playback => {
+                src.playback.is_some() && dst.is_none_or(|e| e.playback.is_none())
+            }
+            PairingKind::Remote => {
+                slots[i].remote_name.is_some() && j.is_none_or(|j| slots[j].remote_name.is_none())
+            }
+        };
+        if !allowed {
+            return false;
+        }
+        if create {
+            self.add(to.into());
+            slots.push(CameraSlot::new(to));
+        }
+        let j = j.unwrap_or(slots.len() - 1);
+        let [a, b] = slots.get_disjoint_mut([i, j]).unwrap();
+        let [src, dst] = self.entries.get_disjoint_mut([i, j]).unwrap();
+        match kind {
+            PairingKind::Sync => {
+                std::mem::swap(&mut a.sync, &mut b.sync);
+                dst.sync = src.sync.take();
+                dst.peer = src.peer.take();
+                if let Some(name) = &src.reported {
+                    dst.learn(name);
+                }
+            }
+            PairingKind::Playback => {
+                let name = src.playback.take().unwrap();
+                dst.learn(&name);
+                dst.playback = Some(name);
+                std::mem::swap(&mut src.address, &mut dst.address);
+            }
+            PairingKind::Remote => {
+                std::mem::swap(&mut a.remote, &mut b.remote);
+                b.remote_name = a.remote_name.take();
+                b.contact = std::mem::take(&mut a.contact);
+                dst.learn(b.remote_name.as_deref().unwrap());
+            }
+        }
+        true
     }
 
     // Import established registrations once. A single saved pair of endpoints
