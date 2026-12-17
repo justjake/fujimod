@@ -71,7 +71,9 @@ final class LocationAdapter: NSObject, CLLocationManagerDelegate {
     #if os(iOS)
     Diagnostics.shared.record("locationError", ["code": (error as NSError).code])
     #endif
-    send?(.failure(error.localizedDescription))
+    // Core Location retries transient failures. A missing fix is not a
+    // failed transfer and must not enter the camera connection history.
+    if (error as? CLError)?.code == .denied { send?(.locationPermission(false)) }
   }
 }
 
