@@ -7,6 +7,7 @@ struct PCImportPanel: View {
   let editable: Bool
   var body: some View {
     let v = session.view.connection.delivery
+    if let camera = session.view.connection.stockCamera { LabeledContent("Camera", value: camera) }
     LabeledContent("Destination", value: destination)
     LabeledContent("Camera IP") {
       if editable {

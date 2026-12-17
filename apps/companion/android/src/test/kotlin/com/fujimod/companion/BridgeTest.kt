@@ -56,6 +56,20 @@ class BridgeTest {
         }
     }
 
+    @Test fun pairingUsesTheSameRustScopeAndQrValidationAsApple() {
+        CompanionCore().use { core ->
+            val key = ByteArray(32) { 7 }
+            assertEquals("3ae2c4d4f2ae37257f7403c52063c7b7", core.pairingIdentity(key))
+            val image = ByteArray(128 * 128)
+            fun render(password: String) = core.pairingQr("Test".toByteArray(), password.toByteArray(), key, image)
+            assertEquals(-2, render("short"))
+            val side = render("12345678")
+            assertTrue(side in 1..128)
+            assertTrue(image.take(4 * side).all { it.toInt() == -1 })
+            assertTrue(image.take(side * side).any { it.toInt() == 0 })
+        }
+    }
+
     @Test fun oneWorkerListensForPairedAndStockCameras() {
         CompanionCore().use { core ->
             fun send(input: Connect) = core.update(Event.Connection(input))

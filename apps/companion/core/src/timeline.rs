@@ -518,6 +518,8 @@ const CAMERA_FAILURES: &[&str] = &[
 
 fn phone_title(event: &str) -> &str {
     match event {
+        "pc.listen" => "Waiting for camera",
+        "pc.progress" => "Photo transfer",
         "pc.registered" => "Camera registered",
         "pc.connecting" => "Connecting to camera",
         "pc.browsing" => "Choosing photos",
