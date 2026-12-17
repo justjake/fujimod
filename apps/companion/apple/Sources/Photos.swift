@@ -7,8 +7,17 @@ struct Review: View {
     let v = session.view.connection
     ScrollView {
       if v.gallery.isEmpty {
-        ContentUnavailableView("No camera photos", systemImage: "photo.on.rectangle")
-          .padding(.top, 80)
+        ContentUnavailableView {
+          if v.reviewing { ProgressView() }
+          Label(v.reviewTitle, systemImage: "photo.on.rectangle")
+        } description: {
+          if let detail = v.reviewDetail { Text(detail) }
+        } actions: {
+          if case .start = v.action {
+            Button(v.primary) { session.connect(v.action) }.buttonStyle(.borderedProminent)
+          }
+        }
+        .padding(.top, 80)
       } else {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 108), spacing: 2)], spacing: 2) {
           ForEach(v.gallery, id: \.handle) { image in
@@ -36,7 +45,12 @@ struct Review: View {
       }
     }.background(.black)
       .toolbar {
-        Button("Import History", systemImage: "clock.arrow.circlepath") { session.send(.history) }
+        if v.cameras.count > 1 {
+          ToolbarItem(placement: .navigation) { ReceiverPicker() }
+        }
+        ToolbarItem {
+          Button("Import History", systemImage: "clock.arrow.circlepath") { session.send(.history) }
+        }
       }
       .navigationDestination(
         isPresented: Binding(

@@ -78,11 +78,11 @@ import SwiftUI
         }
       #endif
       let profile = try pairing.exists() ? pairing.identity() : nil
-      var resume = profile == nil ? defaults.bool(forKey: "receive") : state.receive
+      var resume = profile == nil ? defaults.object(forKey: "receive") as? Bool : state.receive
       Diagnostics.shared.record("pairingRestore", ["paired": profile == nil ? 0 : 1,
-        "restored": local == nil ? 1 : 0, "enabled": resume ? 1 : 0])
+        "restored": local == nil ? 1 : 0, "enabled": resume == false ? 0 : 1])
       #if DEBUG && targetEnvironment(simulator)
-        if defaults.bool(forKey: "LiveTestPeer") { resume = defaults.bool(forKey: "receive") }
+        if defaults.bool(forKey: "LiveTestPeer") { resume = defaults.object(forKey: "receive") as? Bool }
       #endif
       if let names = defaults.stringArray(forKey: "registeredCameras") {
         connect(.restoreCameras(names))
@@ -238,9 +238,6 @@ import SwiftUI
         DispatchQueue.global(qos: .utility).async { [guid] in
           receiver.run(camera: camera, guid: guid, key: key, address: address)
         }
-        #if DEBUG
-          if defaults.bool(forKey: "BrowseNext") { connect(.browse(.choose(enabled: true))) }
-        #endif
       } catch {
         TransferStatus.shared.stop()
         Diagnostics.shared.record("receiveError", ["code": (error as NSError).code])

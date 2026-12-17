@@ -71,22 +71,22 @@ import SwiftUI
         }
       #endif
       let profile = try pairing.exists() ? pairing.identity() : nil
-      var resume = defaults.bool(forKey: profile == nil ? "receive" : "pairedReceive")
+      var resume = defaults.object(forKey: profile == nil ? "receive" : "pairedReceive") as? Bool
       #if DEBUG && targetEnvironment(simulator)
-        if defaults.bool(forKey: "LiveTestPeer") { resume = defaults.bool(forKey: "receive") }
+        if defaults.bool(forKey: "LiveTestPeer") { resume = defaults.object(forKey: "receive") as? Bool }
       #endif
       if let names = defaults.stringArray(forKey: "registeredCameras") {
         connect(.restoreCameras(names))
       }
       if let address = defaults.string(forKey: "PCAddress") { connect(.restoreAddress(address)) }
+      if let peer = defaults.string(forKey: "authenticatedPeer") {
+        connect(.restorePeer(peer))
+      }
       connect(
         .launch(
           Launch(
             camera: defaults.string(forKey: "camera"), paired: profile,
             resume: resume)))
-      if let peer = defaults.string(forKey: "authenticatedPeer") {
-        connect(.restorePeer(peer))
-      }
     } catch { connect(.failure(error.localizedDescription)) }
     #if DEBUG
       if defaults.object(forKey: "ShowTab") != nil,
@@ -191,9 +191,6 @@ import SwiftUI
         DispatchQueue.global(qos: .utility).async { [guid] in
           receiver.run(camera: camera, guid: guid, key: key, address: address)
         }
-        #if DEBUG
-          if defaults.bool(forKey: "BrowseNext") { connect(.browse(.choose(enabled: true))) }
-        #endif
       } catch {
         connect(.failure(error.localizedDescription))
         connect(.ended)

@@ -182,7 +182,7 @@ private struct CameraHome: View {
           }
         }.fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
         DisclosureGroup("How to Pair Again") {
-          Text("1. Stop receiving if needed, then tap Forget Camera. Choose Pair with QR Code.")
+          Text("1. Pause receiving if needed, then tap Forget Camera. Choose Pair with QR Code.")
           Text("2. On the camera, open Companion App Setup → Scan QR Code. Scan the code and choose Pair.")
           Text("3. Tap Save Pairing on this iPhone.")
           Text("Pairing again clears the transfer queue. The photos stay on the SD card.")
@@ -198,11 +198,6 @@ private struct CameraHome: View {
     Section {
       DisclosureGroup("PC AUTO SAVE") {
         PCImportPanel(destination: session.destination, editable: v.canSetup)
-      }
-      if v.canChoose {
-        Toggle(
-          "Choose Photos",
-          isOn: Binding(get: { v.choose }, set: { session.connect(.browse(.choose(enabled: $0))) }))
       }
       ForEach(v.setup, id: \.title) { item in
         Button(role: item.destructive ? .destructive : nil) {

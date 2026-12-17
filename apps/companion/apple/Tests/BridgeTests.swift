@@ -71,7 +71,25 @@ import XCTest
     let switching = try app.update(.connection(.inspectCamera("X70")))
     XCTAssertFalse(switching.contains { if case .device = $0.effect { true } else { false } })
     XCTAssertEqual(try app.view().connection.stockCamera, "X70")
-    XCTAssertEqual(try app.view().connection.primary, "Stop")
+    XCTAssertEqual(try app.view().connection.primary, "Pause")
+  }
+
+  func testFreshInstallListensAndAnExplicitPauseSurvivesLaunch() throws {
+    for saved in [nil, false, true] as [Bool?] {
+      let app = AppCore()
+      let effects = try app.update(.connection(.launch(Launch(camera: nil, paired: nil, resume: saved))))
+      let access = effects.filter { if case .authorize = $0.effect { true } else { false } }
+      XCTAssertEqual(access.count, saved == false ? 0 : 1)
+      if let request = access.first {
+        let tasks = try app.resolve(request.id, Grant(allowed: true).bincodeSerialize())
+        XCTAssertEqual(tasks.filter { if case .device(.receive) = $0.effect { true } else { false } }.count, 1)
+        XCTAssertEqual(try app.view().connection.primary, "Pause")
+        let pause = try app.update(.connection(.stop))
+        XCTAssertTrue(pause.contains { if case .device(.resume(false)) = $0.effect { true } else { false } })
+        _ = try app.update(.connection(.ended))
+      }
+      XCTAssertEqual(try app.view().connection.primary, "Resume")
+    }
   }
 
   func testStopBeforePermission() throws {
@@ -84,7 +102,7 @@ import XCTest
     _ = try app.update(.connection(.stop))
     let late = try app.resolve(prompt.id, Grant(allowed: true).bincodeSerialize())
     XCTAssertFalse(late.contains { if case .device(.receive) = $0.effect { true } else { false } })
-    XCTAssertEqual(try app.view().connection.primary, "Start Receiving")
+    XCTAssertEqual(try app.view().connection.primary, "Resume")
   }
 
   func testImportedOriginalRemixesThroughTheFileAdapter() async throws {

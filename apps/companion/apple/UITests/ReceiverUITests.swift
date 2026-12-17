@@ -24,7 +24,12 @@ import XCTest
     capture("Picker")
     other.tap()
     XCTAssertTrue(app.staticTexts["X100T"].waitForExistence(timeout: 4))
-    XCTAssertTrue(app.buttons["Start Receiving"].exists)
+    XCTAssertTrue(app.buttons["Resume"].exists)
     capture("Selected")
+    XCTAssertFalse(app.switches["Choose Photos"].exists)
+    app.tabBars.buttons["Review"].firstMatch.tap()
+    XCTAssertTrue(app.staticTexts["Receiving paused"].waitForExistence(timeout: 4))
+    XCTAssertTrue(app.buttons["Resume"].exists)
+    capture("ReviewPaused")
   }
 }

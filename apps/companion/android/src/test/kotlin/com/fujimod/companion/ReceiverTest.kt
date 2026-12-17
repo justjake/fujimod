@@ -46,7 +46,7 @@ class ReceiverTest {
             }, publish = noPhoto)
             assertEquals(listOf("Transfer failed", "Idle"), states)
             assertEquals("Check the camera IPv4 address.", core.view.connection.issue)
-            assertEquals("Start Receiving", core.view.connection.primary)
+            assertEquals("Resume", core.view.connection.primary)
             assertThrows(IllegalStateException::class.java) {
                 worker.receive(request, folder, "FUJI-TEST", guid, onRequests = {}, publish = noPhoto)
             }
@@ -59,7 +59,7 @@ class ReceiverTest {
     @Test fun stopBeforeRunAndInvalidInputsReleaseTheWorker() {
         CompanionCore().use { core ->
             val worker = core.receiver()
-            assertTrue(worker.gallery(GalleryAction.Choose(true)))
+            assertTrue(worker.gallery(GalleryAction.Done))
             worker.stop()
             worker.receive(stock, folder, "FUJI-TEST", guid, onRequests = {}, publish = noPhoto)
             assertNull(core.view.connection.issue)

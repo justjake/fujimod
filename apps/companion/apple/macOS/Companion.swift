@@ -152,11 +152,6 @@ private struct CameraHome: View {
         }
       }
       Button(v.primary) { session.connect(v.action) }.disabled(!v.enabled)
-      if v.canChoose {
-        Toggle(
-          "Choose photos",
-          isOn: Binding(get: { v.choose }, set: { session.connect(.browse(.choose(enabled: $0))) }))
-      }
       ForEach(v.setup, id: \.title) { item in
         Button(role: item.destructive ? .destructive : nil) {
           session.connect(item.event)
