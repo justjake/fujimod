@@ -213,11 +213,36 @@ cameras alongside one QR pairing.
    phone for each new camera. Registration checks names and source
    addresses without cryptographic authentication.
 3. For geotags, match the camera clock to the phone's local time and turn on
-   Geotag on Import before shooting. Leave it on until the import finishes.
+   **Geolocation → Record for Import** before shooting. Leave it on until the import finishes.
    The app requests approximate location by default and enables background
    updates only during this session. iOS can suspend or terminate an app.
 4. In PLAYBACK MENU, select PC AUTO SAVE and the registered destination.
    By default the receiver imports all unsaved photos and listens again.
+
+### Geolocation on Apple devices
+
+**Off** stops sampling and clears the session track. **Record for Import**
+sets the Photos asset location from the nearest usable fix within five
+minutes of capture. The original file stays intact. **Both** keeps this
+track while also allowing a manual send.
+
+For **Push to Camera** or **Both**, enable GEOTAGGING on the X70, open
+WIRELESS COMMUNICATION and join the camera's Wi-Fi network. Tap **Send
+Location to X70** once per update. Use only a trusted network. Camera Remote
+checks a reported name, without authenticated pairing or encryption.
+This is a separate connection from PC AUTO SAVE and paired delivery.
+Push alone requests a foreground fix for up to 30 seconds. The
+[experimental Wi-Fi exchange](../../crates/fuji-wireless/GEOTAG.md)
+uses the sample's UTC time and rejects fixes older than one minute.
+Verify camera embedding in a subsequent original before importing it.
+The timestamp convention and handshake still need hardware verification.
+
+Location Accuracy sets desired accuracy and minimum movement for recording.
+Battery Saver requests 1 km and 200 m, Balanced requests 100 m and 50 m,
+and High Accuracy requests 10 m and 10 m. These are requests to Core
+Location. Approximate access remains valid. Long gaps between samples
+can leave photos without a match. Selecting Off does not clear a location
+already sent to the camera.
 
 ### Review
 

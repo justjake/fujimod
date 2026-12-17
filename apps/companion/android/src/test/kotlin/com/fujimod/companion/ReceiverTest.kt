@@ -127,7 +127,7 @@ class ReceiverTest {
     @Test fun locationUsesTheSharedTrack() {
         CompanionCore().use { core ->
             val fix = Fix(1000.0, 42.0, -73.0, 10.0)
-            core.update(Event.Connection(Connect.Geotag(GeoMode.Record)))
+            core.update(Event.Connection(Connect.Geotag(GeoMode.RECORD)))
             core.update(Event.Connection(Connect.LocationPermission(true)))
             core.update(Event.Connection(Connect.Sample(fix)))
             assertEquals(fix, core.closest(1001.0))
