@@ -7,40 +7,23 @@ struct DeliveryWidget: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: DeliveryActivity.self) { context in
       let transfer = Delivery(context)
-      VStack(spacing: 9) {
-        DeliveryHeader(transfer: transfer)
-        DeliveryProgress(transfer: transfer)
-      }
+      DeliveryPanel(transfer: transfer)
+      .widgetURL(DeliveryActivity.cameraURL)
       .padding(.horizontal, 16)
       .padding(.vertical, 12)
       .activitySystemActionForegroundColor(.primary)
     } dynamicIsland: { context in
       let transfer = Delivery(context)
       return DynamicIsland {
-        DynamicIslandExpandedRegion(.leading) {
-          CameraLabel(transfer: transfer)
-        }
-        DynamicIslandExpandedRegion(.trailing) {
-          StatusLabel(transfer: transfer)
-        }
         DynamicIslandExpandedRegion(.bottom) {
-          DeliveryProgress(transfer: transfer)
-            .padding(.horizontal, 6)
-            .padding(.top, 4)
+          DeliveryPanel(transfer: transfer).padding(.horizontal, 6)
         }
       } compactLeading: {
-        Image(systemName: transfer.symbol)
+        Image(systemName: transfer.compactSymbol)
           .foregroundStyle(transfer.tint)
           .accessibilityLabel(transfer.status)
       } compactTrailing: {
-        if transfer.finished {
-          Text(transfer.completed, format: .number)
-            .accessibilityLabel("\(transfer.completed) photos imported")
-        } else {
-          Text(transfer.photo, format: .percent.precision(.fractionLength(0)))
-            .font(.caption.weight(.semibold)).monospacedDigit()
-            .accessibilityLabel("Photo \(transfer.photo, format: .percent)")
-        }
+        CompactValue(transfer: transfer)
       } minimal: {
         if transfer.active {
           Gauge(value: transfer.photo) {
@@ -50,11 +33,12 @@ struct DeliveryWidget: Widget {
           .tint(transfer.tint)
           .accessibilityValue(Text(transfer.photo, format: .percent))
         } else {
-          Image(systemName: transfer.symbol)
+          Image(systemName: transfer.compactSymbol)
             .foregroundStyle(transfer.tint)
             .accessibilityLabel(transfer.status)
         }
       }
+      .widgetURL(DeliveryActivity.cameraURL)
       .keylineTint(transfer.tint)
     }
   }
@@ -63,47 +47,109 @@ struct DeliveryWidget: Widget {
 private struct Delivery {
   let camera: String
   let state: DeliveryActivity.ContentState
-  let stale: Bool
+  let phase: DeliveryActivity.Phase
 
   init(_ context: ActivityViewContext<DeliveryActivity>) {
-    camera = context.attributes.camera
-    state = context.state
-    stale = context.isStale
+    self.init(camera: context.attributes.camera, state: context.state, stale: context.isStale)
+  }
+
+  init(camera: String, state: DeliveryActivity.ContentState, stale: Bool) {
+    self.camera = camera
+    self.state = state
+    phase = state.displayPhase(stale: stale)
   }
 
   var completed: Int { max(0, state.completed) }
-  var finished: Bool { state.depth == 0 }
-  var photo: Double {
-    if finished { return 1 }
-    return state.progress.isFinite ? min(1, max(0, state.progress)) : 0
-  }
-
+  var finished: Bool { phase == .complete }
+  var active: Bool { phase == .importing }
+  var waiting: Bool { phase == .waiting || phase == .disconnected }
+  var standby: Bool { phase == .listening || phase == .connected }
+  var photo: Double { state.progress.isFinite ? min(1, max(0, state.progress)) : 0 }
   var total: Int { completed + state.depth }
-
-  var batch: Double {
-    if finished { return 1 }
-    return (Double(completed) + photo) / Double(total)
-  }
-
-  var waiting: Bool { stale || state.interrupted }
-  var paused: Bool { state.kilobytesPerSecond == 0 }
-  var active: Bool { !finished && !waiting && !paused }
+  var batch: Double { finished ? 1 : (Double(completed) + photo) / Double(max(1, total)) }
 
   var status: LocalizedStringKey {
-    if finished { return "Import Complete" }
-    if waiting { return "Waiting for Camera" }
-    if paused { return "Paused" }
-    return "Importing"
+    switch phase {
+    case .listening: "Listening"
+    case .connected: "Connected"
+    case .importing: "Importing"
+    case .paused: "Paused"
+    case .waiting: "Waiting for Camera"
+    case .disconnected: "Check Personal Hotspot"
+    case .complete: "Import Complete"
+    }
   }
 
   var symbol: String {
-    if finished { return "checkmark.circle.fill" }
-    if waiting { return "clock.fill" }
-    if paused { return "pause.circle.fill" }
-    return "camera.fill"
+    switch phase {
+    case .listening: "dot.radiowaves.left.and.right"
+    case .connected: "personalhotspot"
+    case .importing: "photo.badge.arrow.down.fill"
+    case .paused: "pause.circle.fill"
+    case .waiting: "clock.fill"
+    case .disconnected: "personalhotspot.slash"
+    case .complete: "checkmark.circle.fill"
+    }
   }
 
-  var tint: Color { finished ? .green : active ? .blue : .orange }
+  var compactSymbol: String { active ? "arrow.down.circle.fill" : symbol }
+  var tint: Color {
+    switch phase {
+    case .listening, .importing: .blue
+    case .connected, .complete: .green
+    default: .orange
+    }
+  }
+}
+
+private struct CompactValue: View {
+  let transfer: Delivery
+  var body: some View {
+    Group {
+      switch transfer.phase {
+      case .connected: Image(systemName: "checkmark").foregroundStyle(transfer.tint)
+      case .listening where transfer.completed == 0: Image(systemName: "ellipsis")
+      case .listening, .complete:
+        Text(transfer.completed, format: .number)
+          .accessibilityLabel("\(transfer.completed) photos imported")
+      case .waiting, .disconnected:
+        Image(systemName: "exclamationmark").foregroundStyle(transfer.tint)
+      case .paused, .importing:
+        Text(transfer.photo, format: .percent.precision(.fractionLength(0)))
+          .accessibilityLabel("Photo \(transfer.photo, format: .percent)")
+      }
+    }.font(.caption.weight(.semibold)).monospacedDigit()
+  }
+}
+
+private struct DeliveryPanel: View {
+  let transfer: Delivery
+  var body: some View {
+    if transfer.standby {
+      CameraHeading(model: transfer.camera, width: 100) {
+        CameraLabel(transfer: transfer)
+        StatusLabel(transfer: transfer)
+        if transfer.completed > 0 {
+          Text("\(transfer.completed) photos imported").font(.caption)
+        }
+        LastContact(transfer: transfer)
+      }
+    } else {
+      VStack(spacing: 9) {
+        DeliveryHeader(transfer: transfer)
+        DeliveryProgress(transfer: transfer)
+      }
+    }
+  }
+}
+
+private struct LastContact: View {
+  let transfer: Delivery
+  var body: some View {
+    if let date = transfer.state.lastContact, transfer.phase != .connected {
+      Text("Last contact \(date, style: .relative)").font(.caption).foregroundStyle(.secondary)
+    }
+  }
 }
 
 private struct CameraLabel: View {
@@ -113,7 +159,7 @@ private struct CameraLabel: View {
     Label {
       Text(transfer.camera).lineLimit(1).truncationMode(.middle)
     } icon: {
-      Image(systemName: transfer.symbol).foregroundStyle(transfer.tint)
+      Image(systemName: transfer.compactSymbol).foregroundStyle(transfer.tint)
     }
     .font(.headline)
   }
@@ -157,7 +203,9 @@ private struct DeliveryProgress: View {
       Meter(title: "Queue", fraction: transfer.batch, tint: transfer.active ? .teal : transfer.tint) {
         Text("\(transfer.completed) of \(transfer.total)")
       }
-      if !transfer.finished && !transfer.waiting {
+      if transfer.waiting {
+        LastContact(transfer: transfer)
+      } else if transfer.active {
         Metrics(state: transfer.state)
       }
     }

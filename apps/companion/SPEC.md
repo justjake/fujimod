@@ -149,6 +149,35 @@ Guide manual hotspot setup when the OS requires it. Never put credentials
 in logs, shareable recipe codes or history. Pairing needs a separate scanner
 protocol. A stock registration alone cannot authorize FujiMod writes.
 
+**Paired iPhone Live Activity** — Start listening in the foreground. The first
+camera HELLO alerts once while the user is in Settings. Tapping the activity
+opens Camera. Use one activity until Stop, a mode change or receiver exit.
+Keep the model and status together on the left and the cropped camera drawing
+on the right. During imports, replace the drawing with Photo and Queue meters.
+Show the last contact time after an interruption or 20 seconds of stalled
+progress. Suggest checking Personal Hotspot only if the phone also switched to
+Wi-Fi. After completion, show the saved count for eight seconds and return to
+Listening. Silence between shots is normal.
+
+**Hotspot Shortcuts, proposed** — Offer setup on Camera after pairing. For a
+manual connection, first enable Geotag on Import and allow location access.
+This adds location to imported photos and helps keep the receiver active in
+Settings. Confirm Listening, then open Personal Hotspot, enable Allow Others to
+Join and, for X70, Maximize Compatibility when available. Stay there until
+Personal Hotspot activity indicates the camera joined, then return to Fujimod.
+
+- Start Fujimod turns on Personal Hotspot and starts receiving. Restart Fujimod
+  Hotspot confirms the interruption, turns sharing off, waits one second and
+  turns it on before starting the receiver. Either can run from the Action
+  Button or Home Screen. Offer Run Shortcut by name and recovery for a renamed
+  or missing shortcut.
+- For automatic setup, attach just the sharing actions to the Fujimod app-open
+  trigger in Shortcuts. Never reopen the app from that automation. Warn that
+  restarting on every return disconnects other devices and interrupts imports.
+- Start the captioned Picture in Picture guide before opening the shortcut
+  import link. Offer installation without video. Opening a link alone does
+  not establish that the user installed the shortcut.
+
 **Record** keeps live view, shutter, focus, exposure compensation,
 shutter speed, aperture, ISO and white balance directly accessible where the
 body permits. Reflect physical dial changes and read-only values. Keep previews

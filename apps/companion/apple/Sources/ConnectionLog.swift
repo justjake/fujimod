@@ -54,6 +54,7 @@ func benchmarkDiagnostic(_ n: UInt32, _ stage: UInt32, _ detail: UInt32, _ expec
 
 @_cdecl("fm_camera_report")
 func cameraReport(_ n: UInt32, _ depth: UInt32, _ retries: UInt32, _ failure: UInt32, _ joins: UInt32, _ attempt: UInt32) {
+  DispatchQueue.main.async { TransferStatus.shared.hello() }
   Diagnostics.shared.record("camera.Report", ["connection": Int(n), "depth": Int(depth),
     "retries": Int(retries), "lastFailure": Int(failure), "joins": Int(joins), "attempt": Int(attempt)])
 }

@@ -37,7 +37,7 @@ targets:
     type: app-extension
     platform: iOS
     deploymentTarget: '18.0'
-    sources: [ActivityWidget, Shared]
+    sources: [ActivityWidget, Shared, build/CameraArt]
     info:
       path: build/WidgetInfo.plist
       properties:

@@ -325,7 +325,10 @@ enum TransferMode: Hashable {
         let receiver = Worker(core: core) { [weak self] input in
           DispatchQueue.main.async {
             guard let self else { return }
-            if case .ended = input { self.worker = nil }
+            if case .ended = input {
+              self.worker = nil
+              if request.paired { TransferStatus.shared.stop() }
+            }
             self.connect(input)
             if case .ended = input, self.switching { self.finishSwitch() }
           }
@@ -341,6 +344,7 @@ enum TransferMode: Hashable {
           if defaults.bool(forKey: "BrowseNext") { connect(.browse(.choose(enabled: true))) }
         #endif
       } catch {
+        if request.paired { TransferStatus.shared.stop() }
         Diagnostics.shared.record("receiveError", ["code": (error as NSError).code])
         connect(.failure(error.localizedDescription))
         connect(.ended)
