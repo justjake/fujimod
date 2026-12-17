@@ -104,6 +104,9 @@ thread_local! {
 }
 
 impl<'a> Connection<'a> {
+    pub fn id(self) -> u32 {
+        self.0
+    }
     pub fn listener(core: Option<&'a crate::Transfers>) -> Self {
         Self(0, core, None)
     }

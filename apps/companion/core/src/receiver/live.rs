@@ -7,6 +7,9 @@
 mod benchmark;
 #[path = "diagnostics.rs"]
 mod diagnostics;
+#[path = "idle_probe.rs"]
+mod idle_probe;
+pub use idle_probe::idle_probe_once;
 #[path = "live_protocol.rs"]
 mod live_protocol;
 use super::{DEADLINE, Options, Result};
@@ -96,6 +99,7 @@ pub(super) struct Listener<'a> {
     key: &'a [u8; 32],
     folder: &'a Path,
     trace: Option<Trace>,
+    probe: std::cell::RefCell<Option<idle_probe::Worker>>,
     push: std::cell::RefCell<Option<Arc<SyncSender<()>>>>,
 }
 
@@ -122,9 +126,17 @@ impl<'a> Listener<'a> {
             camera: crate::pairing::identity(key),
             key,
             folder: &opts.folder,
+            probe: Default::default(),
             push: Default::default(),
             trace: opts.trace.then(|| Trace::open(&opts.folder).ok()).flatten(),
         }))
+    }
+
+    pub(super) fn stop_probe(&self, shell: &Shell) {
+        if let Some(mut worker) = self.probe.take() {
+            worker.stop();
+            worker.report(shell);
+        }
     }
 
     pub(super) fn wait_and_accept(
@@ -175,6 +187,9 @@ impl<'a> Listener<'a> {
     }
 
     fn accept_traced(&self, shell: &Shell, mut trace: impl FnMut(Step)) -> Result<()> {
+        if let Some(worker) = self.probe.borrow().as_ref() {
+            worker.report(shell);
+        }
         let (mut stream, remote) = match self.socket.accept() {
             Ok(value) => value,
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(()),
@@ -198,16 +213,28 @@ impl<'a> Listener<'a> {
             shell.refresh();
             return Ok(());
         };
-        if let Some(ip) = match remote.ip() {
-            std::net::IpAddr::V4(ip) => Some(ip),
-            std::net::IpAddr::V6(ip) => ip.to_ipv4_mapped(),
-        } {
+        // Only a valid request can replace a silent session.
+        let received = idle_probe::Receipt::now();
+        self.push.take();
+        self.stop_probe(shell);
+        if request != Request::IdleProbe
+            && let std::net::IpAddr::V4(ip) = remote.ip().to_canonical()
+        {
             shell.core.monitor().authenticated(ip);
             shell.refresh();
         }
-        // A new authenticated connection supersedes the previous idle socket.
-        self.push.take();
         let offer = match request {
+            Request::IdleProbe => {
+                if !shell.stopped() {
+                    self.probe.replace(Some(idle_probe::Worker::start(
+                        stream,
+                        session,
+                        received,
+                        conn.id(),
+                    )?));
+                }
+                return Ok(());
+            }
             Request::Ready => {
                 if !shell.stopped() {
                     self.push
@@ -273,6 +300,7 @@ impl Connection<'_> {
 #[derive(Debug, PartialEq)]
 enum Request {
     Ready,
+    IdleProbe,
     Photo(live_protocol::Offer),
     Benchmark(u32),
 }
@@ -380,7 +408,7 @@ fn frame_kind(mut bytes: &[u8]) -> Result<(u32, &[u8])> {
     let mut value = &[][..];
     while !bytes.is_empty() {
         let (field, wire) = decode_key(&mut bytes)?;
-        if (1..=7).contains(&field) {
+        if (1..=8).contains(&field) {
             if kind != 0 && (kind != field || field >= 5) {
                 return Ok((0, &[]));
             }
@@ -418,7 +446,7 @@ fn read_offer(stream: &mut impl Read, session: &Session, conn: Connection<'_>) -
                     continue;
                 }
             }
-            3 | 5 | 7 => {
+            3 | 5 | 7 | 8 => {
                 conn.ok(Stage::ReadOffer);
                 conn.run(Stage::VerifyOffer, || session.verify(stream, 1, &wire))?;
                 // Prost narrows a uint32 varint modulo 2^32. Reject a wider
@@ -434,6 +462,7 @@ fn read_offer(stream: &mut impl Read, session: &Session, conn: Connection<'_>) -
                 let frame = live_protocol::Frame::decode(wire)
                     .inspect_err(|e| conn.error(Stage::ReadOffer, e, 0))?;
                 match frame.body {
+                    Some(Body::IdleProbe(true)) if count == 0 => return Ok(Request::IdleProbe),
                     Some(Body::Ready(true)) if count == 0 => return Ok(Request::Ready),
                     Some(Body::Offer(offer)) => return Ok(Request::Photo(offer)),
                     Some(Body::BenchmarkBytes(size)) => {
@@ -745,6 +774,7 @@ mod tests {
             key: key.as_slice().try_into().unwrap(),
             folder: &folder,
             trace: None,
+            probe: Default::default(),
             push: Default::default(),
         };
         let mut image = vec![0x5a; CHUNK * 35 + 13];
@@ -1323,6 +1353,7 @@ mod tests {
             key: &[7; 32],
             folder: &folder,
             trace: None,
+            probe: Default::default(),
             push: Default::default(),
         };
         let address = listener.socket.local_addr().unwrap();

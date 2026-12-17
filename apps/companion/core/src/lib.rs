@@ -16,6 +16,7 @@ mod receiver;
 mod registration;
 #[cfg(target_os = "macos")]
 pub use receiver::benchmark_once;
+pub use receiver::idle_probe_once;
 mod shooting;
 mod stage;
 mod transfer;
