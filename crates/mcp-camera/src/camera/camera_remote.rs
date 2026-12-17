@@ -20,7 +20,6 @@ pub(super) struct StreamPorts(pub(super) [u16; 2]);
 impl fujimod_fuji_wireless::remote_session::Connector for StreamPorts {
     type Stream = AssertAsync<TcpStream>;
     async fn connect(&mut self, port: u16) -> fujimod_fuji_wireless::Result<Self::Stream> {
-        use fujimod_fuji_wireless::remote::{EVENT_PORT, VIDEO_PORT};
         let host = match port {
             EVENT_PORT => self.0[0],
             VIDEO_PORT => self.0[1],
@@ -47,7 +46,7 @@ fn phone(camera: &Camera) -> Value {
                     let mut endpoint = host.fingerprint()?["module"]["endpoint"].take();
                     let mut state = endpoint["phone"].take();
                     state["networks"] = endpoint["networks"].take();
-                    state["history"] = endpoint["history"].take();
+                    state["commands"] = endpoint["commands"].take();
                     Ok(state)
                 })
                 .ok()
@@ -154,7 +153,6 @@ fn x70_stock_camera_remote() {
                 break;
             }
             if live && tick == 12 {
-                screen(&camera);
                 camera
                     .press("menu_ok_button", crate::PressAction::Press, None, 400)
                     .unwrap();
@@ -162,9 +160,12 @@ fn x70_stock_camera_remote() {
             camera.run_for(0.15).unwrap();
         }
         assert!(peer.is_finished(), "{}", phone(&camera));
-        let result = peer.join();
-        camera.run_for(1.0).unwrap();
-        eprintln!("phone after check: {}", phone(&camera));
-        result.unwrap();
+        peer.join().unwrap();
+        if !live {
+            // Discovery must leave the AP usable while the user picks an action.
+            camera.run_for(10.0).unwrap();
+            screen(&camera);
+            assert_eq!(phone(&camera)["dhcp"]["Bound"], *lease);
+        }
     }
 }
