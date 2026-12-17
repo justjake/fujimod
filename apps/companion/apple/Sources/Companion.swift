@@ -5,7 +5,8 @@ import SwiftUI
   @StateObject private var session = Session()
   var body: some Scene {
     WindowGroup {
-      Root().environmentObject(session).preferredColorScheme(.dark)
+      Root().environmentObject(session)
+        .preferredColorScheme(session.view.tab == .camera && session.view.preview == nil ? nil : .dark)
         .task { session.start() }
         #if os(macOS)
           .frame(minWidth: 460, minHeight: 570)
@@ -24,6 +25,12 @@ struct Root: View {
         }.tag(destination.tab)
       }
     }.reviewAccessory(session)
+      .onChange(of: session.view.connection.paired) { _, paired in
+        if !paired { TransferStatus.shared.reset() }
+      }
+      .onChange(of: session.view.connection.displayName, initial: true) { _, name in
+        TransferStatus.shared.camera = name == "Fujimod" ? "X70" : name
+      }
   }
 
   @ViewBuilder private func content(_ destination: Destination) -> some View {
@@ -78,11 +85,35 @@ struct CameraPicker: View {
 }
 
 private struct CameraHome: View {
+  @ObservedObject private var log = ConnectionLog.shared
+  @ObservedObject private var pc = PCImport.shared
+  #if DEBUG && targetEnvironment(simulator)
+  @State private var reviewHistory = UserDefaults.standard.bool(forKey: "ShowHistory")
+  #endif
+  @AppStorage("RemoteDiagnostics") private var remote = Diagnostics.configured
+  @AppStorage("TraceDelivery") private var tracing = false
+  @AppStorage("LastDelivery") private var lastDelivery = 0.0
   @EnvironmentObject var session: Session
   var body: some View {
     let v = session.view.connection
     List { controls(v) }
-      .scrollContentBackground(.hidden).background(.black)
+      .listSectionSpacing(16)
+      .scrollDismissesKeyboard(.immediately)
+      #if DEBUG && targetEnvironment(simulator)
+      .onAppear {
+        if UserDefaults.standard.bool(forKey: "PCPreview") && session.view.connection.paired { session.selectMode(.pcAutoSave) }
+      }
+      #endif
+      .toolbar {
+        ToolbarItem(placement: .topBarTrailing) {
+          Text("Build " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"))
+            .font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(.primary).padding(.horizontal, 8)
+            .fixedSize()
+        }
+      }
+      #if DEBUG && targetEnvironment(simulator)
+      .navigationDestination(isPresented: $reviewHistory) { ConnectionHistory() }
+      #endif
       .navigationDestination(
         isPresented: Binding(
           get: { v.pairing }, set: { if !$0 { session.connect(.cancelPairing) } })
@@ -91,74 +122,90 @@ private struct CameraHome: View {
       }
   }
 
-  // These PNGs are rendered by the build phase outside the asset catalog.
-  private static let artwork: [String: Image] = {
-    var images: [String: Image] = [:]
+  private static let images: [String: UIImage] = {
+    var result = [String: UIImage]()
     for name in ["X70", "X100T"] {
-      guard let url = Bundle.main.url(forResource: name, withExtension: "png") else { continue }
-      #if os(macOS)
-        if let image = NSImage(contentsOf: url) { images[name] = Image(nsImage: image) }
-      #else
-        if let image = UIImage(contentsOfFile: url.path) { images[name] = Image(uiImage: image) }
-      #endif
+      if let path = Bundle.main.path(forResource: name, ofType: "png") {
+        result[name] = UIImage(contentsOfFile: path)
+      }
     }
-    return images
+    return result
   }()
 
+  private func artwork(_ v: ConnectionScreen) -> String? {
+    let model = (v.illustration ?? v.displayName).uppercased()
+      .replacingOccurrences(of: ".PNG", with: "")
+      .filter { $0.isLetter || $0.isNumber }
+    for name in ["X70", "X100T"] where model == name || model == "FUJIFILM" + name {
+      return name
+    }
+    return model.contains("X70") || (session.hasQR && (model == "FUJIMOD" || v.camera == nil)) ? "X70" : nil
+  }
+
   @ViewBuilder private func controls(_ v: ConnectionScreen) -> some View {
+    let failure = v.paired ? log.pairingFailure : nil
     Section {
-      VStack(alignment: .leading, spacing: 8) {
-        if let name = v.illustration, let image = Self.artwork[name] {
-          image.renderingMode(.original).resizable().scaledToFit()
-            .frame(height: 108).frame(maxWidth: .infinity).accessibilityHidden(true)
+      VStack(spacing: 6) {
+        if let name = artwork(v),
+           let art = Self.images[name] {
+          Image(uiImage: art).renderingMode(.original).resizable().scaledToFit()
+            .frame(height: 112)
+            .shadow(color: .black.opacity(0.18), radius: 8, y: 5)
+            .padding(.bottom, 4).accessibilityHidden(true)
         }
-        Text(v.displayName).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-        if let transfer = v.delivery.current {
-          TransferProgress(transfer: transfer)
+        Text(!v.paired && v.camera == nil && session.hasQR ? "X70" : (v.paired && v.displayName == "Fujimod" ? "X70" : v.displayName)).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+        if failure != nil {
+          Label("Pairing Failed", systemImage: "exclamationmark.triangle.fill")
+            .font(.headline).foregroundStyle(.orange)
         } else {
-          Text(v.status).foregroundStyle(.secondary)
-          if v.progress > 0 && v.progress < 1 { ProgressView(value: v.progress) }
+          Text(session.switching ? "Switching…" : (!v.paired ? pc.status(v.status) : v.status)).font(.subheadline).foregroundStyle(.secondary)
         }
-      }.padding(.vertical, 8)
-      if let issue = v.issue { Text(issue).foregroundStyle(.orange) }
-      if let issue = v.delivery.issue, issue != v.issue {
-        Text(issue).foregroundStyle(.orange)
       }
-      if let contact = v.delivery.lastContactMs {
-        LabeledContent("Last contact", value: timestamp(contact))
-      }
-      if let peer = v.delivery.peer {
-        LabeledContent("Authenticated peer", value: peer)
-      }
+      .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 4)
+      .listRowBackground(Color.clear)
+    }
+    if session.hasQR {
+      Picker("Transfer Mode", selection: Binding(get: { session.mode }, set: session.selectMode)) {
+        Text("Fujimod").tag(TransferMode.fujimod)
+        Text("PC AUTO SAVE").tag(TransferMode.pcAutoSave)
+      }.pickerStyle(.segmented)
+        .disabled(!session.switching && (!v.enabled || ["Importing", "Connecting", "Choosing photos"].contains(v.status)))
+        .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
     }
     Section {
-      if v.paired || v.stockSelected {
-        Picker(
-          "Connection",
-          selection: Binding(
-            get: { v.stockSelected }, set: { session.connect(.selectStock($0)) })
-        ) {
-          Text("Fujimod · Wi-Fi").tag(false)
-          Text("PC AUTO SAVE").tag(true)
-        }.pickerStyle(.segmented).disabled(!v.canSelectStock)
+      ConnectionLink()
+      Button(v.primary) { session.connect(v.action) }
+        .disabled(!v.enabled || session.switching)
+    }
+    Section {
+      if let failure {
+        VStack(alignment: .leading, spacing: 6) {
+          Text(failure.message).font(.headline)
+          Text("Pair again with a QR code to resume transfers.").foregroundStyle(.secondary)
+          if let report = log.history.first(where: { $0.isReport }),
+             let count = report.fields["depth"], (1...64).contains(count) {
+            Label(count == 1 ? "1 photo queued" : "\(count) photos queued", systemImage: "photo.stack")
+              .font(.subheadline.weight(.medium)).padding(.top, 3)
+          }
+        }.fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
+        DisclosureGroup("How to Pair Again") {
+          Text("1. Stop receiving if needed, then tap Forget Camera. Choose Pair with QR Code.")
+          Text("2. On the camera, open Companion App Setup → Scan QR Code. Scan the code and choose Pair.")
+          Text("3. Tap Save Pairing on this iPhone.")
+          Text("Pairing again clears the transfer queue. The photos stay on the SD card.")
+            .foregroundStyle(.secondary)
+        }.font(.subheadline)
+      } else if !v.paired {
+        PCImportPanel(destination: session.destination, editable: v.canSetup, progress: v.progress)
+      } else {
+        TransferDetails(paired: v.paired, progress: v.progress)
       }
-      if !v.paired {
-        LabeledContent("Camera address") {
-          TextField(
-            v.delivery.peer ?? "Automatic",
-            text: Binding(
-              get: { v.delivery.address }, set: { session.connect(.editAddress($0)) })
-          ).multilineTextAlignment(.trailing).autocorrectionDisabled()
-            .disabled(!v.canSetup)
-            #if os(iOS)
-              .textInputAutocapitalization(.never)
-            #endif
-        }
-      }
-      Button(v.primary) { session.connect(v.action) }.disabled(!v.enabled)
+      if let issue = v.issue { Text(issue).foregroundStyle(.orange) }
+    }
+    Section {
       if v.canChoose {
         Toggle(
-          "Choose photos",
+          "Choose Photos",
           isOn: Binding(get: { v.choose }, set: { session.connect(.browse(.choose(enabled: $0))) }))
       }
       ForEach(v.setup, id: \.title) { item in
@@ -172,13 +219,42 @@ private struct CameraHome: View {
           }
         }.disabled(!v.canSetup)
       }
-    } header: {
-      if !v.paired && !v.stockSelected { Text("PC AUTO SAVE") }
     }
     Section {
       Toggle(
         "Geotag on Import",
         isOn: Binding(get: { v.tracking }, set: { _ in session.connect(.geotag) }))
+    }
+    Section {
+      Toggle("Remote Diagnostics", isOn: $remote)
+        .disabled(!Diagnostics.configured)
+        .onChange(of: remote) { _, on in
+          Diagnostics.shared.configure(on)
+          if on { session.reportScreen() }
+        }
+      Toggle("Save Raw Trace", isOn: $tracing)
+        .disabled(!v.canSetup)
+        .onChange(of: tracing) { _, enabled in
+          if !enabled {
+            lastDelivery = 0
+            try? FileManager.default.removeItem(
+              at: Library.folder.appending(path: "delivery.trace"))
+          }
+        }
+      if tracing {
+        if lastDelivery > 0 {
+          LabeledContent("Last Photos Save") {
+            Text(
+              Date(timeIntervalSince1970: lastDelivery), format: .dateTime.hour().minute().second()
+            )
+            .monospacedDigit()
+          }
+        }
+        let log = Library.folder.appending(path: "delivery.trace")
+        if FileManager.default.fileExists(atPath: log.path) {
+          ShareLink(item: log) { Label("Share Delivery Trace", systemImage: "square.and.arrow.up") }
+        }
+      }
     }
     if !v.recovery.isEmpty {
       Section("Interrupted Imports") {
@@ -188,63 +264,22 @@ private struct CameraHome: View {
         }
       }
     }
-    if !v.delivery.history.isEmpty {
-      Section("Connection History") {
-        ForEach(v.delivery.history.indices, id: \.self) { index in
-          let entry = v.delivery.history[index]
-          VStack(alignment: .leading, spacing: 4) {
-            Text(entry.title).font(.headline)
-            if !entry.detail.isEmpty { Text(entry.detail).font(.subheadline) }
-            Text(timestamp(entry.timeMs)).font(.caption).foregroundStyle(.secondary)
-          }.padding(.vertical, 2)
-        }
-      }
-    }
-  }
-
-  private func timestamp(_ milliseconds: UInt64) -> String {
-    Date(timeIntervalSince1970: Double(milliseconds) / 1000)
-      .formatted(date: .abbreviated, time: .standard)
-  }
-}
-
-private struct TransferProgress: View {
-  let transfer: PhotoTransfer
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text(transfer.status).font(.headline)
-      ProgressView(value: transfer.photoProgress) {
-        Text("Photo")
-      } currentValueLabel: {
-        Text("\(bytes(transfer.received)) of \(bytes(transfer.size))")
-      }
-      HStack {
-        if let rate = transfer.kilobytesPerSecond {
-          Text("\(rate.formatted()) KB/s")
-        }
-        Spacer()
-        if let seconds = transfer.remainingSeconds {
-          let duration = Duration.seconds(Int64(seconds))
-          Text("\(duration.formatted(.units(allowed: [.hours, .minutes, .seconds]))) remaining")
-        }
-      }.font(.caption).foregroundStyle(.secondary)
-      ProgressView(value: transfer.queueProgress) {
-        Text("Queue")
-      } currentValueLabel: {
-        Text("\(transfer.completed) of \(transfer.total) complete")
-      }
-    }.monospacedDigit()
-  }
-
-  private func bytes(_ count: UInt32) -> String {
-    ByteCountFormatter.string(fromByteCount: Int64(count), countStyle: .file)
   }
 }
 
 private struct PairCamera: View {
   @EnvironmentObject var session: Session
   @ObservedObject var entry: PairingEntry
+  @State private var confirmSpace = false
+
+  private var spaceWarning: String? {
+    let leading = entry.password.hasPrefix(" ")
+    let trailing = entry.password.hasSuffix(" ")
+    if leading && trailing { return "The password starts and ends with a space." }
+    if leading { return "The password starts with a space." }
+    if trailing { return "The password ends with a space." }
+    return nil
+  }
   var body: some View {
     Form {
       if let image = entry.image {
@@ -252,8 +287,22 @@ private struct PairCamera: View {
         Button("Save Pairing") { session.connect(.savePairing) }
       } else {
         TextField("Hotspot name", text: $entry.name)
-        SecureField("Password", text: $entry.password)
-        Button("Show QR Code") { session.connect(.showCode) }
+          .textInputAutocapitalization(.never).autocorrectionDisabled()
+        TextField("Password", text: $entry.password)
+          .textInputAutocapitalization(.never).autocorrectionDisabled()
+          .keyboardType(.asciiCapable).privacySensitive()
+        if let warning = spaceWarning {
+          Label(warning, systemImage: "exclamationmark.triangle.fill")
+            .font(.subheadline).foregroundStyle(.orange)
+        }
+        Button("Show QR Code") {
+          if spaceWarning != nil { confirmSpace = true }
+          else { session.connect(.showCode) }
+        }
+        .alert("Check Hotspot Password", isPresented: $confirmSpace) {
+          Button("Edit Password", role: .cancel) {}
+          Button("Use as Entered") { session.connect(.showCode) }
+        } message: { Text(spaceWarning ?? "") }
       }
       if let issue = session.view.connection.issue { Text(issue).foregroundStyle(.orange) }
     }.formStyle(.grouped).navigationTitle("Pair Camera")

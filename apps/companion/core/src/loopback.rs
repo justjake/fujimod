@@ -83,7 +83,7 @@ fn register_import_and_repeat() {
     let folder = path.clone();
     let receiver = thread::spawn(move || {
         let app = fm_new(false);
-        let token = fm_receiver_new(0);
+        let token = fm_receiver_new();
         let mut sink = Sink {
             folder,
             events: send,

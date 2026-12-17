@@ -241,7 +241,7 @@ async fn transfer<S: AsyncRead + AsyncWrite + Unpin>(
             if shell.stopped() {
                 return Err(Error::Canceled);
             }
-            shell.stock_progress(*p);
+            shell.event(AppEvent::Transfer(*p));
             let part = wifi::download_part(session, handle, p.bytes).await?;
             if part.is_empty() || part.len() > (p.size - p.bytes) as usize {
                 return Err(Error::Protocol("Unexpected original length".into()));
@@ -252,7 +252,7 @@ async fn transfer<S: AsyncRead + AsyncWrite + Unpin>(
         inbox.complete(camera, &photo).await?;
         p.saved += 1;
         wifi::progress(session, p.saved, p.total).await?;
-        shell.stock_progress(*p);
+        shell.event(AppEvent::Transfer(*p));
     }
     Ok(())
 }

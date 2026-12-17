@@ -1,12 +1,13 @@
 //! Native shells exchange generated Crux events, views and requests.
 mod application;
-mod delivery;
 pub use application::Companion;
 
 mod browse;
 mod pairing;
 mod preview;
 mod receiver;
+#[cfg(target_os = "macos")]
+pub use receiver::benchmark_once;
 mod shooting;
 mod stage;
 mod transfer;

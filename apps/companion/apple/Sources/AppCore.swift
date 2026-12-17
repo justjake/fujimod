@@ -31,11 +31,8 @@ final class AppCore: @unchecked Sendable {
 }
 
 final class Worker: @unchecked Sendable {
-  #if DEBUG && targetEnvironment(simulator)
-    let token = fm_receiver_new(UInt16(exactly: UserDefaults.standard.integer(forKey: "LiveTestPort")) ?? 0)!
-  #else
-    let token = fm_receiver_new(0)!
-  #endif
+  private var tracing = false
+  let token = fm_receiver_new()!
   let core: AppCore
   let send: (Connect) -> Void
   init(core: AppCore, send: @escaping (Connect) -> Void) {
@@ -48,8 +45,10 @@ final class Worker: @unchecked Sendable {
     let name = "FUJI-" + guid.uuidString.prefix(6)
     let bytes = withUnsafeBytes(of: guid.uuid) { Array($0) }
     precondition(key == nil || key?.count == 32)
+    tracing = key != nil && UserDefaults.standard.bool(forKey: "TraceDelivery")
+    Diagnostics.shared.record("workerStart", ["paired": key == nil ? 0 : 1])
     fm_receive(
-      core.pointer, token, Library.folder.path, String(name), camera, bytes, key, address, false,
+      core.pointer, token, Library.folder.path, String(name), camera, bytes, key, address, tracing,
       Unmanaged.passUnretained(self).toOpaque()
     ) { ptr, data, length, publication in
       guard let ptr else { return false }
@@ -62,7 +61,12 @@ final class Worker: @unchecked Sendable {
         do {
           let file = try CaptureFile.bincodeDeserialize(
             input: Array(UnsafeBufferPointer(start: data, count: length)))
+          Diagnostics.shared.record("photosBegin")
           try Library.save(file, core: worker.core, publication: publication)
+          Diagnostics.shared.record("photosSaved")
+          if worker.tracing {
+            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "LastDelivery")
+          }
           #if DEBUG && targetEnvironment(simulator)
             if UserDefaults.standard.bool(forKey: "LiveTestPeer"),
               UserDefaults.standard.bool(forKey: "InterruptAfterSave")
@@ -72,11 +76,13 @@ final class Worker: @unchecked Sendable {
           #endif
           return true
         } catch {
+          Diagnostics.shared.record("photosFailure", ["code": (error as NSError).code])
           worker.send(.failure(error.localizedDescription))
           return false
         }
       }
     }
+    Diagnostics.shared.record("workerEnd")
     send(.ended)
   }
 }
