@@ -28,6 +28,7 @@ pub(super) struct Options {
     pub guid: [u8; 16],
     pub live_key: Option<[u8; 32]>,
     pub live_only: bool,
+    pub loopback_port: Option<u16>,
     pub direct: Option<String>,
     pub trace: bool,
 }
@@ -274,10 +275,10 @@ fn receive_from(
     shell: &Shell,
     actions: &Actions,
 ) -> Result<()> {
+    shell.core.monitor().stop();
     shell.event(Event::Connecting(name.clone()));
     let stream = open(ip, PTP_PORT)?;
     let mut inbox = Inbox::new(&opts.folder, shell)?;
-    inbox.measure_pc_import();
     let client = Client {
         name: opts.name.clone(),
         guid: opts.guid,
@@ -288,7 +289,7 @@ fn receive_from(
             return browse::receive(session, &name, &mut inbox, shell, actions).await;
         }
         import::receive(session, &name, &mut inbox, |p| {
-            shell.event(Event::Transfer(p));
+            shell.stock_progress(p);
             !shell.stopped()
         })
         .await

@@ -32,7 +32,11 @@ final class AppCore: @unchecked Sendable {
 
 final class Worker: @unchecked Sendable {
   private var tracing = false
-  let token = fm_receiver_new()!
+  #if DEBUG && targetEnvironment(simulator)
+    let token = fm_receiver_new(UInt16(exactly: UserDefaults.standard.integer(forKey: "LiveTestPort")) ?? 0)!
+  #else
+    let token = fm_receiver_new(0)!
+  #endif
   let core: AppCore
   let send: (Connect) -> Void
   init(core: AppCore, send: @escaping (Connect) -> Void) {
@@ -46,7 +50,9 @@ final class Worker: @unchecked Sendable {
     let bytes = withUnsafeBytes(of: guid.uuid) { Array($0) }
     precondition(key == nil || key?.count == 32)
     tracing = key != nil && UserDefaults.standard.bool(forKey: "TraceDelivery")
+    #if os(iOS)
     Diagnostics.shared.record("workerStart", ["paired": key == nil ? 0 : 1])
+    #endif
     fm_receive(
       core.pointer, token, Library.folder.path, String(name), camera, bytes, key, address, tracing,
       Unmanaged.passUnretained(self).toOpaque()
@@ -61,9 +67,13 @@ final class Worker: @unchecked Sendable {
         do {
           let file = try CaptureFile.bincodeDeserialize(
             input: Array(UnsafeBufferPointer(start: data, count: length)))
+          #if os(iOS)
           Diagnostics.shared.record("photosBegin")
+          #endif
           try Library.save(file, core: worker.core, publication: publication)
+          #if os(iOS)
           Diagnostics.shared.record("photosSaved")
+          #endif
           if worker.tracing {
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "LastDelivery")
           }
@@ -76,13 +86,17 @@ final class Worker: @unchecked Sendable {
           #endif
           return true
         } catch {
+          #if os(iOS)
           Diagnostics.shared.record("photosFailure", ["code": (error as NSError).code])
+          #endif
           worker.send(.failure(error.localizedDescription))
           return false
         }
       }
     }
+    #if os(iOS)
     Diagnostics.shared.record("workerEnd")
+    #endif
     send(.ended)
   }
 }

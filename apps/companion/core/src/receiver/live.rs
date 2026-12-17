@@ -103,7 +103,11 @@ impl<'a> Listener<'a> {
             Connection::LISTENER.emit(Stage::Bind, Detail::InvalidPairing, 0);
             return Err("Invalid transfer pairing".into());
         }
-        let socket = TcpListener::bind((Ipv4Addr::UNSPECIFIED, PORT))
+        let endpoint = match opts.loopback_port {
+            Some(port) => (Ipv4Addr::LOCALHOST, port),
+            None => (Ipv4Addr::UNSPECIFIED, PORT),
+        };
+        let socket = TcpListener::bind(endpoint)
             .inspect_err(|e| Connection::LISTENER.error(Stage::Bind, e, 0))?;
         socket
             .set_nonblocking(true)
@@ -173,45 +177,54 @@ impl<'a> Listener<'a> {
                 return Err(e.into());
             }
         };
-        let conn = Connection::accepted();
+        let conn = Connection::new(Some(shell.core));
         trace(Step::Accepted);
         conn.run(Stage::ConfigureSocket, || {
             stream.set_nonblocking(false)?;
             stream.set_read_timeout(Some(Duration::from_secs(3)))?;
             Ok(stream.set_write_timeout(Some(DEADLINE))?)
         })?;
-        // Unauthenticated probes must not emit UI events or touch staging.
+        // A failed handshake can update diagnostics only.
         let Ok((session, request)) = authenticate(&mut stream, self.key, conn) else {
+            shell.refresh();
             return Ok(());
         };
         if let Some(ip) = match remote.ip() {
             std::net::IpAddr::V4(ip) => Some(ip),
             std::net::IpAddr::V6(ip) => ip.to_ipv4_mapped(),
         } {
-            status_event(101, 0, u32::from(ip));
+            shell.core.monitor().authenticated(ip);
+            shell.refresh();
         }
         let offer = match request {
             Request::Benchmark(size) => {
                 // Keep this connection completely outside the photo state machine,
                 // including on failure. The benchmark reports its own outcome.
                 let _ = benchmark::run(&mut stream, &session, size, conn, || shell.stopped());
+                shell.refresh();
                 return Ok(());
             }
             Request::Photo(offer) => offer,
         };
         let Ok((photo, depth)) = validate_photo(offer, conn) else {
+            shell.refresh();
             return Ok(());
         };
         trace(Step::Authenticated);
-        status_event(1, depth, photo.size);
+        shell.core.monitor().live_offer(
+            crate::stage::id(self.camera, &photo),
+            photo.size,
+            depth.into(),
+            Instant::now(),
+        );
         conn.run(Stage::ConfigureTransfer, || {
             Ok(stream.set_read_timeout(Some(DEADLINE))?)
         })
-        .inspect_err(|_| status_event(7, 0, 0))?;
+        .inspect_err(|_| shell.core.monitor().interrupted())?;
         shell.event(Event::Connecting(self.camera.into()));
         let mut inbox = conn
             .run(Stage::OpenInbox, || Ok(Inbox::new(self.folder, shell)?))
-            .inspect_err(|_| status_event(7, 0, 0))?;
+            .inspect_err(|_| shell.core.monitor().interrupted())?;
         let status = block_on(receive(
             &mut stream,
             &session,
@@ -223,25 +236,13 @@ impl<'a> Listener<'a> {
             conn,
             &mut trace,
         ))
-        .inspect_err(|_| status_event(7, 0, 0))?;
+        .inspect_err(|_| shell.core.monitor().interrupted())?;
         shell.event(Event::Finished(status));
         Ok(())
     }
 }
 
-#[cfg(target_os = "ios")]
-fn status_event(event: u32, depth: u8, bytes: u32) {
-    unsafe extern "C" {
-        fn fm_phone_delivery(event: u32, depth: u32, bytes: u32);
-    }
-    // SAFETY: the iOS host provides this function. All parameters are copied scalars.
-    unsafe { fm_phone_delivery(event, depth.into(), bytes) };
-}
-
-#[cfg(not(target_os = "ios"))]
-fn status_event(_: u32, _: u8, _: u32) {}
-
-impl Connection {
+impl Connection<'_> {
     fn run<T>(self, stage: Stage, operation: impl FnOnce() -> Result<T>) -> Result<T> {
         self.start(stage);
         let result = operation().inspect_err(|e| self.error(stage, e.as_ref(), 0))?;
@@ -259,7 +260,7 @@ enum Request {
 fn authenticate(
     stream: &mut (impl Read + Write),
     key: &[u8; 32],
-    conn: Connection,
+    conn: Connection<'_>,
 ) -> Result<(Session, Request)> {
     let mut challenges = [0; 64];
     conn.run(Stage::ReadNonce, || {
@@ -281,7 +282,7 @@ fn authenticate(
     Ok((session, request))
 }
 
-fn validate_photo(offer: live_protocol::Offer, conn: Connection) -> Result<(Photo, u8)> {
+fn validate_photo(offer: live_protocol::Offer, conn: Connection<'_>) -> Result<(Photo, u8)> {
     conn.start(Stage::ValidateMetadata);
     let (photo, depth) = validate(offer)
         .inspect_err(|_| conn.emit(Stage::ValidateMetadata, Detail::InvalidMetadata, 0))?;
@@ -310,7 +311,7 @@ fn frame_kind(mut bytes: &[u8]) -> Result<(u32, &[u8])> {
     Ok((kind, value))
 }
 
-fn read_offer(stream: &mut impl Read, session: &Session, conn: Connection) -> Result<Request> {
+fn read_offer(stream: &mut impl Read, session: &Session, conn: Connection<'_>) -> Result<Request> {
     const LIMIT: u32 = 4;
     let mut count = 0;
     let mut hello_depth = None;
@@ -375,7 +376,7 @@ pub fn benchmark_once(mut stream: std::net::TcpStream, key: &[u8; 32]) -> Result
     }
     stream.set_read_timeout(Some(DEADLINE))?;
     stream.set_write_timeout(Some(DEADLINE))?;
-    let conn = Connection::accepted();
+    let conn = Connection::new(None);
     let (session, request) = authenticate(&mut stream, key, conn)?;
     let Request::Benchmark(size) = request else {
         return Err("Expected a benchmark request".into());
@@ -422,7 +423,7 @@ async fn receive(
     photo: Photo,
     inbox: &mut Inbox<'_>,
     shell: &Shell<'_>,
-    conn: Connection,
+    conn: Connection<'_>,
     trace: &mut impl FnMut(Step),
 ) -> Result<Progress> {
     let mut status = Progress {
@@ -436,13 +437,12 @@ async fn receive(
     if inbox.saved(camera, &photo) {
         conn.ok(Stage::Duplicate);
         trace(Step::Duplicate);
-        status_event(5, 0, 0);
         conn.run(Stage::SendStored, || {
             session.send(stream, 2, Some(Body::Decision(Decision::Stored as i32)))
         })?;
         conn.ok(Stage::Replied);
         trace(Step::Replied);
-        status_event(6, 0, 0);
+        shell.core.monitor().acknowledged(true);
         return Ok(status);
     }
     // Restart incomplete files from zero on each connection.
@@ -493,7 +493,13 @@ async fn receive(
                     paused = value;
                 }
                 if update.depth.is_some() || update.paused.is_some() {
-                    status_event(if paused { 8 } else { 9 }, depth, status.bytes);
+                    shell.core.monitor().advisory(
+                        depth.into(),
+                        paused,
+                        status.bytes,
+                        Instant::now(),
+                    );
+                    shell.refresh();
                 }
                 continue;
             }
@@ -527,7 +533,6 @@ async fn receive(
                 status.bytes + size as u32,
             );
             trace(Step::FirstChunk);
-            status_event(2, 0, 0);
         }
         if status.bytes + size as u32 == photo.size {
             conn.emit(
@@ -536,7 +541,6 @@ async fn receive(
                 status.bytes + size as u32,
             );
             trace(Step::LastChunk);
-            status_event(3, 0, 0);
         }
         inbox
             .write(status.bytes, &bytes)
@@ -548,7 +552,10 @@ async fn receive(
             || status.bytes == photo.size
         {
             progress_at = std::time::Instant::now();
-            status_event(10, depth, status.bytes);
+            shell
+                .core
+                .monitor()
+                .progress(status.bytes, depth.into(), progress_at);
             shell.event(Event::Transfer(status));
         }
     }
@@ -569,7 +576,6 @@ async fn receive(
             Finish::Published => {
                 conn.ok(Stage::Published);
                 trace(Step::Published);
-                status_event(4, 0, 0);
                 stage = Stage::RecordReceipt;
                 conn.start(stage);
                 failure = Detail::Storage;
@@ -602,9 +608,9 @@ async fn receive(
     {
         conn.ok(Stage::Replied);
         trace(Step::Replied);
-        status_event(6, 0, 0);
+        shell.core.monitor().acknowledged(false);
     } else {
-        status_event(7, 0, 0);
+        shell.core.monitor().interrupted();
     }
     Ok(status)
 }
@@ -622,6 +628,60 @@ mod tests {
         })
     }
 
+    #[test]
+    #[ignore = "requires an external protocol peer and exclusive use of the camera port"]
+    fn cross_peer() {
+        let folder = std::env::temp_dir().join(format!("rec-peer-{}", std::process::id()));
+        fs::create_dir(&folder).unwrap();
+        let mut sink = Sink {
+            allow: true,
+            photos: vec![],
+            folder: folder.clone(),
+        };
+        let key = std::env::var("VIRTUAL")
+            .ok()
+            .map(|path| fs::read(path).unwrap())
+            .unwrap_or(vec![7; 32]);
+        let listener = Listener {
+            socket: TcpListener::bind((Ipv4Addr::LOCALHOST, 55743)).unwrap(),
+            camera: "X70",
+            key: key.as_slice().try_into().unwrap(),
+            folder: &folder,
+            trace: None,
+        };
+        let mut image = vec![0x5a; CHUNK * 35 + 13];
+        image[..3].copy_from_slice(&[0xff, 0xd8, 0xff]);
+        image[CHUNK * 35 + 11..].copy_from_slice(&[0xff, 0xd9]);
+        for attempt in 0..if key == vec![7; 32] { 2 } else { 1 } {
+            sink.allow = attempt != 3;
+            let shell = Shell {
+                context: std::ptr::from_mut(&mut sink).cast(),
+                callback: publish,
+                core: &Transfers::default(),
+                canceled: &AtomicBool::new(false),
+            };
+
+            if key != vec![7; 32] {
+                println!("waiting on loopback");
+                listener.accept(&shell).unwrap();
+                fs::write(std::env::var("PEER_OUTPUT").unwrap(), &sink.photos[0]).unwrap();
+            } else {
+                fs::write(folder.join("pair"), [7; 36]).unwrap();
+                fs::write(folder.join("image"), &image).unwrap();
+                let child = std::process::Command::new(std::env::var("PEER").unwrap())
+                    .arg(folder.join("pair"))
+                    .arg(folder.join("image"))
+                    .arg(r"DCIM\100_FUJI\DSCF0001.JPG")
+                    .arg("20261212T111213")
+                    .spawn()
+                    .unwrap();
+                listener.accept(&shell).unwrap();
+                assert!(child.wait_with_output().unwrap().status.success());
+                assert_eq!(sink.photos, [image.clone()]);
+            }
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
     #[test]
     fn nonce_and_proof_failures_are_distinct() {
         struct Broken(Option<io::ErrorKind>);
@@ -645,7 +705,7 @@ mod tests {
         for (kind, detail) in [
             (io::ErrorKind::WouldBlock, Detail::Timeout),
             (io::ErrorKind::TimedOut, Detail::Timeout),
-            (io::ErrorKind::UnexpectedEof, Detail::EOF),
+            (io::ErrorKind::UnexpectedEof, Detail::Eof),
             (io::ErrorKind::ConnectionReset, Detail::IO),
         ] {
             assert!(
@@ -701,7 +761,7 @@ mod tests {
         }
         tagged.pop();
         assert!(read_offer(&mut tagged.as_slice(), &session, Connection::accepted()).is_err());
-        assert_eq!(last_event(), (Stage::VerifyOffer, Detail::EOF, 0));
+        assert_eq!(last_event(), (Stage::VerifyOffer, Detail::Eof, 0));
     }
 
     #[test]
@@ -862,6 +922,7 @@ mod tests {
             guid: [0; 16],
             live_key: None,
             live_only: true,
+            loopback_port: None,
             direct: None,
             trace: false,
         };
@@ -1029,6 +1090,28 @@ mod tests {
                 _ => unreachable!(),
             };
             assert_eq!(events, expected, "attempt {attempt}");
+            let view = &shell.core.monitor().view;
+            match attempt {
+                0 | 7 | 9 => {
+                    assert!(view.peer.is_none() && view.last_contact_ms.is_none());
+                    assert!(view.issue.is_some());
+                }
+                1..=3 => {
+                    assert_eq!(view.current.as_ref().unwrap().status, "Waiting for Camera");
+                    assert!(view.issue.is_some());
+                }
+                4 => {
+                    assert_eq!(view.peer.as_deref(), Some("127.0.0.1"));
+                    let p = view.current.as_ref().unwrap();
+                    assert_eq!((p.completed, p.depth, p.total), (1, 2, 3));
+                    assert!(view.issue.is_none());
+                }
+                6 => {
+                    assert!(view.current.is_none());
+                    assert_eq!(view.history[0].title, "Already saved");
+                }
+                _ => (),
+            }
             diagnostics::EVENTS.with_borrow(|log| {
                 let id = log[0].0;
                 assert!(id > previous);
@@ -1047,8 +1130,8 @@ mod tests {
             });
             let size = image.len() as u32;
             let end = match attempt {
-                0 => (Stage::ReadOffer, Detail::EOF, 0),
-                1 => (Stage::ReadTransfer, Detail::EOF, 1),
+                0 => (Stage::ReadOffer, Detail::Eof, 0),
+                1 => (Stage::ReadTransfer, Detail::Eof, 1),
                 2 => (Stage::ReadTransfer, Detail::InvalidChunk, 1),
                 3 => (Stage::Photos, Detail::PhotosFailed, size),
                 5 if events.len() == 6 => (Stage::SendReceipt, Detail::IO, 0),
@@ -1066,60 +1149,6 @@ mod tests {
             assert!(!folder.join("incoming.part").exists());
         }
         assert_eq!(sink.photos, [image.clone(), image]);
-        fs::remove_dir_all(folder).unwrap();
-    }
-    #[test]
-    #[ignore = "requires an external protocol peer and exclusive use of the camera port"]
-    fn cross_peer() {
-        let folder = std::env::temp_dir().join(format!("rec-peer-{}", std::process::id()));
-        fs::create_dir(&folder).unwrap();
-        let mut sink = Sink {
-            allow: true,
-            photos: vec![],
-            folder: folder.clone(),
-        };
-        let key = std::env::var("VIRTUAL")
-            .ok()
-            .map(|path| fs::read(path).unwrap())
-            .unwrap_or(vec![7; 32]);
-        let listener = Listener {
-            socket: TcpListener::bind((Ipv4Addr::LOCALHOST, 55743)).unwrap(),
-            camera: "X70",
-            key: key.as_slice().try_into().unwrap(),
-            folder: &folder,
-            trace: None,
-        };
-        let mut image = vec![0x5a; CHUNK * 35 + 13];
-        image[..3].copy_from_slice(&[0xff, 0xd8, 0xff]);
-        image[CHUNK * 35 + 11..].copy_from_slice(&[0xff, 0xd9]);
-        for attempt in 0..if key == vec![7; 32] { 2 } else { 1 } {
-            sink.allow = attempt != 3;
-            let shell = Shell {
-                context: std::ptr::from_mut(&mut sink).cast(),
-                callback: publish,
-                core: &Transfers::default(),
-                canceled: &AtomicBool::new(false),
-            };
-
-            if key != vec![7; 32] {
-                println!("waiting on loopback");
-                listener.accept(&shell).unwrap();
-                fs::write(std::env::var("PEER_OUTPUT").unwrap(), &sink.photos[0]).unwrap();
-            } else {
-                fs::write(folder.join("pair"), [7; 36]).unwrap();
-                fs::write(folder.join("image"), &image).unwrap();
-                let child = std::process::Command::new(std::env::var("PEER").unwrap())
-                    .arg(folder.join("pair"))
-                    .arg(folder.join("image"))
-                    .arg(r"DCIM\100_FUJI\DSCF0001.JPG")
-                    .arg("20261212T111213")
-                    .spawn()
-                    .unwrap();
-                listener.accept(&shell).unwrap();
-                assert!(child.wait_with_output().unwrap().status.success());
-                assert_eq!(sink.photos, [image.clone()]);
-            }
-        }
         fs::remove_dir_all(folder).unwrap();
     }
 }

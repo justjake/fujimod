@@ -124,6 +124,7 @@ enum TransferMode: Hashable {
       #if DEBUG && targetEnvironment(simulator)
         if defaults.bool(forKey: "LiveTestPeer") { resume = defaults.bool(forKey: "receive") }
       #endif
+      if let peer = defaults.string(forKey: "LastPeer") { connect(.restorePeer(peer)) }
       connect(
         .launch(
           Launch(
@@ -145,7 +146,14 @@ enum TransferMode: Hashable {
     #endif
   }
   func recipe(_ input: LibraryEvent) { send(.library(input)) }
-  func connect(_ input: Connect) { send(.connection(input)) }
+  func connect(_ input: Connect) {
+    if case .editAddress(let value) = input { defaults.set(value, forKey: "PCAddress") }
+    send(.connection(input))
+    if !view.connection.paired && view.connection.canSetup && view.connection.delivery.address.isEmpty,
+      let saved = defaults.string(forKey: "PCAddress"), !saved.isEmpty {
+      send(.connection(.editAddress(saved)))
+    }
+  }
   func importRecipe(_ url: URL) { Task { recipe(await files.read(url)) } }
   func send(_ event: CompanionTypes.Event) {
     switch event {
@@ -172,6 +180,11 @@ enum TransferMode: Hashable {
       let prior = view.connection
       view = try core.view()
       let next = view.connection
+      if next.paired {
+        TransferStatus.shared.render(next.delivery)
+      } else {
+        PCImport.shared.render(next.delivery)
+      }
       if !next.paired && !switching {
         if next.issue != nil && prior.issue != next.issue {
           Diagnostics.shared.record("pc.failed")
@@ -319,7 +332,7 @@ enum TransferMode: Hashable {
         }
         worker = receiver
         let camera = request.camera
-        let address = request.paired ? nil : PCImport.shared.target
+        let address = request.address
         if !request.paired { PCImport.shared.begin(register: camera == nil) }
         DispatchQueue.global(qos: .utility).async { [guid] in
           receiver.run(camera: camera, guid: guid, key: key, address: address)
@@ -341,6 +354,8 @@ enum TransferMode: Hashable {
       else {
         return connect(.failure("Camera is busy."))
       }
+    case .rememberPeer(let ip):
+      defaults.set(ip.isEmpty ? nil : ip, forKey: "LastPeer")
     case .remember(let name): defaults.set(name, forKey: "camera")
     case .resume(let enabled):
       if switching { return }
