@@ -32,20 +32,14 @@ struct Root: View {
         if scenePhase == .active { network.start() } else { network.stop() }
       }
       .onChange(of: session.view.connection.camera) { network.reset() }
-      .task(id: scenePhase) {
-        guard scenePhase == .active else { return }
-        while !Task.isCancelled {
-          network.refresh()
-          try? await Task.sleep(for: .seconds(4))
-        }
-      }
       .task(id: network.wifi) {
-        guard network.wifi != nil else { return }
-        while !Task.isCancelled {
+        guard let wifi = network.wifi else { return }
+        while !Task.isCancelled && network.wifi == wifi {
           let view = session.view
           await network.discover(available: scenePhase == .active && view.preview == nil
             && view.connection.canReconfigure && !view.connection.reviewing)
-          try? await Task.sleep(for: .seconds(4))
+          do { try await Task.sleep(for: .seconds(4)) } catch { return }
+          network.refresh()
         }
       }
       .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in

@@ -266,6 +266,11 @@ struct CameraRemoteSection: View {
     } footer: {
       Text("Start Wireless Communication on the camera, then join its Wi-Fi network in Settings.")
     }
+    .onChange(of: network.detectedAt, initial: true) {
+      if network.detected == name, let time = network.detectedAt {
+        contact = time.timeIntervalSince1970
+      }
+    }
   }
 }
 #endif

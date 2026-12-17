@@ -93,6 +93,22 @@ import XCTest
     XCTAssertEqual(attempts.count, 3)
   }
 
+  func testManualCheckCanRetryImmediatelyAndKeepsItsErrorVisible() async {
+    var attempts = 0
+    let network = CameraNetwork { _ in
+      attempts += 1
+      return attempts == 3 ? (true, "X70") : (false, "Timed out")
+    }
+    network.update(PhoneWiFi(address: "192.168.115.2", connected: true, netmask: 0xffff0000))
+    await network.discover(available: true)
+    XCTAssertNil(network.issue)
+    _ = await network.check()
+    XCTAssertEqual(network.issue, "Timed out")
+    let name = await network.check()
+    XCTAssertEqual(name, "X70")
+    XCTAssertNil(network.issue)
+  }
+
   func testDiscoverySkipsOtherNetworksAndDropsStaleResults() async {
     var attempts = 0
     var changeRoute: (() -> Void)?
