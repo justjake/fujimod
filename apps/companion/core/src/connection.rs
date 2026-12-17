@@ -233,11 +233,7 @@ pub struct ConnectionScreen {
     scanning: Option<u32>,
     gallery_count: u32,
     import_count: u32,
-    gallery_page: u32,
-    gallery_pages: u32,
     pub(crate) selected: u32,
-    pub(crate) previous: bool,
-    pub(crate) next: bool,
     pub(crate) history: Vec<ImportRow>,
     pub(crate) more_history: bool,
     pub(crate) recovery: Vec<Recovery>,
@@ -1158,8 +1154,6 @@ impl Connection {
             gallery_count: g.map_or(0, |g| g.count),
             import_count: g.map_or(0, |g| g.import_count()),
             gallery_loading: g.is_some_and(|g| g.loading),
-            gallery_page: g.map_or(0, |g| g.page + 1),
-            gallery_pages: g.map_or(0, |g| g.pages),
             gallery: g
                 .map(|g| {
                     g.items
@@ -1188,11 +1182,7 @@ impl Connection {
                                 .and_then(|s| s.dimensions)
                                 .map_or(i.height, |d| d[1]),
                             protected: i.protected,
-                            rating: i
-                                .marks
-                                .rating
-                                .or_else(|| i.shooting.as_ref()?.rating)
-                                .unwrap_or_default(),
+                            rating: i.rating(),
                             camera_rating: i.shooting.as_ref().and_then(|s| s.rating),
                             exposure: i
                                 .shooting
@@ -1216,8 +1206,6 @@ impl Connection {
                 })
                 .unwrap_or_default(),
             selected: g.map_or(0, |g| g.selected.len() as u32),
-            previous: g.is_some_and(|g| g.page > 0),
-            next: g.is_some_and(|g| g.page + 1 < g.pages),
             history,
             more_history: history_page.is_some_and(|p| archive.items.len() > (p + 1) * 48),
             recovery: archive

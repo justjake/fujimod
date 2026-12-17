@@ -199,8 +199,7 @@ impl GalleryAction {
             Self::ClearSelection => "GalleryAction.clearSelection",
             Self::SelectAll { .. } => "GalleryAction.selectAll",
             Self::DownloadOne { .. } => "GalleryAction.downloadOne",
-            Self::Next => "GalleryAction.next",
-            Self::Previous => "GalleryAction.previous",
+            Self::LoadMore { .. } => "GalleryAction.loadMore",
             Self::Download | Self::ImportAll { .. } => "GalleryAction.download",
             Self::Done => "GalleryAction.done",
         }

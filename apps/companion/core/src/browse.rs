@@ -19,7 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PAGE: u32 = 24;
+const BATCH: u32 = 24;
 const MAX_PREVIEW: usize = 4 * 1024 * 1024;
 pub use GalleryAction as Action;
 pub(super) type Actions = mpsc::Receiver<Action>;
@@ -27,16 +27,30 @@ pub(super) type Actions = mpsc::Receiver<Action>;
 #[derive(Debug, Clone, Serialize, Deserialize, facet::Facet)]
 #[repr(C)]
 pub enum GalleryAction {
-    Toggle { handle: u32 },
-    SelectAll { saved: Option<bool> },
-    DownloadOne { key: String },
+    Toggle {
+        handle: u32,
+    },
+    SelectAll {
+        saved: Option<bool>,
+        minimum: u8,
+        maximum: u8,
+    },
+    DownloadOne {
+        key: String,
+    },
     ClearSelection,
-    Rate { key: String, stars: u8 },
-    Next,
-    Previous,
+    Rate {
+        key: String,
+        stars: u8,
+    },
+    LoadMore {
+        loaded: u32,
+    },
     Download,
     Done,
-    ImportAll { offer: u64 },
+    ImportAll {
+        offer: u64,
+    },
 }
 
 // These marks belong to Companion. Never write a PTP property or a
@@ -100,8 +114,7 @@ impl From<&Item> for Selection {
 #[derive(Default, Clone, Serialize)]
 pub(super) struct Gallery {
     pub(crate) count: u32,
-    pub(crate) page: u32,
-    pub(crate) pages: u32,
+    target: u32,
     pub(crate) items: Vec<Item>,
     pub(crate) selected: BTreeMap<u32, Selection>,
     pub(crate) scanning: Option<u32>,
@@ -135,7 +148,7 @@ pub(super) fn update(view: &mut View, event: Event) {
             view.phase = Phase::Browsing;
             view.gallery = Some(Gallery {
                 count,
-                pages: count.div_ceil(PAGE),
+                target: count.min(BATCH),
                 loading: true,
                 ..Default::default()
             });
@@ -157,7 +170,7 @@ pub(super) fn update(view: &mut View, event: Event) {
                     g.selected.clear();
                     g.done = true;
                 }
-                Event::Input(action) if !g.loading => match action {
+                Event::Input(action) => match action {
                     Action::Toggle { handle } => {
                         if let Some(item) = g.items.iter().find(|i| i.handle == handle)
                             && g.selected.remove(&handle).is_none()
@@ -174,8 +187,12 @@ pub(super) fn update(view: &mut View, event: Event) {
                         }
                     }
                     Action::Download if g.import_count() != 0 => g.done = true,
-                    Action::Next if g.page + 1 < g.pages => g.change_page(g.page + 1),
-                    Action::Previous if g.page > 0 => g.change_page(g.page - 1),
+                    Action::LoadMore { loaded }
+                        if !g.loading && loaded == g.items.len() as u32 && loaded < g.count =>
+                    {
+                        g.target = (loaded + BATCH).min(g.count);
+                        g.loading = true;
+                    }
                     _ => {}
                 },
                 _ => {}
@@ -193,11 +210,13 @@ impl Gallery {
             .filter_map(|(h, s)| (!s.saved).then_some((h, s.photo)))
             .collect()
     }
-
-    fn change_page(&mut self, page: u32) {
-        self.page = page;
-        self.items.clear();
-        self.loading = true;
+}
+impl Item {
+    pub(crate) fn rating(&self) -> u8 {
+        self.marks
+            .rating
+            .or_else(|| self.shooting.as_ref()?.rating)
+            .unwrap_or_default()
     }
 }
 fn dispatch(shell: &Shell<'_>, event: Event) {
@@ -210,6 +229,73 @@ impl Drop for Previews {
             let _ = fs::remove_file(file);
         }
     }
+}
+
+async fn load_item<S: AsyncRead + AsyncWrite + Unpin>(
+    session: &mut Connection<S>,
+    camera: &str,
+    inbox: &Inbox<'_>,
+    remote: Option<&mut remote::Source<'_>>,
+    previews: &mut Previews,
+    remaining: u32,
+) -> Result<Item> {
+    let (handle, info, bytes, header) = if let Some(source) = remote {
+        let handle = source.gallery.handles[remaining as usize - 1];
+        let preview = wifi::remote_session::bounded(
+            Duration::from_secs(15),
+            std::future::pending(),
+            source.row(session, handle),
+        )
+        .await?;
+        (handle, preview.info, preview.thumbnail, preview.header)
+    } else {
+        let handle = remaining;
+        let info = wifi::object_info(session, handle).await?;
+        let photo = Photo::from(&info);
+        let mut bytes = None;
+        if inbox.review_receipt(camera, &photo).is_none()
+            && info.thumb_format != 0
+            && info.thumb_size <= MAX_PREVIEW as u32
+        {
+            match session.thumbnail(handle).await {
+                Ok(data) => bytes = Some(data),
+                Err(fujimod_ptp::Error::Response { .. }) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        (handle, info, bytes, Vec::new())
+    };
+    let photo = Photo::from(&info);
+    let receipt = inbox.review_receipt(camera, &photo);
+    let saved = receipt.is_some();
+    let id = receipt.unwrap_or_else(|| stage::id(camera, &photo));
+    let shooting = crate::shooting::from_header(&header)
+        .or_else(|| saved.then(|| inbox.saved_shooting(&id)).flatten())
+        .or_else(|| {
+            bytes
+                .as_deref()
+                .and_then(|data| crate::shooting::read(data).1)
+        });
+    let mut preview = false;
+    if let Some(data) =
+        bytes.filter(|data| data.starts_with(&[0xff, 0xd8]) && data.len() <= MAX_PREVIEW)
+    {
+        let path = inbox.folder.join(format!("{id}.preview"));
+        preview = fs::write(&path, data).is_ok();
+        previews.0.push(path);
+    }
+    Ok(Item {
+        handle,
+        shooting,
+        marks: Marks::load(inbox.folder, &id),
+        width: info.width,
+        height: info.height,
+        protected: info.protection != 0,
+        id,
+        photo,
+        saved,
+        preview,
+    })
 }
 
 async fn select<S: AsyncRead + AsyncWrite + Unpin>(
@@ -254,7 +340,7 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
                 return Ok(g.take_imports());
             };
             // Closing Camera Remote also turns off the access point. Preserve
-            // the page, its previews and the approved session until Done.
+            // the grid, its previews and the approved session until Done.
             let selected = g.take_imports();
             source.completed += remote::download(session, source, inbox, shell, selected).await?;
             for item in &mut g.items {
@@ -272,89 +358,48 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
             checked = last_input;
             continue;
         }
-        if g.loading {
-            if g.items.is_empty() {
-                previews = Previews(Vec::new());
-            }
-            let remaining = count - g.page * PAGE - g.items.len() as u32;
-            if remaining == 0 || g.items.len() == PAGE as usize {
-                dispatch(shell, Event::Ready);
-                last_input = Instant::now();
-                continue;
-            }
-            let (handle, info, bytes, header) = if let Some(source) = remote.as_deref_mut() {
-                if g.items.is_empty() {
-                    source.originals.retain(|h, _| g.selected.contains_key(h));
-                }
-                let handle = source.gallery.handles[remaining as usize - 1];
-                let preview = wifi::remote_session::bounded(
-                    Duration::from_secs(15),
-                    std::future::pending(),
-                    source.row(session, handle),
-                )
-                .await?;
-                if !shell.core.current_remote(source.request) {
-                    return Err(Error::Canceled);
-                }
-                (handle, preview.info, preview.thumbnail, preview.header)
-            } else {
-                let handle = remaining;
-                let info = wifi::object_info(session, handle).await?;
-                let photo = Photo::from(&info);
-                let mut bytes = None;
-                if inbox.review_receipt(camera, &photo).is_none()
-                    && info.thumb_format != 0
-                    && info.thumb_size <= MAX_PREVIEW as u32
-                {
-                    match session.thumbnail(handle).await {
-                        Ok(data) => bytes = Some(data),
-                        Err(fujimod_ptp::Error::Response { .. }) => {}
-                        Err(e) => return Err(e.into()),
+        // Let actions interrupt a batch between photos. The camera still
+        // handles only one operation at a time on this session.
+        let wait = if g.loading {
+            Duration::ZERO
+        } else {
+            Duration::from_millis(350)
+        };
+        match actions.recv_timeout(wait) {
+            Err(mpsc::RecvTimeoutError::Timeout) if g.loading => {
+                let loaded = g.items.len() as u32;
+                if loaded >= g.target {
+                    dispatch(shell, Event::Ready);
+                } else {
+                    let item = load_item(
+                        session,
+                        camera,
+                        inbox,
+                        remote.as_deref_mut(),
+                        &mut previews,
+                        count - loaded,
+                    )
+                    .await?;
+                    if remote
+                        .as_ref()
+                        .is_some_and(|source| !shell.core.current_remote(source.request))
+                    {
+                        return Err(Error::Canceled);
                     }
+                    dispatch(shell, Event::Add(item));
                 }
-                (handle, info, bytes, Vec::new())
-            };
-            let photo = Photo::from(&info);
-            let receipt = inbox.review_receipt(camera, &photo);
-            let saved = receipt.is_some();
-            let id = receipt.unwrap_or_else(|| stage::id(camera, &photo));
-            let shooting = crate::shooting::from_header(&header)
-                .or_else(|| saved.then(|| inbox.saved_shooting(&id)).flatten())
-                .or_else(|| {
-                    bytes
-                        .as_deref()
-                        .and_then(|data| crate::shooting::read(data).1)
-                });
-            let mut preview = false;
-            if let Some(data) =
-                bytes.filter(|data| data.starts_with(&[0xff, 0xd8]) && data.len() <= MAX_PREVIEW)
-            {
-                let path = inbox.folder.join(format!("{id}.preview"));
-                preview = fs::write(&path, data).is_ok();
-                previews.0.push(path);
+                last_input = Instant::now();
             }
-            dispatch(
-                shell,
-                Event::Add(Item {
-                    handle,
-                    shooting,
-                    marks: Marks::load(inbox.folder, &id),
-                    width: info.width,
-                    height: info.height,
-                    protected: info.protection != 0,
-                    id,
-                    photo,
-                    saved,
-                    preview,
-                }),
-            );
-            continue;
-        }
-        match actions.recv_timeout(Duration::from_millis(350)) {
-            Ok(Action::SelectAll { saved }) => {
-                // A page is a preview cache, never the boundary of a selection.
-                // Read only metadata for offscreen photos. Publish atomically so
-                // canceling a scan cannot leave a partial selection behind.
+            Ok(Action::SelectAll {
+                saved,
+                minimum,
+                maximum,
+            }) => {
+                // Metadata alone is sufficient unless the filter needs ratings.
+                // In that case reuse the grid reader for the original MakerNote
+                // and retain each new row for scrolling, even if canceled.
+                let ratings = minimum..=maximum;
+                let need_ratings = minimum > 0 || maximum < 5;
                 let mut selected = BTreeMap::new();
                 dispatch(shell, Event::Scanning(0));
                 for index in 0..count {
@@ -374,10 +419,29 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
                         Ok(Action::Done) => return Ok(BTreeMap::new()),
                         _ => {}
                     }
+                    if index % 8 == 7 {
+                        dispatch(shell, Event::Scanning(index + 1));
+                    }
+                    let remaining = count - index;
+                    if need_ratings && index as usize == g.items.len() {
+                        let item = load_item(
+                            session,
+                            camera,
+                            inbox,
+                            remote.as_deref_mut(),
+                            &mut previews,
+                            remaining,
+                        )
+                        .await?;
+                        g.items.push(item);
+                    }
                     let handle = remote
                         .as_ref()
-                        .map_or(index + 1, |r| r.gallery.handles[index as usize]);
-                    let entry = if let Some(i) = g.items.iter().find(|i| i.handle == handle) {
+                        .map_or(remaining, |r| r.gallery.handles[remaining as usize - 1]);
+                    let entry = if let Some(i) = g.items.get(index as usize) {
+                        if !ratings.contains(&i.rating()) {
+                            continue;
+                        }
                         Selection::from(i)
                     } else {
                         let info = wifi::remote_session::bounded(
@@ -400,9 +464,6 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
                     };
                     if saved.is_none_or(|filter| filter == entry.saved) {
                         selected.insert(handle, entry);
-                    }
-                    if index % 8 == 7 {
-                        dispatch(shell, Event::Scanning(index + 1));
                     }
                 }
                 g.selected = selected;
@@ -596,22 +657,24 @@ mod tests {
     }
 
     #[test]
-    fn selection_includes_saved_items_but_import_skips_them_across_pages() {
+    fn selection_includes_saved_items_but_import_skips_them_across_batches() {
         let core = Transfers::default();
         let send = |event| {
             core.observe(AppEvent::Browse(event));
         };
-        send(Event::Open(PAGE + 1));
+        send(Event::Open(BATCH + 1));
         send(Event::Add(item(25, true)));
         send(Event::Add(item(24, false)));
         send(Event::Ready);
         for handle in [25, 24, 1] {
             send(Event::Input(Action::Toggle { handle }));
         }
-        send(Event::Input(Action::Next));
+        send(Event::Input(Action::LoadMore { loaded: 1 }));
+        assert!(!core.receiver().gallery.unwrap().loading);
+        send(Event::Input(Action::LoadMore { loaded: 2 }));
         let second = core.receiver().gallery.unwrap();
-        assert_eq!(second.page, 1);
-        assert!(second.items.is_empty());
+        assert!(second.loading);
+        assert_eq!(second.items.len(), 2);
         assert_eq!(
             second.selected.keys().copied().collect::<Vec<_>>(),
             [24, 25]
