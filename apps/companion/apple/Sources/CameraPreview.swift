@@ -280,7 +280,7 @@ struct Gallery: View {
     .toolbar {
       CameraToolbar()
       ToolbarItem(placement: .primaryAction) {
-        Button(camera.selectionTitle) { send(.select) }.accessibilityIdentifier("selectPhotos")
+        ReviewSelectionButton(selecting: camera.selecting) { send(.select) }
       }
     }
     .navigationDestination(

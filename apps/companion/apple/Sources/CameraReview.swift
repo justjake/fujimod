@@ -71,6 +71,25 @@ private struct DayGroup: Identifiable {
   var rows: [ImageRow]
 }
 
+struct ReviewSelectionButton: View {
+  let selecting: Bool
+  let action: () -> Void
+
+  var body: some View {
+    Button {
+      withAnimation(.snappy) { action() }
+    } label: {
+      if selecting {
+        Image(systemName: "xmark")
+      } else {
+        Text("Select").fontWeight(.medium)
+      }
+    }
+    .accessibilityLabel(selecting ? "Cancel" : "Select")
+    .accessibilityIdentifier(selecting ? "cancelPhotoSelection" : "selectPhotos")
+  }
+}
+
 struct CameraReview: View {
   @EnvironmentObject private var session: Session
   @State private var filter = PhotoFilter.all
@@ -147,23 +166,17 @@ struct CameraReview: View {
       }
     }
     .toolbar {
-      ToolbarItem(placement: .navigation) {
-        if selecting {
-          Button("Cancel") {
-            send(.clearSelection)
-            selecting = false
-          }
-        } else {
-          ReceiverPicker(showName: true)
+      ToolbarItem(placement: .navigation) { ReceiverPicker() }
+      ToolbarItem(placement: .primaryAction) { ReviewHistoryButton() }
+      #if compiler(>=6.2)
+        if #available(iOS 26, macOS 26, *) {
+          ToolbarSpacer(.fixed, placement: .primaryAction)
         }
-      }
-      if !selecting {
-        ToolbarItemGroup(placement: .primaryAction) {
-          ReviewHistoryButton()
-          Button("Select") {
-            selecting = true
-          }
-          .accessibilityIdentifier("selectPhotos")
+      #endif
+      ToolbarItem(placement: .primaryAction) {
+        ReviewSelectionButton(selecting: selecting) {
+          if selecting { send(.clearSelection) }
+          selecting.toggle()
         }
       }
     }
