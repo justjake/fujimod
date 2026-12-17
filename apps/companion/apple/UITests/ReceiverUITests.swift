@@ -8,6 +8,32 @@ import XCTest
     add(attachment)
   }
 
+  func testGeolocation() {
+    let app = XCUIApplication()
+    app.launchArguments = ["-receive", "NO", "-RemoteDiagnostics", "NO", "-camera", "X70"]
+    app.launch()
+    let modes = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Geolocation'")).firstMatch
+    XCTAssertTrue(modes.waitForExistence(timeout: 10))
+    capture("Geolocation")
+    modes.tap()
+    XCTAssertTrue(app.buttons["Both"].waitForExistence(timeout: 4))
+    XCTAssertTrue(app.buttons["Record for Import"].exists)
+    capture("GeolocationModes")
+    app.buttons["Push to Camera"].tap()
+    app.swipeUp()
+    let send = app.buttons["Send Location to X70"]
+    XCTAssertTrue(send.waitForExistence(timeout: 4))
+    XCTAssertTrue(send.isEnabled)
+    capture("GeolocationPush")
+    app.buttons.matching(NSPredicate(format: "label CONTAINS 'Location Accuracy'")).firstMatch.tap()
+    XCTAssertTrue(app.buttons["High Accuracy"].waitForExistence(timeout: 4))
+    capture("GeolocationAccuracy")
+    app.buttons["Battery Saver"].tap()
+    modes.tap()
+    app.buttons["Off"].tap()
+    XCTAssertTrue(send.waitForNonExistence(timeout: 4))
+  }
+
   func testCameraSelection() {
     let app = XCUIApplication()
     app.launchArguments = ["-LiveTestPeer", "YES", "-receive", "NO", "-RemoteDiagnostics", "NO",

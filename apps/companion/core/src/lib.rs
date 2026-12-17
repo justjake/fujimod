@@ -4,6 +4,7 @@ mod application;
 mod delivery;
 mod timeline;
 pub use application::Companion;
+pub use geolocation::Sampling;
 
 mod browse;
 mod pairing;
