@@ -251,18 +251,18 @@ intact. Switching to Push to Camera also discards the track.
 
 For paired shooting, turn on GEOTAGGING and AUTO IMAGE TRANSFER on the X70.
 Enable Fujimod Sync receiving on the phone and select **Push to Camera** or **Both**.
-With the hotspot available, the camera requests a fix automatically in idle
-shooting mode after startup or pairing and after the photo queue drains.
-It checks again after one minute, or after 15 seconds if waiting for a sample.
-Off and Record and Tag Later return no coordinates and stop periodic checks
-until the next delivery, startup, pairing or reactivation of AUTO IMAGE TRANSFER.
-Allow time for the first fix before shooting.
+The camera joins the phone's hotspot and opens an idle Sync connection.
+It announces readiness once. The phone pushes its latest usable fix if
+it is at most one minute old, then sends new samples as they arrive.
+The camera sends no location requests. Each push is authenticated and
+visible to anyone who can observe the stream. Use a trusted hotspot.
 
-Fujimod Sync answers a signed request from the selected camera with the
-latest sample up to one minute old. Sync never sends the import track.
-The location exchange has its own connection on the paired hotspot. Its
-contents are authenticated and visible to anyone who can observe the stream.
-Use only a trusted hotspot.
+Shooting takes priority. Sync reconnects after the transfer queue drains.
+Off and Record and Tag Later send no coordinates and close the idle connection
+to save camera power. If you switch back to Push to Camera or Both while
+disconnected, updates resume on the next Sync connection. Restarting the
+camera also reconnects.
+Allow time for the first fix before shooting. Sync never sends the import track.
 
 PC AUTO SAVE imports use the local track only. In the X70 1.10 emulator,
 `the_x70_accepts_location_during_pc_auto_save` sent property `0xd500` during
