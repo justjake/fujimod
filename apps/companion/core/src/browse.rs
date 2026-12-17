@@ -72,7 +72,10 @@ pub(super) fn update(view: &mut View, event: Event) {
             });
         }
         Event::Input(Action::Choose { enabled })
-            if matches!(view.phase, Phase::Listening | Phase::Complete) =>
+            if matches!(
+                view.phase,
+                Phase::Listening | Phase::Registered | Phase::Complete
+            ) =>
         {
             view.choose = enabled;
         }
