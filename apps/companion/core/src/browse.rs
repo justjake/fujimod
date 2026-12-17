@@ -262,7 +262,10 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
             for item in &mut g.items {
                 if !item.saved && inbox.saved(camera, &item.photo) {
                     item.saved = true;
-                    item.shooting = inbox.saved_shooting(&item.id).or(item.shooting.take());
+                    item.shooting = item
+                        .shooting
+                        .take()
+                        .or_else(|| inbox.saved_shooting(&item.id));
                 }
             }
             g.done = false;
@@ -281,12 +284,12 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
                 last_input = Instant::now();
                 continue;
             }
-            let (handle, info, bytes) = if let Some(source) = remote.as_deref_mut() {
+            let (handle, info, bytes, header) = if let Some(source) = remote.as_deref_mut() {
                 if g.items.is_empty() {
                     source.originals.retain(|h, _| g.selected.contains_key(h));
                 }
                 let handle = source.gallery.handles[remaining as usize - 1];
-                let (info, bytes) = wifi::remote_session::bounded(
+                let preview = wifi::remote_session::bounded(
                     Duration::from_secs(15),
                     std::future::pending(),
                     source.row(session, handle),
@@ -295,7 +298,7 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
                 if !shell.core.current_remote(source.request) {
                     return Err(Error::Canceled);
                 }
-                (handle, info, bytes)
+                (handle, preview.info, preview.thumbnail, preview.header)
             } else {
                 let handle = remaining;
                 let info = wifi::object_info(session, handle).await?;
@@ -311,22 +314,19 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
                         Err(e) => return Err(e.into()),
                     }
                 }
-                (handle, info, bytes)
+                (handle, info, bytes, Vec::new())
             };
             let photo = Photo::from(&info);
             let receipt = inbox.review_receipt(camera, &photo);
             let saved = receipt.is_some();
             let id = receipt.unwrap_or_else(|| stage::id(camera, &photo));
-            let shooting = if saved {
-                inbox.saved_shooting(&id)
-            } else {
-                None
-            }
-            .or_else(|| {
-                bytes
-                    .as_deref()
-                    .and_then(|data| crate::shooting::read(data).1)
-            });
+            let shooting = crate::shooting::from_header(&header)
+                .or_else(|| saved.then(|| inbox.saved_shooting(&id)).flatten())
+                .or_else(|| {
+                    bytes
+                        .as_deref()
+                        .and_then(|data| crate::shooting::read(data).1)
+                });
             let mut preview = false;
             if let Some(data) =
                 bytes.filter(|data| data.starts_with(&[0xff, 0xd8]) && data.len() <= MAX_PREVIEW)

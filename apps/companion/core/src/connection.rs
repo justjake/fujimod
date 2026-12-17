@@ -1040,8 +1040,16 @@ impl Connection {
                             preview: i.preview,
                             capture_date: i.photo.capture_date.clone(),
                             size: i.photo.size,
-                            width: i.width,
-                            height: i.height,
+                            width: i
+                                .shooting
+                                .as_ref()
+                                .and_then(|s| s.dimensions)
+                                .map_or(i.width, |d| d[0]),
+                            height: i
+                                .shooting
+                                .as_ref()
+                                .and_then(|s| s.dimensions)
+                                .map_or(i.height, |d| d[1]),
                             protected: i.protected,
                             rating: i
                                 .marks
