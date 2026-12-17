@@ -338,7 +338,16 @@ pub(crate) async fn read(
     limits.memory.write = NonZeroU32::MIN;
     limits.configuration = NonZeroU32::MIN;
     let mut reader = Qualified::prepare(session, bulk, limits).await?;
-    let outcome = execute(&mut reader, bulk, flash, payload, image, target, callbacks).await;
+    let outcome = execute(
+        &mut reader,
+        bulk,
+        flash,
+        payload,
+        image,
+        selection,
+        callbacks,
+    )
+    .await;
     let restored = reader.restore().await;
     bulk::finish(outcome, restored)
 }
@@ -349,9 +358,10 @@ async fn execute(
     flash: &FirmwareFlash,
     payload: &Payload,
     image: &[u8],
-    target: BulkRange,
+    selection: super::Selection<'_>,
     callbacks: &mut super::Callbacks<'_>,
 ) -> bulk::Result<super::Backup> {
+    let target = selection.range(flash);
     callback::check_code(reader, &payload.transport.checks).await?;
     callback::check_code(reader, &payload.checks).await?;
     for check in &flash.state_checks {
@@ -397,21 +407,23 @@ async fn execute(
                     .try_into()
                     .expect("four bytes"),
             ));
-            let control = read_chunk(
-                reader,
-                bulk,
-                flash,
-                payload,
-                flash.control.offset,
-                flash.control.size,
-                &mut calls,
-                &lease,
-            )
-            .await?;
-            require(
-                bulk::hex(&sha256_bytes(&control)) == payload.control_sha256,
-                "Control chunk differs from update; no backup read",
-            )?;
+            if selection.requires_stock_control() {
+                let control = read_chunk(
+                    reader,
+                    bulk,
+                    flash,
+                    payload,
+                    flash.control.offset,
+                    flash.control.size,
+                    &mut calls,
+                    &lease,
+                )
+                .await?;
+                require(
+                    bulk::hex(&sha256_bytes(&control)) == payload.control_sha256,
+                    "Control chunk differs from update; no backup read",
+                )?;
+            }
             let mut digest = OrderedDigest::default();
             let mut done = 0;
             for (offset, size) in super::read_pieces(

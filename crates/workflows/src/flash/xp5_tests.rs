@@ -273,12 +273,10 @@ fn full_backup_restores_every_borrowed_byte_and_hashes_in_offset_order() {
         s.extend(memory_read(0x4028, &[0; 8]));
         let order = if range_only {
             vec![(0, 64), (4096, 64)]
-        } else if bad_control {
-            vec![(0, 64)]
         } else if stop_progress {
-            vec![(0, 64), (4096, 4096)]
+            vec![(4096, 4096)]
         } else {
-            vec![(0, 64), (4096, 4096), (0, 4096)]
+            vec![(4096, 4096), (0, 4096)]
         };
         let mut observed = image.clone();
         for (index, (offset, n)) in order.iter().copied().enumerate() {
@@ -367,11 +365,7 @@ fn full_backup_restores_every_borrowed_byte_and_hashes_in_offset_order() {
                 },
             },
         ));
-        if bad_control {
-            assert!(result.unwrap_err().to_string().contains("Control chunk"));
-            assert!(chunks.is_empty());
-            assert_eq!(progress, [(0, 8192)]);
-        } else if stop_progress {
+        if stop_progress {
             assert!(
                 result
                     .unwrap_err()
@@ -386,7 +380,10 @@ fn full_backup_restores_every_borrowed_byte_and_hashes_in_offset_order() {
                 chunks.iter().map(|(o, _)| *o).collect::<Vec<_>>(),
                 vec![4096, 0]
             );
-            assert_eq!(result.sha256, bulk::hex(&sha256_bytes(&vec![5; 8192])));
+            assert_eq!(
+                result.sha256,
+                bulk::hex(&sha256_bytes(&vec![if bad_control { 6 } else { 5 }; 8192]))
+            );
             assert_eq!(progress, [(0, 8192), (4096, 8192), (8192, 8192)]);
         }
         assert_eq!(script.remaining(), 0);

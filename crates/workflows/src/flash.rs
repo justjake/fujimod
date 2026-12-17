@@ -157,6 +157,11 @@ impl Selection<'_> {
             },
         }
     }
+    /// A backup preserves whatever is on the device. Targeted reads still
+    /// qualify their address mapping against the catalog before returning data.
+    fn requires_stock_control(self) -> bool {
+        !matches!(self, Self::Whole)
+    }
     fn controller_mode(self) -> u32 {
         match self {
             Self::DiagnosticNand(_, NandReadMode::Uncorrected) => 1,
@@ -374,18 +379,7 @@ pub async fn backup(
                     source,
                 )
             })?;
-            mapped::read(
-                session,
-                bulk,
-                flash,
-                limits,
-                BulkRange {
-                    address: 0,
-                    size: flash.window.size,
-                },
-                callbacks,
-            )
-            .await
+            mapped::read(session, bulk, flash, limits, Selection::Whole, callbacks).await
         }
         Payload::XppCommand(p) => {
             xpp::read(
@@ -538,7 +532,15 @@ pub async fn read_range(
     };
     let report = match payload {
         Payload::MappedE1(_) => {
-            mapped::read(session, bulk, flash, limits, target, &mut callbacks).await?
+            mapped::read(
+                session,
+                bulk,
+                flash,
+                limits,
+                Selection::Range(target),
+                &mut callbacks,
+            )
+            .await?
         }
         Payload::XppCommand(p) => {
             xpp::read(

@@ -184,7 +184,7 @@ fn cleanup_steps(image: &[u8]) -> Vec<E> {
     steps
 }
 
-fn steps(image: &[u8], control: &[u8], main: bool) -> Vec<E> {
+fn steps(image: &[u8], control: &[u8]) -> Vec<E> {
     let mut steps = info(4, "X-M5");
     steps.extend(info(8, "2.06"));
     steps.extend(memory_read(0x1600, &1u32.to_le_bytes()));
@@ -192,9 +192,6 @@ fn steps(image: &[u8], control: &[u8], main: bool) -> Vec<E> {
     steps.extend(memory_read(SLOT, &0u32.to_le_bytes()));
     steps.extend(write_verified(SLOT, &ENTRY.to_le_bytes()));
     steps.extend(read_chunk_steps(1, control));
-    if main {
-        steps.extend(read_chunk_steps(2, control));
-    }
     // Slot restoration reads the published entry before writing the original.
     steps.extend(memory_read(SLOT, &ENTRY.to_le_bytes()));
     steps.extend(cleanup_steps(image));
@@ -234,13 +231,7 @@ fn bounded_control_read_matches_hash_and_restores_every_borrowed_byte() {
     let (bulk, flash, payload, image) = fixture();
     payload.validate(&flash, &bulk, &image).unwrap();
     let control = vec![5u8; CONTROL as usize];
-    let (result, state, remaining) = run(
-        steps(&image, &control, true),
-        &payload,
-        &flash,
-        &bulk,
-        &image,
-    );
+    let (result, state, remaining) = run(steps(&image, &control), &payload, &flash, &bulk, &image);
     let backup = result.unwrap();
     assert_eq!(remaining, 0, "every scripted exchange is consumed");
     assert_eq!(state, SessionState::Ready);
@@ -249,14 +240,12 @@ fn bounded_control_read_matches_hash_and_restores_every_borrowed_byte() {
 }
 
 #[test]
-fn control_hash_mismatch_stops_the_backup_and_still_restores() {
+fn modified_control_bytes_are_backed_up_and_the_slot_is_restored() {
     let (bulk, flash, payload, image) = fixture();
     let bad = vec![4u8; CONTROL as usize];
-    let (result, state, remaining) =
-        run(steps(&image, &bad, false), &payload, &flash, &bulk, &image);
-    let error = result.unwrap_err().to_string();
-    assert!(error.contains("Control chunk"), "{error}");
-    assert_eq!(remaining, 0, "cleanup runs after the refused control read");
+    let (result, state, remaining) = run(steps(&image, &bad), &payload, &flash, &bulk, &image);
+    assert_eq!(result.unwrap().sha256, bulk::hex(&sha256_bytes(&bad)));
+    assert_eq!(remaining, 0);
     assert_eq!(state, SessionState::Ready);
 }
 

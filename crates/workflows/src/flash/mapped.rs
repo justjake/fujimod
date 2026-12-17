@@ -61,9 +61,10 @@ pub(super) async fn read(
     bulk: &FirmwareBulk,
     flash: &FirmwareFlash,
     limits: Limits,
-    target: BulkRange,
+    selection: super::Selection<'_>,
     callbacks: &mut Callbacks<'_>,
 ) -> bulk::Result<Backup> {
+    let target = selection.range(flash);
     context(
         MappedPhase::Window,
         MappedAddressSpace::FlashOffset,
@@ -157,29 +158,30 @@ pub(super) async fn read(
         Qualified::prepare_preserving(session, &extended, limits).await,
     )?;
     let outcome = async {
-        let control_range = mapped_range(
-            flash,
-            flash.control.offset,
-            flash.control.size,
-            MappedPhase::ControlRead,
-        )?;
-        let control = context(
-            MappedPhase::ControlRead,
-            MappedAddressSpace::Cpu,
-            control_range.address,
-            control_range.size,
-            reader.read(control_range).await,
-        )?;
-        if sha256(&control) != flash.control.sha256 {
-            return Err(fail(
-                MappedPhase::ControlHash,
+        if selection.requires_stock_control() {
+            let control_range = mapped_range(
+                flash,
+                flash.control.offset,
+                flash.control.size,
+                MappedPhase::ControlRead,
+            )?;
+            let control = context(
+                MappedPhase::ControlRead,
                 MappedAddressSpace::Cpu,
                 control_range.address,
                 control_range.size,
-                "Mapped E1 control bytes differ from the update",
-            ));
+                reader.read(control_range).await,
+            )?;
+            if sha256(&control) != flash.control.sha256 {
+                return Err(fail(
+                    MappedPhase::ControlHash,
+                    MappedAddressSpace::Cpu,
+                    control_range.address,
+                    control_range.size,
+                    "Mapped E1 control bytes differ from the update",
+                ));
+            }
         }
-
         let alignment = u64::from(flash.reader.as_ref().map_or(1, |reader| reader.alignment));
         let capacity = reader
             .capacity()

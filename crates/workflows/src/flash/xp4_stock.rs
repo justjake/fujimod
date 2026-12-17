@@ -254,7 +254,7 @@ pub(crate) async fn read(
             .await?;
         }
         let mut access = bulk::Access { session, limits };
-        execute(&mut access, bulk, flash, payload, target, callbacks).await
+        execute(&mut access, bulk, flash, payload, selection, callbacks).await
     }
     .await;
     let restored = if gate == 0 {
@@ -309,9 +309,10 @@ async fn execute(
     bulk: &FirmwareBulk,
     flash: &FirmwareFlash,
     payload: &Payload,
-    target: BulkRange,
+    selection: super::Selection<'_>,
     callbacks: &mut super::Callbacks<'_>,
 ) -> bulk::Result<super::Backup> {
+    let target = selection.range(flash);
     check_code(access, &payload.callback.checks).await?;
     check_code(access, &payload.checks).await?;
     for check in &flash.state_checks {
@@ -399,19 +400,21 @@ async fn execute(
         descriptor,
     };
     let capture = async {
-        let control = reader
-            .read(
-                access,
-                &mut borrow,
-                &mut slot,
-                flash.control.offset,
-                flash.control.size,
-            )
-            .await?;
-        require(
-            bulk::hex(&sha256_bytes(&control)) == payload.control_sha256,
-            "Control chunk differs from update; no backup read",
-        )?;
+        if selection.requires_stock_control() {
+            let control = reader
+                .read(
+                    access,
+                    &mut borrow,
+                    &mut slot,
+                    flash.control.offset,
+                    flash.control.size,
+                )
+                .await?;
+            require(
+                bulk::hex(&sha256_bytes(&control)) == payload.control_sha256,
+                "Control chunk differs from update; no backup read",
+            )?;
+        }
         let tail = flash.window.size - TAIL_BYTES;
         let mut digest = OrderedDigest::default();
         let mut done = 0;

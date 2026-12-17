@@ -317,16 +317,7 @@ fn whole_window_reads_stock_chunks_then_the_cpu_tail_and_restores_the_buffer() {
     let (bulk, flash, payload) = fixture();
     let data = flash_bytes();
     let mut steps = preflight();
-    steps.extend(stock_read(0, &data[..CONTROL as usize]));
-    steps.extend(stock_read(0, &data[..TAIL as usize]));
-    let overlap = TAIL - 256;
-    steps.extend(stock_read(overlap, &data[overlap as usize..TAIL as usize]));
-    steps.extend(reads(
-        WINDOW + overlap,
-        &data[overlap as usize..TAIL as usize],
-    ));
-    steps.extend(reads(WINDOW + TAIL, &data[TAIL as usize..]));
-    steps.extend(restore(&request(overlap, 256)));
+    whole_read(&mut steps, &data);
     let (result, state, remaining, image) = run(steps, &payload, &flash, &bulk);
     let backup = result.unwrap();
     assert_eq!(remaining, 0, "every scripted exchange is consumed");
@@ -336,15 +327,28 @@ fn whole_window_reads_stock_chunks_then_the_cpu_tail_and_restores_the_buffer() {
     assert_eq!(image, data);
 }
 
+fn whole_read(steps: &mut Vec<E>, data: &[u8]) {
+    steps.extend(stock_read(0, &data[..TAIL as usize]));
+    let overlap = TAIL - 256;
+    steps.extend(stock_read(overlap, &data[overlap as usize..TAIL as usize]));
+    steps.extend(reads(
+        WINDOW + overlap,
+        &data[overlap as usize..TAIL as usize],
+    ));
+    steps.extend(reads(WINDOW + TAIL, &data[TAIL as usize..]));
+    steps.extend(restore(&request(overlap, 256)));
+}
+
 #[test]
-fn a_control_chunk_that_differs_stops_the_backup_and_restores_the_buffer() {
+fn a_modified_boot_block_is_delivered_verbatim() {
     let (bulk, flash, payload) = fixture();
     let mut steps = preflight();
-    steps.extend(stock_read(0, &[0xee; CONTROL as usize]));
-    steps.extend(restore(&request(0, CONTROL)));
-    let (result, state, remaining, _) = run(steps, &payload, &flash, &bulk);
-    let error = result.unwrap_err().to_string();
-    assert!(error.contains("Control chunk"), "{error}");
+    let mut data = flash_bytes();
+    data[..CONTROL as usize].fill(0xee);
+    whole_read(&mut steps, &data);
+    let (result, state, remaining, image) = run(steps, &payload, &flash, &bulk);
+    assert_eq!(result.unwrap().sha256, hex(&data));
+    assert_eq!(image, data);
     assert_eq!(remaining, 0);
     assert_eq!(state, SessionState::Ready);
 }
@@ -354,7 +358,6 @@ fn a_cpu_window_that_disagrees_with_the_stock_reader_reads_no_tail() {
     let (bulk, flash, payload) = fixture();
     let data = flash_bytes();
     let mut steps = preflight();
-    steps.extend(stock_read(0, &data[..CONTROL as usize]));
     steps.extend(stock_read(0, &data[..TAIL as usize]));
     let overlap = TAIL - 256;
     steps.extend(stock_read(overlap, &data[overlap as usize..TAIL as usize]));
@@ -371,14 +374,14 @@ fn a_cpu_window_that_disagrees_with_the_stock_reader_reads_no_tail() {
 fn a_reader_error_restores_the_callback_before_failing() {
     let (bulk, flash, payload) = fixture();
     let mut steps = preflight();
-    steps.extend(write_verified(BASE, &request(0, CONTROL)));
+    steps.extend(write_verified(BASE, &request(0, TAIL)));
     steps.extend(memory_read(REGISTERED, &descriptor()));
     steps.extend(memory_read(SLOT, &word(STOCK_CALLBACK)));
     steps.extend(write_verified(SLOT, &word(READER)));
     steps.extend(query(1));
     steps.extend(memory_read(SLOT, &word(READER)));
     steps.extend(write_verified(SLOT, &word(STOCK_CALLBACK)));
-    steps.extend(restore(&request(0, CONTROL)));
+    steps.extend(restore(&request(0, TAIL)));
     let (result, state, remaining, _) = run(steps, &payload, &flash, &bulk);
     assert!(result.is_err());
     assert_eq!(
@@ -392,10 +395,10 @@ fn a_reader_error_restores_the_callback_before_failing() {
 fn a_callback_that_is_not_stock_is_left_alone() {
     let (bulk, flash, payload) = fixture();
     let mut steps = preflight();
-    steps.extend(write_verified(BASE, &request(0, CONTROL)));
+    steps.extend(write_verified(BASE, &request(0, TAIL)));
     steps.extend(memory_read(REGISTERED, &descriptor()));
     steps.extend(memory_read(SLOT, &word(0x0030_0000)));
-    steps.extend(restore(&request(0, CONTROL)));
+    steps.extend(restore(&request(0, TAIL)));
     let (result, state, remaining, _) = run(steps, &payload, &flash, &bulk);
     let error = result.unwrap_err().to_string();
     assert!(error.contains("stock value"), "{error}");
@@ -428,14 +431,12 @@ fn a_closed_debug_gate_is_opened_for_the_capture_and_closed_after() {
     opened.extend(gate(1, true));
     opened.extend(gate(1, false));
     let mut steps = preflight_after(opened);
-    steps.extend(stock_read(0, &[0xee; CONTROL as usize]));
-    steps.extend(restore(&request(0, CONTROL)));
+    whole_read(&mut steps, &flash_bytes());
     steps.extend(gate(1, false));
     steps.extend(gate(0, true));
     steps.extend(gate(0, false));
     let (result, state, remaining, _) = run(steps, &payload, &flash, &bulk);
-    let error = result.unwrap_err().to_string();
-    assert!(error.contains("Control chunk"), "{error}");
+    result.unwrap();
     assert_eq!(remaining, 0, "the gate is closed again after the capture");
     assert_eq!(state, SessionState::Ready);
 }

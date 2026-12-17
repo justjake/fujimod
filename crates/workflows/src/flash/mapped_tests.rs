@@ -134,7 +134,7 @@ fn run(
             &bulk,
             flash,
             api::limits(),
-            target,
+            super::super::Selection::Range(target),
             &mut Callbacks {
                 chunk: &mut chunk,
                 progress: &mut report,
