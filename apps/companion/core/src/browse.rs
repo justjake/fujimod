@@ -28,11 +28,60 @@ pub(super) type Actions = mpsc::Receiver<Action>;
 #[repr(C)]
 pub enum GalleryAction {
     Toggle { handle: u32 },
+    Choose { keys: Vec<String>, download: bool },
+    ClearSelection,
+    Mark { key: String, edit: ReviewEdit },
     Next,
     Previous,
     Download,
     Done,
     ImportAll { offer: u64 },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, facet::Facet)]
+#[repr(C)]
+pub enum ReviewEdit {
+    Rate(u8),
+    Flag,
+    Reject,
+}
+
+// These marks belong to Companion. Never write a PTP property or a
+// transfer receipt in response to a curation action.
+#[derive(Default, Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub(crate) struct Marks {
+    pub rating: u8,
+    pub flagged: bool,
+    pub rejected: bool,
+}
+impl Marks {
+    fn apply(&mut self, edit: ReviewEdit) {
+        match edit {
+            ReviewEdit::Rate(n) if n <= 5 => self.rating = if n == self.rating { 0 } else { n },
+            ReviewEdit::Rate(_) => (),
+            ReviewEdit::Flag => {
+                self.flagged = !self.flagged;
+                self.rejected = false;
+            }
+            ReviewEdit::Reject => {
+                self.rejected = !self.rejected;
+                self.flagged = false;
+            }
+        }
+    }
+    fn load(folder: &std::path::Path, key: &str) -> Self {
+        fs::read(folder.join(format!("{key}.marks")))
+            .ok()
+            .and_then(|data| serde_json::from_slice::<Self>(&data).ok())
+            .filter(|m| m.rating <= 5 && !(m.flagged && m.rejected))
+            .unwrap_or_default()
+    }
+    fn store(&self, folder: &std::path::Path, key: &str) -> std::io::Result<()> {
+        let path = folder.join(format!("{key}.marks"));
+        let temp = path.with_extension("marks.tmp");
+        fs::write(&temp, serde_json::to_vec(self)?)?;
+        fs::rename(temp, path)
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -42,6 +91,10 @@ pub(super) struct Item {
     pub(crate) photo: Photo,
     pub(crate) saved: bool,
     pub(crate) preview: bool,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) protected: bool,
+    pub(crate) marks: Marks,
 }
 #[derive(Default, Clone, Serialize)]
 pub(super) struct Gallery {
@@ -59,6 +112,7 @@ pub(super) enum Event {
     Offered(u64),
     Open(u32),
     Resume(Gallery),
+    Marked(String, Marks),
     Add(Item),
     Ready,
     Input(Action),
@@ -88,6 +142,11 @@ pub(super) fn update(view: &mut View, event: Event) {
                 return;
             };
             match event {
+                Event::Marked(key, marks) => {
+                    if let Some(item) = g.items.iter_mut().find(|i| i.id == key) {
+                        item.marks = marks;
+                    }
+                }
                 Event::Add(item) => g.items.push(item),
                 Event::Ready => g.loading = false,
                 Event::Input(Action::Done) => {
@@ -100,6 +159,23 @@ pub(super) fn update(view: &mut View, event: Event) {
                             && g.selected.remove(&handle).is_none()
                         {
                             g.selected.insert(handle, item.photo.clone());
+                        }
+                    }
+                    Action::ClearSelection => g.selected.clear(),
+                    Action::Choose { keys, download } => {
+                        // A bulk action is scoped to the displayed page. An
+                        // obsolete request must never import an earlier selection.
+                        if !keys.is_empty()
+                            && keys
+                                .iter()
+                                .all(|key| g.items.iter().any(|i| !i.saved && i.id == *key))
+                        {
+                            for item in &g.items {
+                                if keys.contains(&item.id) {
+                                    g.selected.insert(item.handle, item.photo.clone());
+                                }
+                            }
+                            g.done = download;
                         }
                     }
                     Action::Download if !g.selected.is_empty() => g.done = true,
@@ -195,12 +271,12 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
                 last_input = Instant::now();
                 continue;
             }
-            let (handle, photo, bytes) = if let Some(source) = remote.as_deref_mut() {
+            let (handle, info, bytes) = if let Some(source) = remote.as_deref_mut() {
                 if g.items.is_empty() {
                     source.originals.retain(|h, _| g.selected.contains_key(h));
                 }
                 let handle = source.gallery.handles[remaining as usize - 1];
-                let (photo, bytes) = wifi::remote_session::bounded(
+                let (info, bytes) = wifi::remote_session::bounded(
                     Duration::from_secs(15),
                     std::future::pending(),
                     source.row(session, handle),
@@ -209,7 +285,7 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
                 if !shell.core.current_remote(source.request) {
                     return Err(Error::Canceled);
                 }
-                (handle, photo, bytes)
+                (handle, info, bytes)
             } else {
                 let handle = remaining;
                 let info = wifi::object_info(session, handle).await?;
@@ -225,8 +301,9 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
                         Err(e) => return Err(e.into()),
                     }
                 }
-                (handle, photo, bytes)
+                (handle, info, bytes)
             };
+            let photo = Photo::from(&info);
             let receipt = inbox.review_receipt(camera, &photo);
             let saved = receipt.is_some();
             let id = receipt.unwrap_or_else(|| stage::id(camera, &photo));
@@ -242,6 +319,10 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
                 shell,
                 Event::Add(Item {
                     handle,
+                    marks: Marks::load(inbox.folder, &id),
+                    width: info.width,
+                    height: info.height,
+                    protected: info.protection != 0,
                     id,
                     photo,
                     saved,
@@ -251,6 +332,16 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
             continue;
         }
         match actions.recv_timeout(Duration::from_millis(350)) {
+            Ok(Action::Mark { key, edit }) => {
+                if let Some(item) = g.items.iter_mut().find(|i| i.id == key) {
+                    item.marks.apply(edit);
+                    item.marks.store(inbox.folder, &item.id).map_err(|e| {
+                        Error::Destination(format!("Could not save photo marks: {e}"))
+                    })?;
+                    dispatch(shell, Event::Marked(item.id.clone(), item.marks.clone()));
+                    last_input = Instant::now();
+                }
+            }
             Ok(action) => {
                 last_input = Instant::now();
                 dispatch(shell, Event::Input(action));
@@ -400,6 +491,10 @@ mod tests {
             },
             saved,
             preview: false,
+            marks: Marks::default(),
+            width: 0,
+            height: 0,
+            protected: false,
         }
     }
 
