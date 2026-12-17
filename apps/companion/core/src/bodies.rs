@@ -99,8 +99,8 @@ pub(crate) fn identify(name: &str) -> Option<&'static str> {
 pub(crate) fn catalog(query: &str) -> Vec<BodyOption> {
     let query = compact(query);
     let query = match query.as_str() {
-        "bluetoothle" => "bluetooth",
-        "80211ac" => "wifi5",
+        "BLUETOOTHLE" => "BLUETOOTH",
+        "80211AC" => "WIFI5",
         other => other,
     };
     if query.is_empty() {
