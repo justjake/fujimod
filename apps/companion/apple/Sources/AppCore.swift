@@ -5,7 +5,10 @@ import CoreLocation
 // the retained handle for its separate transfer store, never the Crux event loop.
 final class AppCore: @unchecked Sendable {
   let pointer: UnsafeMutableRawPointer
-  init(studio: Bool = false) { pointer = fm_new(studio)! }
+  init(studio: Bool = false) {
+    pointer = fm_new(studio)!
+    fm_thumbnail_folder(pointer, URL.cachesDirectory.appending(path: "com.fujimod.companion/Review").path)
+  }
   deinit { fm_free(pointer) }
 
   private func take(_ buffer: FMBytes) -> [UInt8] {

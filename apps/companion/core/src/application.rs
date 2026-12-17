@@ -280,14 +280,14 @@ impl Model {
     }
 }
 impl Companion {
-    // Review is scoped to the visible camera. History and other tabs do
-    // not intercept a later PC AUTO SAVE batch.
+    // Only a visible Review can initiate browsing. The selected camera
+    // keeps an open gallery when the user visits another tab or history.
     fn sync_review(&self, m: &Model) {
-        let camera = if !self.studio && m.tab == Tab::Review && m.history.is_none() {
-            m.connection.review_camera()
-        } else {
-            None
-        };
+        let visible = m.tab == Tab::Review && m.history.is_none();
+        let camera = m
+            .connection
+            .review_camera()
+            .filter(|id| !self.studio && (visible || self.transfers.owns_gallery(id)));
         if camera.is_some() {
             *self.transfers.review_sources.lock().unwrap() = m.connection.review_sources();
         }
@@ -686,7 +686,7 @@ mod tests {
         assert_eq!(core.view().current, None);
     }
     #[test]
-    fn verified_remote_opens_once_per_visible_review_visit() {
+    fn verified_remote_gallery_survives_navigation_until_wifi_changes() {
         let app = Companion::default();
         let mut m = Model::default();
         let update = |m: &mut Model, event| {
@@ -723,6 +723,18 @@ mod tests {
         update(&mut m, Event::Back);
         let second = app.transfers.take_remote().unwrap();
         assert!(!app.transfers.current_remote(&first));
+        assert!(app.transfers.current_remote(&second));
+        app.transfers
+            .observe(crate::Event::Connecting(second.camera.clone()));
+        app.transfers
+            .observe(crate::Event::Browse(crate::browse::Event::Open(3)));
+        for tab in [Tab::Record, Tab::Camera, Tab::Settings, Tab::Review] {
+            update(&mut m, Event::Navigate(tab));
+            assert!(app.transfers.current_remote(&second));
+            assert!(app.transfers.reviewing(&second.camera));
+            assert!(app.transfers.take_remote().is_none());
+        }
+        update(&mut m, Event::History);
         assert!(app.transfers.current_remote(&second));
         update(&mut m, Event::Connection(Connect::RemoteWifi(None)));
         assert!(!app.transfers.current_remote(&second));

@@ -128,7 +128,7 @@ pub struct Archive {
     pub items: Vec<Receipt>,
     pub interrupted: Vec<Interrupted>,
 }
-/// One request per visit to Review on a verified camera Wi-Fi network.
+/// An approved request belongs to the camera and network, across tab changes.
 /// A late result from an earlier visit must not repopulate the current grid.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RemoteRequest {
@@ -154,6 +154,7 @@ pub struct Transfers {
     pub archive: Mutex<Archive>,
     status: Mutex<View>,
     pub(crate) listener_issue: Mutex<Option<String>>,
+    pub(crate) thumbnail_folder: std::sync::OnceLock<std::path::PathBuf>,
     review: Mutex<Option<String>>,
     pub(crate) review_sources: Mutex<Vec<String>>,
     pub(crate) confirm_imports: AtomicBool,
@@ -190,6 +191,13 @@ impl Transfers {
     }
     pub(crate) fn next_offer(&self) -> u64 {
         self.offer_sequence.fetch_add(1, Ordering::Relaxed)
+    }
+    pub(crate) fn owns_gallery(&self, camera: &str) -> bool {
+        let status = self.status.lock().unwrap();
+        status.camera == camera
+            && (status.gallery.is_some()
+                || (camera.starts_with("remote:")
+                    && matches!(status.phase, Phase::Connecting | Phase::Importing)))
     }
     pub(crate) fn review(&self, camera: Option<String>) {
         *self.review.lock().unwrap() = camera;
