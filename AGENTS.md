@@ -1,4 +1,7 @@
-# Working in FujiMod
+# Working in Fujimod
+
+Always spell the brand **Fujimod**, with a lowercase m. Preserve exact case
+for existing identifiers, protocol constants and recorded evidence.
 
 Use TypeScript for all maintained browser, worker, Node, build and test source
 (`.ts`, `.mts`, `.cts`, `.tsx`). Do not add JavaScript source files or executable

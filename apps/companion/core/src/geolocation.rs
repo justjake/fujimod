@@ -308,7 +308,7 @@ async fn push(fix: Fix, permit: Weak<()>) -> Result<Fix, &'static str> {
     let mut link = native::open(
         CAMERA,
         Some(local),
-        "FujiMod",
+        "Fujimod",
         Purpose::Geotag,
         Duration::from_secs(6),
         pending(),

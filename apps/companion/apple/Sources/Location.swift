@@ -102,9 +102,9 @@ struct GeolocationSection: View {
     } footer: {
       #if os(iOS)
         if geo.tracking {
-          Text("Location updates help FujiMod listen for photos in the background or when your screen is locked.")
+          Text("Location updates help Fujimod listen for photos in the background or when your screen is locked.")
         } else {
-          Text("Enable geolocation to help FujiMod listen for photos in the background or when your screen is locked.")
+          Text("Enable geolocation to help Fujimod listen for photos in the background or when your screen is locked.")
         }
       #endif
     }

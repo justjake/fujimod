@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application android:label="FujiMod Studio" android:theme="@style/Studio" android:icon="@drawable/launcher"
+    <application android:label="Fujimod Studio" android:theme="@style/Studio" android:icon="@drawable/launcher"
         android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/backup" android:supportsRtl="true">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>

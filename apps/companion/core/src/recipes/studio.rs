@@ -12,7 +12,7 @@ impl Library {
             (
                 15,
                 "GREEN",
-                json!({"name":"Evergreen","film_simulation":"Classic Chrome","highlight":-1,"shadow":1,"color":-1,"grain":"Weak","author":"FujiMod"}),
+                json!({"name":"Evergreen","film_simulation":"Classic Chrome","highlight":-1,"shadow":1,"color":-1,"grain":"Weak","author":"Fujimod"}),
             ),
             (
                 29,
@@ -32,12 +32,12 @@ impl Library {
             (
                 177,
                 "CINE",
-                json!({"name":"Cinematic Gold","film_simulation":"Classic Neg.","author":"FujiMod","source_url":"https://fujimod.com/docs/design/app/","white_balance":"daylight","highlight":-1,"shadow":2,"color":1}),
+                json!({"name":"Cinematic Gold","film_simulation":"Classic Neg.","author":"Fujimod","source_url":"https://fujimod.com/docs/design/app/","white_balance":"daylight","highlight":-1,"shadow":2,"color":1}),
             ),
             (
                 110,
                 "SUMMER",
-                json!({"name":"Late Summer","film_simulation":"Classic Neg.","author":"FujiMod","based_on":"CINE.JSN","remixed_by":"Me","white_balance":"shade","highlight":-1,"shadow":1,"color":2}),
+                json!({"name":"Late Summer","film_simulation":"Classic Neg.","author":"Fujimod","based_on":"CINE.JSN","remixed_by":"Me","white_balance":"shade","highlight":-1,"shadow":1,"color":2}),
             ),
             (
                 84,
