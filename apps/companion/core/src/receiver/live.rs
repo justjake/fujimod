@@ -474,7 +474,22 @@ async fn receive(
             return Err("Too many REC messages".into());
         }
         let message = session
-            .read(stream, record)
+            .read_observed(stream, record, |count| {
+                let received = status.bytes + count as u32;
+                if received < photo.size
+                    && progress_at.elapsed() >= crate::transfer::PROGRESS_INTERVAL
+                {
+                    progress_at = Instant::now();
+                    shell
+                        .core
+                        .monitor()
+                        .progress(received, depth.into(), progress_at);
+                    shell.event(Event::Transfer(Progress {
+                        bytes: received,
+                        ..status
+                    }));
+                }
+            })
             .inspect_err(|e| conn.error(Stage::ReadTransfer, e.as_ref(), status.bytes))?;
         record += 1;
         let bytes = match message {
