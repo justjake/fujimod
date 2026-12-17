@@ -260,7 +260,6 @@ impl Signal {
         let event = self.event.as_str();
         let value = self.get("value");
         match event {
-            "pc.listen" if self.get("registering") == 1 => "Waiting for registration",
             "pc.listen" => "Waiting for playback import",
             "pc.progress" if self.fields.get("bytes") == Some(&0) => "Receiving photo",
             "pc.progress" => "Photo received",

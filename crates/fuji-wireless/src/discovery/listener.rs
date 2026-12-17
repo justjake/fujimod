@@ -79,6 +79,30 @@ impl Listener {
         self.listener.local_addr()
     }
 
+    /// Consume at most one UDP datagram without sending NOTIFY. An empty
+    /// socket or an invalid or misdirected offer returns None.
+    pub fn try_discover(&self) -> io::Result<Option<Discover>> {
+        self.udp.set_nonblocking(true)?;
+        match self.receive_offer() {
+            Ok(offer) => Ok(offer.map(|(offer, _)| offer)),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn receive_offer(&self) -> io::Result<Option<(Discover, SocketAddr)>> {
+        let mut bytes = [0; MAX_MESSAGE + 1];
+        let (length, peer) = self.udp.recv_from(&mut bytes)?;
+        if length <= MAX_MESSAGE
+            && let Ok(offer) = Discover::parse(self.purpose.port(), &bytes[..length])
+            && offer.is_for(&self.name)
+            && peer.ip() == offer.camera
+        {
+            return Ok(Some((offer, peer)));
+        }
+        Ok(None)
+    }
+
     /// Wait with one overall deadline, including fragmented/slow messages.
     /// Cancellation returns `Interrupted`; deadline expiry returns `TimedOut`.
     /// Callbacks from other IPs, malformed callbacks and wrong purposes are
@@ -119,25 +143,21 @@ impl Listener {
         let deadline = Instant::now()
             .checked_add(timeout)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "timeout overflow"))?;
-        let mut bytes = [0; MAX_MESSAGE + 1];
+        // try_discover uses nonblocking reads. Exclusive access here lets
+        // us switch back to timed reads for the idle wait.
+        self.udp.set_nonblocking(false)?;
         let (offer, discovery_peer) = loop {
             let remaining = check(deadline, &mut canceled)?;
             self.udp
                 .set_read_timeout(Some(remaining.min(Duration::from_millis(250))))?;
-            match self.udp.recv_from(&mut bytes) {
-                Ok((length, peer)) => {
-                    if length <= MAX_MESSAGE
-                        && let Ok(offer) = Discover::parse(self.purpose.port(), &bytes[..length])
-                        && offer.is_for(&self.name)
-                        && peer.ip() == offer.camera
-                    {
-                        if !approve(&offer, peer, None) {
-                            continue;
-                        }
+            match self.receive_offer() {
+                Ok(Some((offer, peer))) => {
+                    if approve(&offer, peer, None) {
                         check(deadline, &mut canceled)?;
                         break (offer, peer);
                     }
                 }
+                Ok(None) => continue,
                 Err(e) if transient(&e) || e.kind() == io::ErrorKind::TimedOut => continue,
                 Err(e) => return Err(e),
             }
@@ -155,6 +175,7 @@ impl Listener {
             &mut canceled,
         )?;
         let (request, callback_peer) = self.callback(
+            None,
             offer.camera,
             deadline,
             |peer, request| approve(&offer, peer, Some(request)),
@@ -175,6 +196,42 @@ impl Listener {
     #[cfg(any(unix, windows))]
     pub fn contact(
         &mut self,
+        camera: Ipv4Addr,
+        timeout: Duration,
+        approve: impl FnMut(SocketAddr, &Request) -> bool,
+        canceled: impl FnMut() -> bool,
+    ) -> io::Result<Request> {
+        self.contact_on(None, camera, timeout, approve, canceled)
+    }
+
+    /// Send one purpose-independent NOTIFY and accept the camera's callback
+    /// on either purpose's port. Both listeners must name the same importer
+    /// and use the same camera notification port.
+    #[cfg(any(unix, windows))]
+    pub fn contact_either(
+        &self,
+        other: &Listener,
+        camera: Ipv4Addr,
+        timeout: Duration,
+        approve: impl FnMut(SocketAddr, &Request) -> bool,
+        canceled: impl FnMut() -> bool,
+    ) -> io::Result<Request> {
+        if self.name != other.name
+            || self.notify_port != other.notify_port
+            || self.purpose == other.purpose
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected registration and import listeners for the same destination and notify port",
+            ));
+        }
+        self.contact_on(Some(other), camera, timeout, approve, canceled)
+    }
+
+    #[cfg(any(unix, windows))]
+    fn contact_on(
+        &self,
+        other: Option<&Listener>,
         camera: Ipv4Addr,
         timeout: Duration,
         approve: impl FnMut(SocketAddr, &Request) -> bool,
@@ -203,12 +260,13 @@ impl Listener {
             true,
             &mut canceled,
         )?;
-        self.callback(camera, deadline, approve, canceled)
+        self.callback(other, camera, deadline, approve, canceled)
             .map(|(request, _)| request)
     }
 
     fn callback(
         &self,
+        other: Option<&Listener>,
         camera: Ipv4Addr,
         deadline: Instant,
         mut approve: impl FnMut(SocketAddr, &Request) -> bool,
@@ -216,44 +274,46 @@ impl Listener {
     ) -> io::Result<(Request, SocketAddr)> {
         loop {
             check(deadline, &mut canceled)?;
-            match self.listener.accept() {
-                Ok((mut stream, peer)) if peer.ip() == camera => {
-                    stream.set_nonblocking(true)?;
-                    let request_bytes =
-                        match message(&mut stream, Some(self.purpose), deadline, &mut canceled) {
-                            Ok(bytes) => bytes,
-                            Err(e)
-                                if matches!(
-                                    e.kind(),
-                                    io::ErrorKind::InvalidData
-                                        | io::ErrorKind::UnexpectedEof
-                                        | io::ErrorKind::ConnectionReset
-                                ) =>
-                            {
-                                continue;
-                            }
-                            Err(e) => return Err(e),
-                        };
-                    let Ok(request) = Request::parse(&request_bytes) else {
-                        continue;
+            for socket in std::iter::once(self).chain(other) {
+                let (mut stream, peer) = match socket.listener.accept() {
+                    Ok(pair) if pair.1.ip() == camera => pair,
+                    Ok(_) => continue,
+                    Err(e) if transient(&e) => continue,
+                    Err(e) => return Err(e),
+                };
+                stream.set_nonblocking(true)?;
+                let request_bytes =
+                    match message(&mut stream, Some(socket.purpose), deadline, &mut canceled) {
+                        Ok(bytes) => bytes,
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                io::ErrorKind::InvalidData
+                                    | io::ErrorKind::UnexpectedEof
+                                    | io::ErrorKind::ConnectionReset
+                            ) =>
+                        {
+                            continue;
+                        }
+                        Err(e) => return Err(e),
                     };
-                    if request.purpose != self.purpose {
-                        continue;
-                    }
-                    if !approve(peer, &request) {
-                        return Err(io::Error::new(
-                            io::ErrorKind::PermissionDenied,
-                            "camera callback not approved",
-                        ));
-                    }
-                    check(deadline, &mut canceled)?;
-                    send(&mut stream, request.answer(), deadline, &mut canceled)?;
-                    return Ok((request, peer));
+                let Ok(request) = Request::parse(&request_bytes) else {
+                    continue;
+                };
+                if request.purpose != socket.purpose {
+                    continue;
                 }
-                Ok(_) => (),
-                Err(e) if transient(&e) => pause(deadline, &mut canceled)?,
-                Err(e) => return Err(e),
+                if !approve(peer, &request) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "camera callback not approved",
+                    ));
+                }
+                check(deadline, &mut canceled)?;
+                send(&mut stream, request.answer(), deadline, &mut canceled)?;
+                return Ok((request, peer));
             }
+            pause(deadline, &mut canceled)?;
         }
     }
 }
@@ -554,6 +614,127 @@ fn bind_sockets(
 #[cfg(test)]
 mod bind_tests {
     use super::*;
+    const LOCAL: Ipv4Addr = Ipv4Addr::LOCALHOST;
+
+    fn bound(purpose: Purpose, name: &str, port: u16) -> Listener {
+        Listener::bind_at(purpose, name, SocketAddrV4::new(LOCAL, 0), port).unwrap()
+    }
+
+    #[test]
+    fn discover_consumes_one_datagram_and_checks_source_and_destination() {
+        let listener = bound(Purpose::Import, "TEST", 51540);
+        let sender = UdpSocket::bind((LOCAL, 0)).unwrap();
+        assert_eq!(listener.try_discover().unwrap(), None);
+        for (name, address) in [
+            ("OTHER", LOCAL),
+            ("TEST", Ipv4Addr::UNSPECIFIED),
+            ("TEST", LOCAL),
+        ] {
+            let packet = format!(
+                "DISCOVER {name} HTTP/1.1\r\nDSCADDR:{address}\r\nSERVICE:PCAUTOSAVE/1.0\r\n"
+            );
+            sender
+                .send_to(packet.as_bytes(), listener.local_addr().unwrap())
+                .unwrap();
+        }
+        assert_eq!(listener.try_discover().unwrap(), None);
+        assert_eq!(listener.try_discover().unwrap(), None);
+        let offer = listener.try_discover().unwrap().unwrap();
+        assert_eq!(offer.purpose, Purpose::Import);
+        assert_eq!(offer.camera, LOCAL);
+        assert_eq!(listener.try_discover().unwrap(), None);
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn direct_contact_requires_complementary_listeners() {
+        let register = bound(Purpose::Register, "TEST", 51540);
+        for other in [
+            bound(Purpose::Register, "TEST", 51540),
+            bound(Purpose::Import, "OTHER", 51540),
+            bound(Purpose::Import, "TEST", 51541),
+        ] {
+            let error = register
+                .contact_either(&other, LOCAL, Duration::ZERO, |_, _| true, || false)
+                .unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        }
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn one_notification_accepts_either_callback_only_on_its_own_port() {
+        const LIMIT: Duration = Duration::from_secs(5);
+        for purpose in [Purpose::Register, Purpose::Import] {
+            let notify = TcpListener::bind((LOCAL, 0)).unwrap();
+            let port = notify.local_addr().unwrap().port();
+            let register = bound(Purpose::Register, "TEST", port);
+            let import = bound(Purpose::Import, "TEST", port);
+            let reg = register.local_addr().unwrap();
+            let imp = import.local_addr().unwrap();
+            let camera = std::thread::spawn(move || {
+                let (mut stream, _) = notify.accept().unwrap();
+                stream.set_read_timeout(Some(LIMIT)).unwrap();
+                const EXPECTED: &[u8] =
+                    b"NOTIFY * HTTP/1.1\r\nHOST: 127.0.0.1:51540\r\nIMPORTER: TEST\r\n";
+                let mut bytes = [0; EXPECTED.len()];
+                stream.read_exact(&mut bytes).unwrap();
+                assert_eq!(bytes.as_slice(), EXPECTED);
+                stream.write_all(b"HTTP/1.1 200 OK\r\n").unwrap();
+                drop(stream);
+
+                let (right, wrong, request) = match purpose {
+                    Purpose::Register => (
+                        reg,
+                        imp,
+                        "REGISTER * HTTP/1.1\r\nDSCNAME:TEST\r\nDSCMODEL:X70\r\n",
+                    ),
+                    Purpose::Import => (
+                        imp,
+                        reg,
+                        "IMPORT /guest HTTP/1.1\r\nDSCNAME:TEST\r\nDSCPORT:12345\r\n",
+                    ),
+                };
+                for addr in [wrong, right] {
+                    let mut callback = TcpStream::connect_timeout(&addr, LIMIT).unwrap();
+                    callback.set_read_timeout(Some(LIMIT)).unwrap();
+                    callback.write_all(request.as_bytes()).unwrap();
+                    let mut reply = Vec::new();
+                    callback.read_to_end(&mut reply).unwrap();
+                    if addr == wrong {
+                        assert!(reply.is_empty());
+                    } else {
+                        assert_eq!(reply, Request::parse(request.as_bytes()).unwrap().answer());
+                    }
+                }
+                notify.set_nonblocking(true).unwrap();
+                assert_eq!(
+                    notify.accept().unwrap_err().kind(),
+                    io::ErrorKind::WouldBlock
+                );
+            });
+            let mut approvals = 0;
+            let request = register
+                .contact_either(
+                    &import,
+                    LOCAL,
+                    LIMIT,
+                    |peer, request| {
+                        approvals += 1;
+                        peer.ip() == LOCAL && request.purpose == purpose
+                    },
+                    || {
+                        register.try_discover().unwrap().is_some()
+                            || import.try_discover().unwrap().is_some()
+                    },
+                )
+                .unwrap();
+            camera.join().unwrap();
+            assert_eq!(approvals, 1);
+            assert_eq!(request.purpose, purpose);
+        }
+    }
+
     #[test]
     fn ephemeral_udp_collision_retries_on_another_port() {
         let mut occupied = None;

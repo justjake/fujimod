@@ -42,7 +42,15 @@ extern "C" fn callback(
             let bytes = bincode::serialize(&value).unwrap();
             unsafe { fm_gallery_action(&*sink.token, bytes.as_ptr(), bytes.len()) }
         };
-        if phase == "listening" {
+        let requests = &unsafe { &*sink.app }.transfers.registrations;
+        if let Some(prompt) = requests.prompt() {
+            sink.events
+                .send(format!("confirm {}", prompt.camera))
+                .unwrap();
+            requests.decide(prompt.id, true);
+            return true;
+        }
+        if phase == "registered" {
             if status.choose {
                 return true;
             }
@@ -67,7 +75,7 @@ extern "C" fn callback(
                 unsafe { fm_receiver_stop(&*sink.token) }
             }
         }
-        if phase != "importing" {
+        if phase != "importing" && !status.choose {
             sink.events.send(phase).unwrap()
         }
     }
@@ -102,22 +110,18 @@ fn registration_session(paired: bool) {
             app,
             completed: 0,
         };
-        for camera in [None, Some("FUJIFILM-X70-TEST")] {
+        {
             let folder = CString::new(sink.folder.as_os_str().as_encoded_bytes()).unwrap();
-            let name = camera.map(|s| CString::new(s).unwrap());
+
             unsafe {
                 fm_receive(
                     &*app,
                     &*token,
                     folder.as_ptr(),
                     c"FUJI-TEST".as_ptr(),
-                    name.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
+                    std::ptr::null(),
                     &[1; 16],
-                    if paired && camera.is_some() {
-                        &key
-                    } else {
-                        std::ptr::null()
-                    },
+                    if paired { &key } else { std::ptr::null() },
                     std::ptr::null(),
                     false,
                     std::ptr::from_mut(&mut sink).cast(),
@@ -131,10 +135,10 @@ fn registration_session(paired: bool) {
         }
     });
     let ip = Ipv4Addr::LOCALHOST;
-    assert_eq!(receive(), "registering");
-    offer(ip, "*").unwrap();
-    assert_eq!(receive(), "registered");
     assert_eq!(receive(), "listening");
+    offer(ip, "*").unwrap();
+    assert_eq!(receive(), "confirm FUJIFILM-X70-TEST");
+    assert_eq!(receive(), "registered");
     let ptp = TcpListener::bind((ip, PTP_PORT)).unwrap();
     for attempt in 0..2 {
         offer(ip, "FUJI-TEST").unwrap();

@@ -47,7 +47,6 @@ pub enum Phase {
     #[default]
     Idle,
     Listening,
-    Registering,
     Registered,
     Connecting,
     Browsing,
@@ -57,7 +56,7 @@ pub enum Phase {
 }
 
 pub(crate) enum Event {
-    Listen(bool),
+    Listen,
     Registered(String),
     Connecting(String),
     Browse(browse::Event),
@@ -70,13 +69,9 @@ impl View {
     fn receive(&mut self, event: Event) {
         let model = self;
         match event {
-            Event::Listen(register) => {
+            Event::Listen => {
                 *model = View {
-                    phase: if register {
-                        Phase::Registering
-                    } else {
-                        Phase::Listening
-                    },
+                    phase: Phase::Listening,
                     ..View::default()
                 };
             }
@@ -137,6 +132,7 @@ pub struct Archive {
 }
 #[derive(Default)]
 pub struct Transfers {
+    pub(crate) registrations: crate::registration::Registrations,
     pub(crate) monitor: Mutex<crate::delivery::Monitor>,
     pub track: Mutex<std::collections::VecDeque<crate::connection::Fix>>,
     pub journal: Mutex<()>,
@@ -157,6 +153,9 @@ impl Transfers {
             if monitor.view.issue.is_none() {
                 monitor.failure("Transfer failed", message);
             }
+        }
+        if let Event::Registered(name) = &event {
+            self.registrations.remember(name.clone());
         }
         self.status.lock().unwrap().receive(event)
     }
