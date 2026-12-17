@@ -910,9 +910,8 @@ impl Connection {
                         ),
                         Phase::Failed => ("Camera Remote".into(), Some(s.error.clone())),
                         Phase::Complete if s.saved > 0 => ("Import complete".into(), None),
-                        Phase::Complete if s.total == 0 && s.saved == 0 => {
-                            ("Browsing finished".into(), None)
-                        }
+                        Phase::Complete if s.empty_gallery => ("No photos on camera".into(), None),
+                        Phase::Complete => ("Browsing finished".into(), None),
                         Phase::Importing => ("Importing photos".into(), None),
                         _ => ("Loading photos".into(), None),
                     }
