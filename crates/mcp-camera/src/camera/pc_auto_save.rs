@@ -73,10 +73,14 @@ enum Trial {
     Direct,
     Gallery,
     BeforeAcceptance,
+    Hotspot,
 }
 impl Trial {
     fn probes_remote(self) -> bool {
-        matches!(self, Self::Direct | Self::Gallery | Self::BeforeAcceptance)
+        matches!(
+            self,
+            Self::Direct | Self::Gallery | Self::BeforeAcceptance | Self::Hotspot
+        )
     }
 }
 
@@ -148,7 +152,7 @@ fn the_x100t_sends_a_photo_to_the_registered_pc() {
 
 /// Exercise the SDK's low-level sequences directly. The high-level client
 /// correctly refuses state 3 before attempting remote negotiation.
-fn check_remote_entry(camera: &mut Camera, port: u16, trial: Trial) {
+fn check_remote_entry(camera: &mut Camera, port: u16, trial: Trial, streams: [u16; 2]) {
     use fujimod_fuji_wireless::{CAMERA_STATE, begin_import, events, gallery::Profile, remote};
     let (ready, started) = mpsc::channel();
     let peer = std::thread::spawn(move || {
@@ -183,6 +187,28 @@ fn check_remote_entry(camera: &mut Camera, port: u16, trial: Trial) {
             } else {
                 remote::start_legacy(&mut session).await
             };
+            if trial == Trial::Hotspot
+                && let Ok(view) = &result
+            {
+                eprintln!(
+                    "capture {} descriptors {} bytes",
+                    view.transaction(),
+                    view.descriptor_bytes().len()
+                );
+                events(&mut session).await.unwrap();
+                std::thread::sleep(Duration::from_millis(50));
+                let _event = TcpStream::connect(("127.0.0.1", streams[0])).unwrap();
+                let video = TcpStream::connect(("127.0.0.1", streams[1])).unwrap();
+                video
+                    .set_read_timeout(Some(Duration::from_secs(15)))
+                    .unwrap();
+                let mut video = remote::VideoStream::new(AssertAsync::new(video), 4 << 20);
+                let frame = video.next_frame().await.unwrap();
+                eprintln!("frame {} bytes", frame.payload.len());
+                assert!(frame.payload.starts_with(&[0xff, 0xd8]));
+                assert!(frame.payload.ends_with(&[0xff, 0xd9]));
+                remote::stop(&mut session, view).await.unwrap();
+            }
             (session.next_transaction() - first, result)
         })
     });
@@ -197,6 +223,49 @@ fn check_remote_entry(camera: &mut Camera, port: u16, trial: Trial) {
     };
 
     // Observe after a fixed interval. No emulator input depends on firmware memory.
+    if trial == Trial::Hotspot {
+        let mut last = None;
+        for i in 0..200 {
+            let word =
+                |a| u32::from_le_bytes(camera.read_memory(a, 4).unwrap().try_into().unwrap());
+            let ui = [0, 24, 76, 141, 142, 155, 159]
+                .map(|n: u64| (word(0x015e4ebc + 4 * (n / 2)) >> (16 * (n % 2))) & 0xffff);
+            let state = [
+                word(0x019068b8),
+                word(0x019068bc),
+                word(0x0190378c),
+                word(0x019390cc) & 0xffff,
+                word(0xccad60),
+                word(0x019037a4) & 0xffff,
+                word(0x019037b4),
+                word(0x019047d8) >> 16,
+                word(0x01904f60) & 0xffff,
+                word(0xca7420),
+                word(0x0194c37c),
+            ];
+            if last != Some((ui, state)) {
+                eprintln!(
+                    "{}ms UI {ui:?} service/lifecycle/handlers/step/status/PTP/param/client/camera/REC/gate {state:x?}",
+                    50 * i
+                );
+                last = Some((ui, state));
+            }
+            if peer.is_finished() {
+                break;
+            }
+            camera.run_for(0.05).unwrap();
+        }
+        if !peer.is_finished() {
+            let _ = control.shutdown(std::net::Shutdown::Both);
+        }
+        let (count, result) = peer.join().unwrap();
+        assert!(
+            result.is_ok(),
+            "remote after {count} transactions: {result:?}"
+        );
+        assert_eq!(network(camera)["associated"], true);
+        return;
+    }
     camera.run_for(5.0).unwrap();
     let pending = !peer.is_finished();
     control.shutdown(std::net::Shutdown::Both).unwrap();
@@ -291,6 +360,14 @@ fn run_import(body: &str, version: &str, firmware: &str, trial: Trial) {
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(&file, photo()).unwrap();
     let port = free_port();
+    let streams = [free_port(), free_port()];
+    let mut bridge = vec![json!({"host_port": port, "camera_port": PTP_PORT})];
+    if trial == Trial::Hotspot {
+        use fujimod_fuji_wireless::remote::{EVENT_PORT, VIDEO_PORT};
+        for (host, guest) in streams.into_iter().zip([EVENT_PORT, VIDEO_PORT]) {
+            bridge.push(json!({"host_port": host, "camera_port": guest}));
+        }
+    }
     let request = OpenRequest {
         camera: serde_json::from_value(json!({
             "body": body,
@@ -310,7 +387,7 @@ fn run_import(body: &str, version: &str, firmware: &str, trial: Trial) {
                 "local_port": 18443,
                 "pc": {
                     "name": "FUJIMOD",
-                    "bridge": [{"host_port": port, "camera_port": PTP_PORT}]
+                    "bridge": bridge
                 }
             }
         }))
@@ -439,8 +516,26 @@ fn run_import(body: &str, version: &str, firmware: &str, trial: Trial) {
     press(camera, "menu_ok_button", 15_000);
     press(camera, "menu_ok_button", 2000);
 
+    if trial == Trial::Hotspot {
+        let mut schedule = boot::patch::Schedule::from_path(
+            Some(std::path::Path::new("patch.toml")),
+            &[0x01000000..0x02000000],
+        )
+        .unwrap();
+        assert_eq!(
+            schedule
+                .advance(
+                    &boot::mod_loader::BoardMachine(&camera.session.board),
+                    0,
+                    0,
+                    camera.ticks_per_second
+                )
+                .unwrap(),
+            None
+        );
+    }
     if trial.probes_remote() {
-        check_remote_entry(camera, port, trial);
+        check_remote_entry(camera, port, trial, streams);
         std::fs::remove_dir_all(&directory).unwrap();
         return;
     }
@@ -465,4 +560,12 @@ fn run_import(body: &str, version: &str, firmware: &str, trial: Trial) {
         assert_eq!(photos, [("DSCF0001.JPG".to_string(), photo())]);
     }
     std::fs::remove_dir_all(&directory).unwrap();
+}
+
+/// Manual diagnostic with checked guest RAM changes at PC Auto Save entry.
+#[test]
+#[ignore = "requires an X70 library and an explicit emulator patch.toml"]
+fn x70_hotspot_live_view() {
+    assert!(is_openable("x70-110"));
+    run_import("x70", "1.10", "x70-110", Trial::Hotspot);
 }
