@@ -200,6 +200,8 @@ async fn configure_xapp<T: Transport>(s: &mut Session<T>) -> Result<ImportMetada
 }
 pub async fn current_sd_card_slot<T: Transport>(s: &mut Session<T>) -> Result<SdCardSlot> {
     let value = match get(s, SD_CARD_SLOT).await {
+        // Single-slot X70 1.10 acknowledges D244 without a value.
+        Ok(v) if v.is_empty() => 0,
         Ok(v) => number(&v)?,
         Err(Error::Ptp(fujimod_ptp::Error::Response {
             code: fujimod_ptp::DEVICE_PROP_NOT_SUPPORTED,
