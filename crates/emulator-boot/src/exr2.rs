@@ -443,6 +443,15 @@ fn declare_audio_input(
     profile: &RunAudioInputProfile,
     body: &str,
 ) -> Result<(), String> {
+    // A body whose catalog already declares the duplex channel (the X100T,
+    // with its silent 48 kHz receiver in native_device_inputs) has the input
+    // the run asks for; only a transmit-only body is converted.
+    let kind = |node: &Value, kind: &str| node["model"]["kind"] == kind;
+    if !nodes.iter().any(|node| kind(node, "serial-audio-transmitter"))
+        && nodes.iter().filter(|node| kind(node, "serial-audio-duplex")).count() == 1
+    {
+        return Ok(());
+    }
     let model = &mut node_named(nodes, "serial-audio-transmitter", body)?["model"];
     let transmit = model["options"].clone();
     let sinks: Vec<bool> = model["sinks"]

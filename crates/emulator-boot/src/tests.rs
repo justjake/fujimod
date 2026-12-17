@@ -1711,6 +1711,28 @@ fn exr2_construction_receives_the_declared_microphone_input() {
 }
 
 #[test]
+fn exr2_construction_keeps_a_declared_duplex_microphone_input() {
+    use fujimod_catalog_run_inputs::RunAudioInputProfile;
+    // The X100T catalog declares its audio channel as a duplex with a silent
+    // receiver, so a movie run keeps that node as it is.
+    let audio = |profile: Option<RunAudioInputProfile>| {
+        let mut resolved = ResolvedConfiguration::bundled("x100t-111").unwrap();
+        resolved
+            .configuration
+            .preset
+            .as_mut()
+            .unwrap()
+            .factory_options
+            .audio_input_profile = profile;
+        model(&prepared(resolved).unwrap(), "serial_audio_duplex").clone()
+    };
+    let stills = audio(None);
+    assert_eq!(stills["kind"], "serial-audio-duplex");
+    let movie = audio(Some(RunAudioInputProfile::DeclaredSilentStereoPcm48000));
+    assert_eq!(movie, stills);
+}
+
+#[test]
 fn exr2_construction_takes_declared_movie_readout_timings() {
     let mut resolved = ResolvedConfiguration::bundled("xe2s-111").unwrap();
     let options = &mut resolved
