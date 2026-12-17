@@ -140,7 +140,10 @@ struct CameraReview: View {
                   Button {
                     if selecting { send(.toggle(handle: row.handle)) } else { inspected = row.key }
                   } label: {
-                    ReviewTile(row: row, selecting: selecting)
+                    CameraImage(row: row)
+                      .reviewTile(
+                        saved: row.saved, protected: row.protected, rating: row.rating,
+                        selected: selecting && row.selected)
                   }
                   .buttonStyle(.plain)
                   .accessibilityAddTraits(row.selected ? .isSelected : [])
@@ -345,39 +348,41 @@ private struct CameraImage: View {
   }
 }
 
-private struct ReviewTile: View {
-  let row: ImageRow
-  let selecting: Bool
-  var body: some View {
-    CameraImage(row: row).aspectRatio(1.5, contentMode: .fit)
-      .overlay {
-        LinearGradient(
-          colors: [.black.opacity(0.44), .clear, .black.opacity(0.73)],
-          startPoint: .top, endPoint: .bottom)
+extension View {
+  func reviewTile(saved: Bool, protected: Bool, rating: UInt8, selected: Bool) -> some View {
+    aspectRatio(1.5, contentMode: .fit)
+      .overlay(alignment: .topLeading) {
+        if saved {
+          Text("Saved").font(.caption2.bold()).foregroundStyle(.white)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(.black.opacity(0.48), in: Capsule()).padding(7)
+        }
       }
-      .overlay {
-        VStack {
-          HStack {
-            if row.saved {
-              Label("Saved", systemImage: "checkmark").font(.caption2.bold())
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(.black.opacity(0.48), in: Capsule())
-            }
-            Spacer()
-            if row.protected { Image(systemName: "lock.fill") }
-            if selecting {
-              Image(systemName: row.selected ? "checkmark.circle.fill" : "circle")
-                .font(.title3).foregroundStyle(.white, .blue)
-            }
-          }
-          Spacer()
-          HStack(spacing: 2) {
-            Text(row.name).monospacedDigit().lineLimit(1)
-            Spacer(minLength: 2)
-            Text(String(repeating: "★", count: Int(row.rating))).foregroundStyle(.yellow)
-          }.font(.caption.weight(.semibold)).minimumScaleFactor(0.65)
-        }.padding(10).foregroundStyle(.white).shadow(radius: 2)
-      }.contentShape(Rectangle())
+      .overlay(alignment: .topTrailing) {
+        if rating > 0 {
+          Text(String(repeating: "★", count: Int(rating)))
+            .font(.caption.bold()).foregroundStyle(.yellow)
+            .shadow(color: .black.opacity(0.85), radius: 1.5, y: 1)
+            .padding(8)
+        }
+      }
+      .overlay(alignment: .bottomLeading) {
+        if protected {
+          Image(systemName: "lock.fill").font(.caption).foregroundStyle(.white)
+            .shadow(color: .black, radius: 2).padding(8)
+        }
+      }
+      .overlay(alignment: .bottomTrailing) {
+        if selected {
+          Image(systemName: "checkmark").font(.system(size: 13, weight: .bold))
+            .foregroundStyle(.white).frame(width: 23, height: 23)
+            .background(.blue, in: Circle())
+            .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
+            .shadow(color: .black.opacity(0.3), radius: 1, y: 1)
+            .padding(7)
+        }
+      }
+      .contentShape(Rectangle())
   }
 }
 

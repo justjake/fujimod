@@ -251,8 +251,15 @@ struct Gallery: View {
                 Button {
                   send(.tap(shot.id))
                 } label: {
-                  FrameTile(shot: shot, selecting: camera.selecting)
-                }.buttonStyle(.plain).accessibilityIdentifier(shot.filename)
+                  SettingPhoto(id: shot.photo)
+                    .reviewTile(
+                      saved: shot.saved, protected: shot.protected, rating: shot.rating,
+                      selected: camera.selecting && shot.selected)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(shot.filename)
+                .accessibilityAddTraits(shot.selected ? .isSelected : [])
+                .accessibilityIdentifier(shot.filename)
               }
             }
           }
@@ -290,42 +297,6 @@ struct Gallery: View {
     ) {
       if let shot = camera.detail { ShotView(shot: shot, send: send) }
     }
-  }
-}
-
-private struct FrameTile: View {
-  let shot: Shot
-  let selecting: Bool
-  var body: some View {
-    SettingPhoto(id: shot.photo).aspectRatio(1.5, contentMode: .fit)
-      .overlay {
-        LinearGradient(
-          colors: [.black.opacity(0.42), .clear, .black.opacity(0.72)],
-          startPoint: .top, endPoint: .bottom)
-      }.overlay {
-        VStack {
-          HStack {
-            if shot.saved {
-              Label("Saved", systemImage: "checkmark").font(.caption2.bold())
-                .padding(.horizontal, 8).padding(.vertical, 4).background(
-                  .black.opacity(0.48), in: Capsule())
-            }
-            Spacer()
-            if shot.protected { Image(systemName: "lock.fill") }
-            if selecting {
-              Image(systemName: shot.selected ? "checkmark.circle.fill" : "circle")
-                .font(.title3).foregroundStyle(shot.selected ? Color.accentColor : .white)
-            }
-          }
-          Spacer()
-          HStack {
-            Text(shot.filename).monospacedDigit()
-            Spacer(minLength: 2)
-            Text(String(repeating: "★", count: Int(shot.rating))).foregroundStyle(.yellow)
-          }.font(.caption.weight(.semibold)).minimumScaleFactor(0.7)
-        }.padding(9).foregroundStyle(.white).shadow(radius: 2)
-      }.contentShape(Rectangle())
-      .accessibilityElement(children: .combine)
   }
 }
 
