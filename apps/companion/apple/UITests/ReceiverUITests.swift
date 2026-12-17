@@ -127,6 +127,49 @@ import XCTest
     capture("OneCameraReview")
   }
 
+  func testMovePairingAndForget() {
+    let app = XCUIApplication()
+    let registration = "FUJIFILM-X70-" + UUID().uuidString.prefix(4)
+    app.launchArguments = ["-LiveTestPeer", "YES", "-receive", "NO", "-RemoteDiagnostics", "NO",
+                           "-camera", registration]
+    let sync = app.buttons["Fujimod Sync Options"]
+    let playback = app.buttons["PC Auto Save Options"]
+    let move = app.buttons["Move to Camera"]
+    app.launch()
+    XCTAssertTrue(app.staticTexts["X70"].waitForExistence(timeout: 10))
+    app.swipeUp()
+    XCTAssertTrue(playback.waitForExistence(timeout: 4))
+    XCTAssertFalse(app.buttons["Camera Remote / XApp Options"].exists)
+    XCTAssertFalse(app.buttons["Forget"].exists)
+    sync.tap()
+    XCTAssertTrue(move.waitForExistence(timeout: 4))
+    capture("Options")
+    move.tap()
+    app.buttons["New Camera"].tap()
+    XCTAssertTrue(playback.waitForNonExistence(timeout: 4))
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 10))
+    app.swipeUp()
+    XCTAssertTrue(sync.waitForExistence(timeout: 4))
+    XCTAssertFalse(playback.exists)
+    sync.tap()
+    move.tap()
+    let original = app.buttons["X70"].firstMatch
+    XCTAssertTrue(original.waitForExistence(timeout: 4))
+    capture("Move")
+    original.tap()
+    XCTAssertTrue(playback.waitForExistence(timeout: 4))
+    playback.tap()
+    app.buttons["Forget Pairing"].tap()
+    let forget = app.buttons["Forget"]
+    XCTAssertTrue(forget.waitForExistence(timeout: 4))
+    capture("Confirm")
+    forget.tap()
+    XCTAssertTrue(playback.waitForNonExistence(timeout: 4))
+    XCTAssertTrue(sync.exists)
+  }
+
   func testCameraSelection() {
     let app = XCUIApplication()
     app.launchArguments = ["-LiveTestPeer", "YES", "-receive", "NO", "-RemoteDiagnostics", "NO",
