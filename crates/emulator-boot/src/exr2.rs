@@ -447,8 +447,14 @@ fn declare_audio_input(
     // with its silent 48 kHz receiver in native_device_inputs) has the input
     // the run asks for; only a transmit-only body is converted.
     let kind = |node: &Value, kind: &str| node["model"]["kind"] == kind;
-    if !nodes.iter().any(|node| kind(node, "serial-audio-transmitter"))
-        && nodes.iter().filter(|node| kind(node, "serial-audio-duplex")).count() == 1
+    if !nodes
+        .iter()
+        .any(|node| kind(node, "serial-audio-transmitter"))
+        && nodes
+            .iter()
+            .filter(|node| kind(node, "serial-audio-duplex"))
+            .count()
+            == 1
     {
         return Ok(());
     }
