@@ -57,7 +57,7 @@
       XCTAssertTrue(app.alerts["Camera deletion unavailable"].waitForExistence(timeout: 5))
       capture("RemoteTrash")
       app.alerts.buttons["OK"].tap()
-      app.buttons["Cancel"].tap()
+      app.buttons["cancelPhotoSelection"].tap()
       app.buttons["selectPhotos"].tap()
       photo.tap()
       let download = app.buttons["Import 1"]
@@ -141,7 +141,7 @@
       all.tap()
       XCTAssertTrue(app.buttons["Import \(total - 1)"].waitForExistence(timeout: 15))
       capture("RemoteUnsaved")
-      app.buttons["Cancel"].tap()
+      app.buttons["cancelPhotoSelection"].tap()
       app.buttons["All"].tap()
       pauseReceiver()
     }
@@ -160,10 +160,25 @@
       app.tabBars.buttons["Review"].firstMatch.tap()
       let last = app.buttons.matching(NSPredicate(format: "label CONTAINS 'DSCF0001'")).firstMatch
       XCTAssertTrue(last.waitForExistence(timeout: 12))
+      let select = app.buttons["selectPhotos"]
+      let close = app.buttons["cancelPhotoSelection"]
+      XCTAssertTrue(select.isHittable)
+      let rightEdge = select.frame.maxX
+      XCTAssertGreaterThan(rightEdge, app.frame.width * 0.9)
       capture("Review")
-      app.buttons["selectPhotos"].tap()
+      select.tap()
+      XCTAssertTrue(close.waitForExistence(timeout: 4))
+      XCTAssertEqual(close.frame.maxX, rightEdge, accuracy: 5)
+      XCTAssertTrue(app.navigationBars["Review"].exists)
+      capture("Selecting")
       last.tap()
       let download = app.buttons["Import 1"]
+      XCTAssertTrue(download.waitForExistence(timeout: 4))
+      close.tap()
+      XCTAssertTrue(select.waitForExistence(timeout: 4))
+      XCTAssertFalse(download.exists)
+      select.tap()
+      last.tap()
       XCTAssertTrue(download.waitForExistence(timeout: 4))
       capture("Selection")
       download.tap()
