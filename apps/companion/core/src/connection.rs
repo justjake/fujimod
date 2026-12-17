@@ -934,10 +934,7 @@ impl Connection {
             }
             (_, Some(name)) => (
                 name,
-                Some(
-                    "Join the camera’s Wi-Fi network or start PC AUTO SAVE from playback."
-                        .into(),
-                ),
+                Some("Join the camera’s Wi-Fi network or start PC AUTO SAVE from playback.".into()),
             ),
             (_, None) if !self.stock.is_empty() => (
                 "Select a camera".into(),
@@ -945,7 +942,9 @@ impl Connection {
             ),
             (_, None) => (
                 "Connect to a camera".into(),
-                Some("Start Wireless Communication on the camera and join its Wi-Fi network.".into()),
+                Some(
+                    "Start Wireless Communication on the camera and join its Wi-Fi network.".into(),
+                ),
             ),
         };
         ConnectionScreen {
