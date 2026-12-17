@@ -104,8 +104,9 @@ import SwiftUI
           directory = saved
         }
       }
-      var resume = profile == nil ? savedPreference("receive") : state.receive
-      Diagnostics.shared.record("pairingRestore", ["paired": profile == nil ? 0 : 1,
+      let hasPairing = directory?.entries.contains { $0.sync != nil } ?? (profile != nil)
+      var resume = hasPairing ? state.receive : savedPreference("receive")
+      Diagnostics.shared.record("pairingRestore", ["paired": hasPairing ? 1 : 0,
         "restored": local == nil ? 1 : 0, "enabled": resume == false ? 0 : 1])
       #if DEBUG && targetEnvironment(simulator)
         if defaults.bool(forKey: "LiveTestPeer") { resume = savedPreference("receive") }
@@ -308,8 +309,11 @@ import SwiftUI
       #if DEBUG && targetEnvironment(simulator)
         if defaults.bool(forKey: "LiveTestPeer") { return }
       #endif
-      defaults.set(enabled, forKey: view.connection.paired ? "pairedReceive" : "receive")
-      if view.connection.paired { rememberReceiver(enabled) }
+      defaults.set(enabled, forKey: "receive")
+      if view.connection.cameras.contains(where: { $0.sync != nil }) {
+        defaults.set(enabled, forKey: "pairedReceive")
+        rememberReceiver(enabled)
+      }
     case .restore(let token): restore(token)
     case .check:
       Task {

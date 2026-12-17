@@ -21,10 +21,26 @@ struct State {
     sequence: u64,
     pending: Option<(Registration, mpsc::Sender<bool>)>,
     known: Vec<String>,
-    changed: bool,
+    selected: Option<(String, Option<String>)>,
+    approved: Option<(String, String)>,
+    completed: Vec<(String, String)>,
 }
 
 impl Registrations {
+    pub fn select(&self, id: &str, playback: Option<String>) {
+        self.0.lock().unwrap().selected = Some((id.to_owned(), playback));
+    }
+
+    pub fn accepts(&self, name: &str, registering: bool) -> bool {
+        let state = self.0.lock().unwrap();
+        state.known.iter().any(|n| n == name)
+            && (!registering
+                || state
+                    .selected
+                    .as_ref()
+                    .is_none_or(|(_, assigned)| assigned.as_deref() == Some(name)))
+    }
+
     pub fn prompt(&self) -> Option<Registration> {
         self.0
             .lock()
@@ -39,37 +55,55 @@ impl Registrations {
         if let Some((request, _)) = &state.pending
             && request.id == id
         {
-            let (_, reply) = state.pending.take().unwrap();
+            let (request, reply) = state.pending.take().unwrap();
+            state.approved = state
+                .selected
+                .as_ref()
+                .filter(|_| allow)
+                .map(|(owner, _)| (owner.clone(), request.camera));
             let _ = reply.send(allow);
         }
     }
 
     pub fn remember(&self, name: String) {
         let mut state = self.0.lock().unwrap();
+        // Only the successful REGISTER reply calls remember. The user may
+        // have selected another profile since approving this exact callback.
+        let owner = state
+            .approved
+            .take()
+            .filter(|(_, n)| n == &name)
+            .map(|(id, _)| id);
         if !state.known.contains(&name) {
-            state.known.push(name);
-            state.changed = true;
+            state.known.push(name.clone());
+        } else if owner.is_none() {
+            return;
+        }
+        if let Some(id) = owner.or_else(|| state.selected.as_ref().map(|(id, _)| id.clone())) {
+            state.completed.push((id, name));
         }
     }
 
     pub fn restore(&self, names: Vec<String>) {
-        let mut state = self.0.lock().unwrap();
-        state.known = names;
-        state.changed = false;
+        self.0.lock().unwrap().known = names;
+    }
+
+    pub fn has_cameras(&self) -> bool {
+        !self.0.lock().unwrap().known.is_empty()
     }
 
     pub fn known(&self) -> Vec<String> {
         self.0.lock().unwrap().known.clone()
     }
 
-    pub fn take_completed(&self) -> Option<Vec<String>> {
-        let mut state = self.0.lock().unwrap();
-        std::mem::take(&mut state.changed).then(|| state.known.clone())
+    pub fn take_completed(&self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.0.lock().unwrap().completed)
     }
 
     fn begin(&self, camera: String, address: String) -> (u64, mpsc::Receiver<bool>) {
         let (tx, rx) = mpsc::channel();
         let mut state = self.0.lock().unwrap();
+        state.approved = None;
         state.sequence += 1;
         let id = state.sequence;
         state.pending = Some((
@@ -103,6 +137,24 @@ impl Registrations {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn registration_is_bound_to_the_profile_that_approved_it() {
+        let requests = Registrations::default();
+        requests.restore(vec!["X70".into()]);
+        requests.select("first", Some("X70".into()));
+        assert!(requests.accepts("X70", true));
+        requests.select("second", None);
+        assert!(requests.accepts("X70", false));
+        assert!(!requests.accepts("X70", true));
+        let (attempt, reply) = requests.begin("X70".into(), "ip".into());
+        requests.decide(attempt, true);
+        assert!(reply.recv().unwrap());
+        assert!(requests.take_completed().is_empty());
+        requests.select("first", Some("X70".into()));
+        requests.remember("X70".into());
+        assert_eq!(requests.take_completed(), [("second".into(), "X70".into())]);
+    }
 
     #[test]
     fn decisions_cannot_authorize_a_later_callback() {

@@ -147,6 +147,7 @@ impl Ports {
             && !cameras.contains(name)
         {
             cameras.push(name.clone());
+            shell.core.registrations.restore(cameras);
         }
         let mut pending = None;
         let mut declined = None;
@@ -164,7 +165,7 @@ impl Ports {
         while !service() {
             let offer = match pending.take() {
                 Some(next) => Some(next),
-                None => self.discover(!cameras.is_empty())?,
+                None => self.discover(shell.core.registrations.has_cameras())?,
             };
             let Some(ip) = offer.as_ref().map(|o| o.camera).or(direct) else {
                 std::thread::sleep(Duration::from_millis(100));
@@ -175,7 +176,11 @@ impl Ports {
                 let Some(name) = req.camera_name.as_deref().filter(|s| valid_name(s)) else {
                     return false;
                 };
-                if cameras.iter().any(|known| known == name) {
+                if shell
+                    .core
+                    .registrations
+                    .accepts(name, req.purpose == Purpose::Register)
+                {
                     return true;
                 }
                 if req.purpose != Purpose::Register {
@@ -215,7 +220,7 @@ impl Ports {
                         if service() {
                             return true;
                         }
-                        match self.discover(!cameras.is_empty()) {
+                        match self.discover(shell.core.registrations.has_cameras()) {
                             Ok(Some(next)) if next.camera != ip => pending = Some(next),
                             Err(e) => discovery_error = Some(e),
                             _ => (),
@@ -257,6 +262,7 @@ impl Ports {
                 // Persist only after the positive reply was written successfully.
                 if !cameras.contains(&name) {
                     cameras.push(name.clone());
+                    shell.core.registrations.restore(cameras);
                 }
                 shell.event(Event::Registered(name));
                 continue;
