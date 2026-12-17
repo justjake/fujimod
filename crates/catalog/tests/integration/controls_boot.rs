@@ -20,6 +20,23 @@ fn confirmed_combinations_load_from_controls() {
             x70.boot[&BootMode::Service].hold[1].stage.as_deref(),
             Some("full")
         );
+        let gfx = catalog
+            .resolve_firmware("gfx100rf-114")
+            .unwrap()
+            .physical_controls
+            .unwrap();
+        let gfx =
+            fujimod_catalog_controls::PhysicalControls::decode_document(&gfx, "gfx100rf").unwrap();
+        // USB must be connected at power-on for service mode.
+        assert_eq!(gfx.boot[&BootMode::Service].usb, Some(true));
+        assert_eq!(
+            gfx.boot[&BootMode::Service]
+                .hold
+                .iter()
+                .map(|input| input.id.as_str())
+                .collect::<Vec<_>>(),
+            ["rear_command_dial.press", "shutter_button"]
+        );
         let xt1 = catalog.resolve_firmware("xt1-552").unwrap();
         let xt1_controls = xt1.physical_controls.as_ref().unwrap();
         let xt1_boot =
