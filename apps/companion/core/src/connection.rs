@@ -1,4 +1,5 @@
 //! Decisions about receiving, independent of worker and OS lifetimes.
+use crate::profiles::{BodyOption, CameraDirectory};
 use crate::{Phase, Transfers, View, browse::GalleryAction};
 use crux_core::capability::Operation;
 use facet::Facet;
@@ -46,6 +47,11 @@ pub enum Connect {
     Expired(u64),
     RestoreCameras(Vec<String>),
     InspectCamera(String),
+    AddCamera(String),
+    RestoreDirectory(CameraDirectory),
+    LearnCamera { id: String, name: String },
+    SearchBodies(Option<String>),
+    ChooseBody(Option<String>),
     RenameCamera { id: String, name: String },
     RestorePeer(String),
     EditAddress(String),
@@ -144,6 +150,7 @@ pub struct ReceiverCamera {
 }
 #[derive(Serialize, Facet)]
 pub struct CameraProfile {
+    illustration: Option<String>,
     id: String,
     name: String,
     sync: Option<ReceiverCamera>,
@@ -152,6 +159,9 @@ pub struct CameraProfile {
 }
 #[derive(Serialize, Facet)]
 pub struct ConnectionScreen {
+    directory: Option<CameraDirectory>,
+    bodies: Vec<BodyOption>,
+    can_select_camera: bool,
     pub cameras: Vec<CameraProfile>,
     pub showing_paired: bool,
     pub stock_camera: Option<String>,
@@ -194,10 +204,11 @@ pub struct Connection {
     attempt: u64,
     background: Option<u64>,
     generation: u64,
-    paired: Option<String>,
+    directory: CameraDirectory,
+    restored: bool,
+    search: Option<String>,
+    registering: Option<(String, String)>,
     stock: Vec<String>,
-    sync_model: Option<String>,
-    inspected: Option<String>,
     nicknames: std::collections::BTreeMap<String, String>,
     receiving_stock: bool,
     activities: std::collections::BTreeMap<String, crate::activity::Activity>,
@@ -210,8 +221,6 @@ pub struct Connection {
     issue: Option<String>,
     status: View,
     launched: bool,
-    peer: Option<String>,
-    address: String,
 }
 impl Connection {
     fn status_label(&self) -> &'static str {
@@ -240,7 +249,9 @@ impl Connection {
         )
     }
     pub(crate) fn pc_change(&self, previous: &(&str, Option<String>)) -> Option<&'static str> {
-        if self.paired.is_some() && self.status.phase != Phase::Registered && !self.receiving_stock
+        if self.directory.current().sync.is_some()
+            && self.status.phase != Phase::Registered
+            && !self.receiving_stock
         {
             return None;
         }
@@ -252,44 +263,49 @@ impl Connection {
             previous.1.as_deref(),
         )
     }
-    // A pairing key is a receipt namespace, not a hardware ID. Group only the
-    // presentation. Neither authorization nor deduplication uses this hint.
-    fn linked_playback(&self) -> Option<&String> {
-        self.paired.as_ref()?;
-        let model = self.sync_model.as_deref().unwrap_or("X70");
-        let mut candidates = self.stock.iter().filter(|name| {
-            name.strip_prefix("FUJIFILM-")
-                .and_then(|n| n.rsplit_once('-'))
-                .is_some_and(|(body, suffix)| {
-                    body.eq_ignore_ascii_case(model)
-                        && suffix.len() == 4
-                        && suffix.bytes().all(|b| b.is_ascii_hexdigit())
-                })
-        });
-        let first = candidates.next()?;
-        candidates.next().is_none().then_some(first)
-    }
     fn playback(&self) -> Option<String> {
-        let id = self.camera()?;
-        if self.paired.as_ref() == Some(&id) {
-            self.linked_playback().cloned()
-        } else {
-            Some(id)
-        }
+        self.directory.current().playback.clone()
     }
     pub fn camera(&self) -> Option<String> {
-        self.inspected
-            .as_ref()
-            .filter(|id| Some(*id) != self.linked_playback())
-            .cloned()
-            .or_else(|| self.paired.clone())
-            .or_else(|| self.stock.first().cloned())
+        self.launched.then(|| self.directory.selected.clone())
     }
     fn target(&self) -> Option<String> {
-        if self.address.trim().is_empty() {
-            self.peer.clone()
+        let camera = self.directory.current();
+        if camera.address.is_empty() {
+            camera.peer.clone()
         } else {
-            Some(self.address.trim().into())
+            Some(camera.address.clone())
+        }
+    }
+    fn can_select(&self) -> bool {
+        !self.pairing
+            && self.launched
+            && (self.run == Run::Idle
+                || self.run == Run::Running
+                    && !matches!(
+                        self.status.phase,
+                        Phase::Connecting | Phase::Importing | Phase::Browsing
+                    ))
+    }
+    fn select(&mut self, id: String, service: &Transfers, tasks: &mut Vec<Device>) {
+        if self.directory.selected == id {
+            return;
+        }
+        if self.geo.pushes() {
+            tasks.push(self.geo.select(crate::geolocation::GeoMode::Off, service));
+        }
+        let old_target = self.target();
+        let had_key = self.directory.current().sync.is_some();
+        self.directory.selected = id;
+        self.issue = None;
+        // The phone proves knowledge of the key before reading any camera
+        // metadata. Changing keys therefore requires replacing the listener.
+        if self.run == Run::Running
+            && (had_key || self.directory.current().sync.is_some() || old_target != self.target())
+        {
+            self.restart_receiver = true;
+            self.run = Run::Stopping;
+            tasks.push(Device::Stop);
         }
     }
     fn idle(&self) -> bool {
@@ -320,8 +336,8 @@ impl Connection {
             Device::Resume(true),
             Device::Receive(Receive {
                 address: self.target(),
-                camera: self.stock.first().cloned(),
-                paired: self.paired.is_some(),
+                camera: self.playback(),
+                paired: self.directory.current().sync.is_some(),
             }),
         ]
     }
@@ -343,11 +359,32 @@ impl Connection {
                     self.nicknames.insert(id, name.to_owned());
                 }
             }
-            InspectCamera(id) if self.paired.as_ref() == Some(&id) || self.stock.contains(&id) => {
-                if self.camera().as_ref() != Some(&id) && self.geo.pushes() {
-                    tasks.push(self.geo.select(crate::geolocation::GeoMode::Off, service));
+            RestoreDirectory(book) if !self.launched && book.valid() => {
+                self.directory = book;
+                self.restored = true;
+            }
+            LearnCamera { id, name } => {
+                if let Some(entry) = self.directory.entries.iter_mut().find(|e| e.id == id) {
+                    entry.learn(&name);
                 }
-                self.inspected = Some(id);
+            }
+            SearchBodies(query) => self.search = query,
+            ChooseBody(body) => {
+                self.directory.current_mut().choose(body);
+                self.search = None;
+            }
+            AddCamera(id)
+                if self.can_select()
+                    && !id.is_empty()
+                    && !self.directory.entries.iter().any(|e| e.id == id) =>
+            {
+                self.directory.add(id.clone());
+                self.select(id, service, &mut tasks);
+            }
+            InspectCamera(id)
+                if self.can_select() && self.directory.entries.iter().any(|e| e.id == id) =>
+            {
+                self.select(id, service, &mut tasks);
             }
             RestoreCameras(names) if !self.launched => {
                 for name in names {
@@ -363,8 +400,17 @@ impl Connection {
                 {
                     self.stock.push(name);
                 }
+                if self.restored {
+                    self.stock = self
+                        .directory
+                        .entries
+                        .iter()
+                        .filter_map(|e| e.playback.clone())
+                        .collect();
+                } else {
+                    self.directory.initialize(l.paired, &self.stock);
+                }
                 service.registrations.restore(self.stock.clone());
-                self.paired = l.paired;
                 tasks.push(Device::Restore(None));
                 if l.resume.unwrap_or(true) {
                     let (more, auth) = self.update(Start, service);
@@ -372,13 +418,13 @@ impl Connection {
                     return (tasks, auth);
                 }
             }
-            RestorePeer(value) if self.peer.is_none() => {
+            RestorePeer(value) if self.directory.current().peer.is_none() => {
                 if let Ok(ip) = value.parse::<std::net::Ipv4Addr>() {
-                    self.peer = Some(ip.to_string());
+                    self.directory.current_mut().peer = Some(ip.to_string());
                 }
             }
             RestoreAddress(value) if !self.launched => {
-                self.address = value.chars().take(64).collect();
+                self.directory.current_mut().address = value.chars().take(64).collect();
             }
             EditAddress(value) if self.can_reconfigure() => {
                 let address = value.trim();
@@ -389,9 +435,11 @@ impl Connection {
                     return (tasks, None);
                 }
                 self.issue = None;
-                if address != self.address {
-                    self.address = address.into();
-                    tasks.push(Device::RememberAddress(self.address.clone()));
+                if address != self.directory.current().address {
+                    self.directory.current_mut().address = address.into();
+                    tasks.push(Device::RememberAddress(
+                        self.directory.current().address.clone(),
+                    ));
                     if self.run == Run::Running {
                         self.restart_receiver = true;
                         self.run = Run::Stopping;
@@ -403,8 +451,8 @@ impl Connection {
                 {
                     let mut monitor = service.monitor();
                     monitor.stop_all();
-                    if let Some(id) = self.camera() {
-                        monitor.activate(&id);
+                    if let Some(id) = self.directory.current().source() {
+                        monitor.activate(id);
                     }
                     monitor.receiving_stock = false;
                 }
@@ -424,6 +472,10 @@ impl Connection {
                 );
             }
             DecideRegistration { id, allow } if self.run == Run::Running => {
+                if let Some(request) = service.registrations.prompt().filter(|r| r.id == id) {
+                    self.registering =
+                        allow.then(|| (request.camera, self.directory.selected.clone()));
+                }
                 service.registrations.decide(id, allow);
             }
             Stop if self.run == Run::Permission || self.run == Run::Running => {
@@ -454,13 +506,12 @@ impl Connection {
                     _ => Some("Check the hotspot name and password.".into()),
                 }
             }
-            SavePairing if self.code && self.paired.is_some() => {
+            SavePairing if self.code && self.directory.current().sync.is_some() => {
                 return self.update(CancelPairing, service);
             }
             SavePairing if self.code => tasks.push(Device::SaveKey),
             Paired(id) if self.code => {
-                self.inspected = None;
-                self.paired = Some(id);
+                self.directory.current_mut().sync = Some(id);
                 self.pairing = false;
                 self.code = false;
                 tasks.push(Device::Clear);
@@ -486,7 +537,8 @@ impl Connection {
             }
             Forget(id)
                 if self.can_reconfigure()
-                    && (self.paired.as_ref() == Some(&id) || self.stock.contains(&id)) =>
+                    && (self.directory.current().sync.as_ref() == Some(&id)
+                        || self.directory.current().playback.as_ref() == Some(&id)) =>
             {
                 if self.run == Run::Running {
                     self.forget_after_stop = Some(id);
@@ -494,17 +546,15 @@ impl Connection {
                     self.run = Run::Stopping;
                     tasks.push(Device::Stop);
                 } else {
-                    if self.camera().as_ref() == Some(&id) && self.geo.pushes() {
+                    if self.geo.pushes() {
                         tasks.push(self.geo.select(crate::geolocation::GeoMode::Off, service));
                     }
-                    if self.paired.as_ref() == Some(&id) {
+                    if self.directory.current().sync.as_ref() == Some(&id) {
                         tasks.push(Device::Forget);
                     } else {
                         self.stock.retain(|name| name != &id);
                         service.registrations.restore(self.stock.clone());
-                        if self.inspected.as_ref() == Some(&id) {
-                            self.inspected = None;
-                        }
+                        self.directory.current_mut().playback = None;
                         service.monitor().forget(&id);
                         self.activities.remove(&id);
                         tasks.push(Device::Remember(self.stock.clone()));
@@ -517,15 +567,11 @@ impl Connection {
                 }
             }
             Forgotten => {
-                self.sync_model = None;
-                if let Some(id) = self.paired.take() {
+                if let Some(id) = self.directory.current_mut().sync.take() {
                     service.monitor().forget(&id);
                     self.activities.remove(&id);
-                    if self.inspected.as_ref() == Some(&id) {
-                        self.inspected = None;
-                    }
                 }
-                self.peer = None;
+                self.directory.current_mut().peer = None;
                 tasks.push(Device::RememberPeer(String::new()));
                 if std::mem::take(&mut self.restart_receiver) {
                     let (more, auth) = self.update(Start, service);
@@ -537,16 +583,21 @@ impl Connection {
             Failure(s) => self.issue = Some(s),
             Refresh | Ended => {
                 self.status = service.receiver();
-                if let Some(id) = &self.paired {
-                    self.sync_model = service
-                        .archive
-                        .lock()
-                        .unwrap()
-                        .items
-                        .iter()
-                        .rev()
-                        .filter(|r| &r.item.camera == id)
-                        .find_map(|r| r.model.clone());
+                // A QR code travels from the phone to the camera. The first
+                // JPEG is the first place the receiver learns its EXIF model.
+                if self.status.phase == Phase::Complete || matches!(event, Ended) {
+                    let archive = service.archive.lock().unwrap();
+                    for entry in &mut self.directory.entries {
+                        if !entry.manual
+                            && let Some(record) = archive.items.iter().rev().find(|r| {
+                                r.model.is_some()
+                                    && (entry.sync.as_ref() == Some(&r.item.camera)
+                                        || entry.playback.as_ref() == Some(&r.item.camera))
+                            })
+                        {
+                            entry.learn(record.model.as_deref().unwrap());
+                        }
+                    }
                 }
                 let mut monitor = service.monitor();
                 self.receiving_stock = monitor.receiving_stock;
@@ -566,9 +617,10 @@ impl Connection {
                     }
                 }
                 if let Some(ip) = &monitor.view.peer
-                    && self.peer.as_ref() != Some(ip)
+                    && self.directory.current().sync.as_ref() == Some(&monitor.active)
+                    && self.directory.current().peer.as_ref() != Some(ip)
                 {
-                    self.peer = Some(ip.clone());
+                    self.directory.current_mut().peer = Some(ip.clone());
                     tasks.push(Device::RememberPeer(ip.clone()));
                 }
                 if matches!(event, Ended) {
@@ -576,8 +628,30 @@ impl Connection {
                 }
                 drop(monitor);
                 if let Some(names) = service.registrations.take_completed() {
-                    self.stock = names.clone();
-                    tasks.push(Device::Remember(names));
+                    for name in names.iter().filter(|name| !self.stock.contains(name)) {
+                        let owner = self
+                            .registering
+                            .take()
+                            .filter(|(camera, _)| camera == name)
+                            .map(|(_, id)| id)
+                            .unwrap_or_else(|| self.directory.selected.clone());
+                        if let Some(entry) =
+                            self.directory.entries.iter_mut().find(|e| e.id == owner)
+                        {
+                            entry.playback = Some(name.clone());
+                            entry.learn(name);
+                        }
+                    }
+                    self.stock = self
+                        .directory
+                        .entries
+                        .iter()
+                        .filter_map(|e| e.playback.clone())
+                        .collect();
+                    if names != self.stock {
+                        service.registrations.restore(self.stock.clone());
+                    }
+                    tasks.push(Device::Remember(self.stock.clone()));
                 }
                 if matches!(event, Ended) {
                     self.run = Run::Idle;
@@ -683,10 +757,9 @@ impl Connection {
                 })
             }
         }
-        let camera = self.camera();
-        let showing_paired = self.paired.is_some() && self.paired == camera;
+        let slot = self.directory.current();
+        let showing_paired = slot.sync.is_some();
         let monitors = service.monitor();
-        let linked = self.linked_playback();
         let endpoint = |id: &String, name: String, sync: bool| {
             let source = monitors.for_camera(id).map(|m| &m.view);
             ReceiverCamera {
@@ -700,55 +773,32 @@ impl Connection {
             }
         };
         let cameras: Vec<_> = self
-            .paired
+            .directory
+            .entries
             .iter()
-            .chain(self.stock.iter().filter(|id| Some(*id) != linked))
-            .map(|id| {
-                let sync = self.paired.as_ref() == Some(id);
-                let name = if sync {
-                    self.sync_model.clone().unwrap_or_else(|| "X70".into())
-                } else {
-                    id.clone()
-                };
-                let pc = if sync { linked } else { Some(id) };
+            .map(|entry| {
+                let name = entry.name();
                 CameraProfile {
-                    id: id.clone(),
-                    sync: sync.then(|| endpoint(id, name.clone(), true)),
-                    playback: pc.map(|p| endpoint(p, p.clone(), false)),
-                    playback_active: !sync || pc == Some(&monitors.active),
-                    name: self.nicknames.get(id).cloned().unwrap_or(name),
+                    id: entry.id.clone(),
+                    name: self
+                        .nicknames
+                        .get(&entry.id)
+                        .cloned()
+                        .unwrap_or_else(|| name.clone()),
+                    illustration: entry.body.clone(),
+                    sync: entry.sync.as_ref().map(|id| endpoint(id, name, true)),
+                    playback: entry
+                        .playback
+                        .as_ref()
+                        .map(|id| endpoint(id, id.clone(), false)),
+                    playback_active: entry.sync.is_none()
+                        || entry.playback.as_ref() == Some(&monitors.active),
                 }
             })
             .collect();
-        let selected = cameras.iter().find(|c| Some(&c.id) == camera.as_ref());
-        let display_name = selected
-            .map(|c| c.name.clone())
-            .unwrap_or_else(|| "Add a camera".into());
-        let model = archive
-            .items
-            .iter()
-            .rev()
-            .filter(|r| Some(&r.item.camera) == camera.as_ref())
-            .find_map(|r| r.model.clone())
-            .or_else(|| {
-                selected?
-                    .sync
-                    .as_ref()
-                    .or(selected?.playback.as_ref())
-                    .map(|c| c.name.clone())
-            })
-            .unwrap_or_default();
-        let normalized: String = model
-            .to_ascii_uppercase()
-            .replace(".PNG", "")
-            .chars()
-            .filter(char::is_ascii_alphanumeric)
-            .collect();
-        let illustration = match normalized.as_str() {
-            "X70" | "FUJIFILMX70" => Some("X70".into()),
-            "X100T" | "FUJIFILMX100T" => Some("X100T".into()),
-            _ => None,
-        };
+        let selected = cameras.iter().find(|c| c.id == slot.id).unwrap();
+        let display_name = selected.name.clone();
+        let illustration = slot.body.clone();
         let mut setup = Vec::new();
         setup.push(CameraControl {
             title: "Show Pairing QR Code".into(),
@@ -756,7 +806,7 @@ impl Connection {
             destructive: false,
             enabled: self.can_reconfigure(),
         });
-        if let Some(id) = &camera {
+        if let Some(id) = slot.source() {
             setup.push(CameraControl {
                 title: "Forget Camera".into(),
                 event: Connect::Forget(id.clone()),
@@ -767,7 +817,7 @@ impl Connection {
         let current = if playback.as_ref() == Some(&monitors.active) {
             monitors.active.as_str()
         } else {
-            camera.as_deref().unwrap_or_default()
+            slot.source().map(String::as_str).unwrap_or_default()
         };
         let monitor = monitors.for_camera(current);
         let visible = monitors.active.is_empty() || monitors.active == current;
@@ -793,9 +843,11 @@ impl Connection {
             self.status_label()
         };
         if showing_paired {
-            delivery.peer = delivery.peer.or_else(|| self.peer.clone());
+            delivery.peer = delivery
+                .peer
+                .or_else(|| self.directory.current().peer.clone());
         }
-        delivery.address = self.address.clone();
+        delivery.address = self.directory.current().address.clone();
         if delivery.issue.is_some() && s.phase == Phase::Failed {
             delivery.issue = None;
         }
@@ -828,6 +880,13 @@ impl Connection {
             ),
         };
         ConnectionScreen {
+            directory: self.launched.then(|| self.directory.clone()),
+            bodies: self
+                .search
+                .as_deref()
+                .map(crate::profiles::catalog)
+                .unwrap_or_default(),
+            can_select_camera: self.can_select(),
             activity,
             cameras,
             showing_paired,
@@ -859,7 +918,7 @@ impl Connection {
             enabled: self.run != Run::Stopping,
             can_setup: self.idle(),
             camera: self.camera(),
-            paired: self.paired.is_some(),
+            paired: self.directory.current().sync.is_some(),
             pairing: self.pairing,
             code: self.code,
             issue: self
@@ -912,6 +971,53 @@ impl Connection {
 mod tests {
     use super::*;
     #[test]
+    fn selected_profile_owns_each_pairing_even_with_identical_bodies() {
+        let service = Transfers::default();
+        let mut c = Connection::default();
+        let launch = || {
+            Connect::Launch(Launch {
+                paired: None,
+                camera: None,
+                resume: Some(false),
+            })
+        };
+        c.update(launch(), &service);
+        let empty = c.view(&service, None);
+        assert_eq!(empty.cameras.len(), 1);
+        assert_eq!(empty.display_name, "Camera");
+        assert!(empty.illustration.is_none());
+        for id in ["primary", "second"] {
+            if id != "primary" {
+                c.update(Connect::AddCamera(id.into()), &service);
+            }
+            c.update(Connect::ChooseBody(Some("X70".into())), &service);
+            c.update(Connect::Pair, &service);
+            c.update(Connect::Code(0), &service);
+            let (_, grant) = c.update(Connect::Paired(format!("key-{id}")), &service);
+            c.grant(grant.unwrap().attempt, true);
+            service.observe(crate::Event::Registered(format!("studio-{id}")));
+            c.update(Connect::Refresh, &service);
+            c.update(Connect::Ended, &service);
+        }
+        let mut next = Connection::default();
+        next.update(Connect::RestoreDirectory(c.directory.clone()), &service);
+        next.update(launch(), &service);
+        assert_eq!(next.camera().as_deref(), Some("second"));
+        let view = next.view(&service, None);
+        assert_eq!(view.cameras.len(), 2);
+        for cam in &view.cameras {
+            assert_eq!(cam.name, "X70");
+            assert_eq!(cam.sync.as_ref().unwrap().id, format!("key-{}", cam.id));
+            assert_eq!(
+                cam.playback.as_ref().unwrap().id,
+                format!("studio-{}", cam.id)
+            );
+        }
+        next.update(Connect::InspectCamera("primary".into()), &service);
+        assert_eq!(next.playback().as_deref(), Some("studio-primary"));
+    }
+
+    #[test]
     fn one_worker_receives_both_protocols_and_keeps_separate_identities() {
         let service = Transfers::default();
         let mut c = Connection::default();
@@ -939,7 +1045,7 @@ mod tests {
         c.update(Connect::EditAddress(String::new()), &service);
         assert_eq!(c.target().as_deref(), Some("192.168.1.4"));
         c.update(Connect::Forgotten, &service);
-        assert_eq!(c.camera().as_deref(), Some("X70"));
+        assert_eq!(c.camera().as_deref(), Some("key-id"));
         assert!(c.target().is_none());
     }
     const PLAYBACK: &str = "FUJIFILM-X70-1C93";
@@ -1000,7 +1106,7 @@ mod tests {
         assert_eq!(view.status, "Choosing photos");
         c.update(Connect::Ended, &service);
         c.update(Connect::Forgotten, &service);
-        assert_eq!(c.camera().as_deref(), Some(PLAYBACK));
+        assert_eq!(c.camera().as_deref(), Some("sync"));
         assert_eq!(service.registrations.known(), [PLAYBACK]);
     }
 
@@ -1028,13 +1134,15 @@ mod tests {
         c.update(Connect::InspectCamera(PLAYBACK.into()), &service);
         assert_eq!(c.playback().as_deref(), Some(PLAYBACK));
         assert!(!c.view(&service, None).showing_paired);
+        c.update(Connect::InspectCamera("Studio".into()), &service);
         c.update(Connect::Forget("Studio".into()), &service);
-        assert_eq!(c.view(&service, None).cameras.len(), 3);
-        assert_eq!(c.paired.as_deref(), Some("sync"));
+        assert_eq!(c.view(&service, None).cameras.len(), 4);
+        assert!(c.playback().is_none());
+        assert_eq!(c.directory.entries[0].sync.as_deref(), Some("sync"));
     }
 
     #[test]
-    fn reopening_the_qr_preserves_the_key_and_separate_playback_camera() {
+    fn reopening_the_qr_preserves_both_connections() {
         let service = Transfers::default();
         let mut c = Connection::default();
         c.update(
@@ -1052,9 +1160,9 @@ mod tests {
         assert!(auth.is_none());
         let view = c.view(&service, None);
         assert!(!view.pairing);
-        assert!(view.stock_camera.is_none());
+        assert_eq!(view.stock_camera.as_deref(), Some("X70"));
         assert!(view.cameras[0].sync.is_some());
-        assert!(view.cameras[1].playback.is_some());
+        assert!(view.cameras[0].playback.is_some());
         assert_eq!(view.camera.as_deref(), Some("sync"));
     }
 
@@ -1111,7 +1219,7 @@ mod tests {
             assert!(a.is_none());
             assert!(c.update(Connect::Refresh, &service).0.is_empty());
             assert_eq!(c.stock, ["X70"]);
-            assert_eq!(c.paired, paired);
+            assert_eq!(c.directory.current().sync, paired);
             assert!(c.run == Run::Running);
         }
     }
@@ -1162,7 +1270,8 @@ mod tests {
         let tasks = c.update(Connect::Forget("B".into()), &service).0;
         assert!(matches!(&tasks[..], [Device::Remember(names)] if names == &["A"]));
         assert_eq!(service.registrations.known(), ["A"]);
-        assert_eq!(c.camera().as_deref(), Some("A"));
+        assert_eq!(c.camera().as_deref(), Some("B"));
+        assert_eq!(c.playback(), None);
     }
 
     #[test]
