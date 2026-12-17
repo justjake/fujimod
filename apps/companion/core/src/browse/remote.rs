@@ -41,9 +41,11 @@ impl Source<'_> {
         &mut self,
         session: &mut Connection<S>,
         handle: u32,
+        cached: impl FnOnce(&fujimod_ptp::ObjectInfo) -> Option<Vec<u8>>,
     ) -> Result<gallery::OriginalPreview> {
         let preview =
-            gallery::original_preview(session, self.gallery.profile, handle, MAX_PREVIEW).await?;
+            gallery::original_preview(session, self.gallery.profile, handle, MAX_PREVIEW, cached)
+                .await?;
         self.originals.insert(handle, preview.info.clone());
         Ok(preview)
     }
