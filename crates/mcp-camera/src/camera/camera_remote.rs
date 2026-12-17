@@ -348,8 +348,11 @@ fn x70_companion_review_peer() {
     eprintln!("Waiting for Companion Review");
     let mut confirmed = 0;
     let mut restarted = false;
-    for _ in 0..600 {
+    // XCTest and PhotoKit run on wall time even when the firmware runs faster.
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_secs(90) {
         camera.run_for(0.1).unwrap();
+        std::thread::sleep(Duration::from_millis(30));
         let state = phone(&camera);
         let connections = state["tcp"].as_array().unwrap();
         assert_eq!(state["bridge_failed"], false);
