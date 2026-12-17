@@ -20,6 +20,9 @@ import XCTest
       capture("RemoteConnection")
       return XCTFail("Missing Camera Remote photo")
     }
+    let neighbor = app.buttons.matching(NSPredicate(format: "label CONTAINS 'DSCF0002'")).firstMatch
+    XCTAssertTrue(neighbor.waitForExistence(timeout: 5))
+    XCTAssertTrue(neighbor.isEnabled)
     capture("RemoteReview")
     photo.tap()
     let download = app.buttons["Import 1"]
@@ -40,7 +43,11 @@ import XCTest
     if !review.isSelected { review.tap() }
     XCTAssertTrue(photo.waitForExistence(timeout: 24))
     XCTAssertFalse(photo.isEnabled)
+    XCTAssertTrue(neighbor.waitForExistence(timeout: 5))
+    XCTAssertTrue(neighbor.isEnabled)
     capture("RemoteSaved")
+    app.buttons["Done"].tap()
+    XCTAssertTrue(app.staticTexts["Browsing finished"].waitForExistence(timeout: 12))
   }
 
   func testReviewAfterConnecting() throws {
