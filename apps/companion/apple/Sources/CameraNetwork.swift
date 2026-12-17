@@ -1,4 +1,5 @@
 #if os(iOS)
+import CompanionTypes
 import Network
 import SwiftUI
 
@@ -224,28 +225,15 @@ struct WiFiSection: View {
 
 struct CameraRemoteSection: View {
   @EnvironmentObject private var session: Session
-  private let profile: String?
   @ObservedObject var network: CameraNetwork
-  @AppStorage private var name: String
-  @AppStorage private var contact: Double
-  @State private var forgetting = false
-
-  init(network: CameraNetwork, profile: String?) {
-    self.network = network
-    self.profile = profile
-    let key = "CameraRemote." + (profile.map { "profile." + $0 } ?? "unassigned")
-    _name = AppStorage(wrappedValue: "", key + ".name")
-    _contact = AppStorage(wrappedValue: 0, key + ".contact")
-  }
+  let slot: CameraSlot?
 
   var body: some View {
     Section {
       Button {
         Task {
-          if let camera = await network.check() {
-            if let profile { session.connect(.learnCamera(id: profile, name: camera)) }
-            name = camera
-            contact = Date.now.timeIntervalSince1970
+          if let slot, let camera = await network.check() {
+            session.connect(.remoteContact(id: slot.profile, name: camera, contact: Date.now.timeIntervalSince1970))
           }
         }
       } label: {
@@ -256,32 +244,23 @@ struct CameraRemoteSection: View {
         }
       }.disabled(network.checking)
       if let issue = network.issue { Text(issue).foregroundStyle(.orange) }
-      if let current = network.detected ?? (name.isEmpty ? nil : name) {
+      if let current = network.detected ?? slot?.remoteName {
         LabeledContent("Camera Name", value: current)
         LabeledContent("Last Contact") {
-          Text(network.detectedAt ?? Date(timeIntervalSince1970: contact), style: .relative)
+          Text(network.detectedAt ?? Date(timeIntervalSince1970: slot?.contact ?? 0), style: .relative)
         }
-        Button("Forget", role: .destructive) { forgetting = true }
-          .disabled(network.checking)
-          .confirmationDialog("Forget " + current + " in Camera Remote?", isPresented: $forgetting,
-                              titleVisibility: .visible) {
-            Button("Forget", role: .destructive) {
-              network.forget()
-              if name == current {
-                name = ""
-                contact = 0
-              }
-            }
-          }
       }
     } header: {
-      Text("Camera Remote / XApp").font(.headline).foregroundStyle(.primary).textCase(nil)
+      ConnectionHeader(title: "Camera Remote / XApp", kind: .remote, name: slot?.remoteName) {
+        network.forget()
+        if let slot { session.connect(.forgetRemote(slot.profile)) }
+      }.disabled(network.checking)
     } footer: {
       Text("Start Wireless Communication on the camera, then join its Wi-Fi network in Settings.")
     }
     .onChange(of: network.detectedAt, initial: true) {
-      if network.detected == name, let time = network.detectedAt {
-        contact = time.timeIntervalSince1970
+      if let slot, let name = slot.remoteName, network.detected == name, let time = network.detectedAt {
+        session.connect(.remoteContact(id: slot.profile, name: name, contact: time.timeIntervalSince1970))
       }
     }
   }
