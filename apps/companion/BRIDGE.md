@@ -73,8 +73,10 @@ can set the remembered peer. Early camera reports appear as unverified history.
 One Device.Receive starts one worker. The optional stock camera name and
 the paired key are independent. With both present the worker services the
 paired TCP listener during discovery or direct contact, then serializes
-publication through the existing inbox. Registration runs separately and
-returns to receiving after the worker ends. The shell keeps keys outside
+publication through the existing inbox. The same worker accepts registration
+requests and asks before remembering a new camera. Crux tracks which
+camera is visible in Review. Only that camera's next playback session
+opens a selection while Review is visible. The shell keeps keys outside
 Crux messages.
 
 [Activity](core/src/activity.rs) projects the current and stale notification

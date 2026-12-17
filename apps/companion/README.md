@@ -201,24 +201,17 @@ uploads. Local connection history works either way.
 
 ## PC AUTO SAVE
 
-**Start Receiving** serves both paired delivery and registered PC AUTO SAVE.
-Register the PC AUTO SAVE destination once if you use playback import.
-Neither registration nor pairing replaces the other. The PC AUTO SAVE
-disclosure shows the destination and allows an optional IPv4 override when
-stopped. An empty override uses the last authenticated camera address when
-available, otherwise discovery.
+Companion listens when you open it. Allow Photos additions and local
+network access. **Pause** and **Resume** control all cameras. An explicit
+pause persists across launches. The app remembers multiple PC AUTO SAVE
+cameras alongside one QR pairing.
 
-1. Enable Personal Hotspot on the iPhone. Start registration on Camera. Allow
-   local network access. In PC AUTO SAVE SETTING on the camera, select the
-   phone’s hotspot and enter its password. A shared trusted Wi-Fi network
-   can also be used. The app never joins a network hosted by the camera.
-   The camera announces itself and the app opens the PTP connection back
-   to the camera over the same network.
-   Check the destination name on both screens. This protocol checks names and
-   source addresses but provides no cryptographic authentication.
-2. Allow Photos additions. The app remembers one registered camera and
-   resumes listening on launch until stopped. To change cameras, stop the
-   receiver and choose Register Another Camera on Camera.
+1. Enable Personal Hotspot on the iPhone or use a shared trusted network.
+   In PC AUTO SAVE SETTING on the camera, select the same network and
+   enter its password. Leave Companion open.
+2. Check the destination name on both screens and tap **Allow** on the
+   phone for each new camera. Registration checks names and source
+   addresses without cryptographic authentication.
 3. For geotags, match the camera clock to the phone's local time and turn on
    Geotag on Import before shooting. Leave it on until the import finishes.
    The app requests approximate location by default and enables background
@@ -228,9 +221,11 @@ available, otherwise discovery.
 
 ### Review
 
-Turn on **Choose photos** in Camera before an offer. Use Review to select
-unsaved originals from the current camera and import them. Selection spans
-pages within the offer. Done ends browsing. The clock button opens Import
+Open **Review** and select the registered camera before starting PC AUTO
+SAVE in playback. Select originals across pages and tap **Import**.
+Leaving Review or switching cameras before importing ends selection
+without downloading the originals. Other cameras still import automatically.
+The clock button opens Import
 History. Tap a receipt to see its preview and metadata. Open Original asks
 for access to Photos and enables location updates on editable assets.
 
@@ -498,8 +493,8 @@ tests use native typed calls to the same application. For example, the
 receiver must handle a user changing their mind during permission setup.
 
 ```text
-Start receiving     → ask for Photos access for run 1
-Stop                → return to idle
+Open Companion      → ask for Photos access for run 1
+Pause               → return to idle
 Grant arrives late  → stay idle, start no worker
 ```
 
@@ -560,8 +555,8 @@ an offer. The proof, offer and decisions carry HMAC tags. JPEG bytes and
 advisories are unauthenticated. Use a trusted network for these transfers.
 The receiver requests a JPEG only when it has no valid matching receipt.
 
-Stop receiving to switch between Fujimod and PC AUTO SAVE. The selection
-preserves the pairing key. PC AUTO SAVE can contact the last authenticated
+Companion listens for both protocols. If one listener cannot start, the
+other stays available. PC AUTO SAVE can contact the last authenticated
 camera address or a manually entered local IPv4 address. With neither
 address available it waits for discovery.
 
@@ -613,7 +608,7 @@ cargo clippy --locked --all-targets -- -D warnings
 The second command runs real sockets through the app's C interface. It sends
 two entries, imports one selected multi-part object and offers it again.
 
-For the Photos test, use a JPEG you own. Start registration, then substitute
+For the Photos test, use a JPEG you own. Open Companion, then substitute
 the phone's Wi-Fi IPv4 address (127.0.0.1 on a simulator) and the destination
 printed by the first command. Keep the Mac and device in the same time zone.
 
@@ -628,7 +623,7 @@ Expect one asset and zero image bytes on the repeat. Check the location and
 capture time in Photos. For a stale-clock test, send a date from last year
 and check that the current location was omitted.
 
-For a selective import, tap Choose photos, then run
+For a selective import, open Review for the test camera, then run
 
 ```sh
 cargo run --locked --example camera -- gallery "$PHONE" "$DESTINATION" "$(date +%Y%m%dT%H%M%S)" "$JPEG" "$OTHER_JPEG"
@@ -695,8 +690,8 @@ Use an X70 with FujiMod shooting-mode transfers and QR pairing support.
 1. In Settings → Personal Hotspot, turn on Allow Others to Join and
    Maximize Compatibility when available. The [X70 uses 2.4 GHz](https://fujifilm-dsc.com/en-int/manual/x70/X70_OMW_EN_S_F_02.pdf#page=158).
    [Apple’s compatibility mode](https://help.apple.com/pdf/security/en_US/apple-platform-security-guide.pdf#page=204)
-   selects that band with WPA2. On Camera, choose Pair with QR Code. If a stock
-   receiver is running, stop it and choose Pair with QR Code on Camera.
+   selects that band with WPA2. On Camera, choose Pair with QR Code. Wait for any
+   active transfer to finish first.
 2. Enter the iPhone’s hotspot name and Wi-Fi password. Show QR Code creates
    a fresh transfer secret. Keep the code private. It contains the network
    credentials and a reusable key that can impersonate either device.
@@ -708,7 +703,7 @@ Use an X70 with FujiMod shooting-mode transfers and QR pairing support.
    the next pairing. Edit either field before generating a new code to replace
    them. Forget Camera leaves these phone settings intact.
 4. With the app open, shoot two JPEGs in succession. Verify both originals
-   in Photos. Stop receiving before choosing Forget Camera on Camera.
+   in Photos. Tap Pause before choosing Forget Camera on Camera.
    Forget removes the iPhone’s trust key. The camera retains its own copy.
 
 The phone keeps one active pairing. The QR goes from phone to camera.

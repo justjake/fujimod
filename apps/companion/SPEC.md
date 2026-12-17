@@ -142,18 +142,19 @@ ownership, who opens a socket and who initiates an import are separate choices.
 | Stock PC AUTO SAVE             | Register a destination once. Start each batch from camera playback.                     | Camera announces itself, app connects back over PTP. Registration checks names and addresses.                                                                                       |
 | FujiMod pairing on iPhone      | Pair Camera → enter hotspot credentials → Show QR Code → PAIR on camera → Done on phone | A private code provisions one reusable device key. Forget Camera revokes it locally. A future one-use exchange should limit the impact of copied codes.                             |
 | USB, proposed                  | Connect by cable for supported direct operations or choose to pair for wireless use     | Verify device identity and approve provisioning. Unplug and reconnect wirelessly without a second pairing.                                                                          |
-| FujiMod live transfer          | Start receiving once and continue shooting in REC                                       | A paired sender offers each JPEG over authenticated TCP. The receiver checks its receipt before requesting the body. Measure capture latency, battery use and recovery on hardware. |
+| Fujimod live transfer          | Open Companion and continue shooting in REC                                            | A paired sender offers each JPEG over authenticated TCP. The receiver checks its receipt before requesting the body. Measure capture latency, battery use and recovery on hardware. |
 | Direct Wi-Fi gallery or remote | Explicitly enter a compatible camera-hosted session                                     | Explain any network change before switching. Restore the previous session when finished.                                                                                            |
 
 Guide manual hotspot setup when the OS requires it. Never put credentials
 in logs, shareable recipe codes or history. Pairing needs a separate scanner
 protocol. A stock registration alone cannot authorize FujiMod writes.
 
-**Paired iPhone Live Activity** — Start listening in the foreground. The first
+**iPhone Live Activities** — Listen on foreground launch unless paused. The first
 camera HELLO alerts once while the user is in Settings. Tapping Check Personal Hotspot
 on the Lock Screen or Dynamic Island opens iOS Settings. The system may show
 the top level instead of Personal Hotspot. If it rejects the hotspot URL, open
-Fujimod’s settings. All other states open Camera. Use one activity until Stop or receiver exit. One Start Receiving action serves both paired delivery and registered PC AUTO SAVE.
+Fujimod’s settings. All other states open Camera. Track each camera in its own activity.
+Pause and Resume apply to both paired delivery and PC AUTO SAVE.
 Keep the model and status together on the left and the cropped camera drawing
 on the right. During imports, replace the drawing with Photo and Queue meters.
 Show the last contact time after an interruption or 20 seconds of stalled
@@ -199,7 +200,8 @@ companion UI native. Embedding the camera editor is outside this milestone.
 ## Photos and location
 
 **Review** browses originals on one camera. For stock PC AUTO SAVE,
-**Choose photos** applies to the next offer. Selection survives paging.
+open Review for that camera before it offers a batch. Selection survives
+paging. Leaving before import ends selection. Other cameras keep importing.
 Unselected photos remain eligible. **Import History** groups receipts by
 batch, camera and transfer method. Open a batch to inspect previews,
 saved originals and location corrections. If the original is inaccessible,
@@ -266,7 +268,7 @@ may adapt layout to its window, never reconstruct a menu by inspecting
 firmware, permissions or connection phase.
 
 **Current example.** The Camera screen exposes one primary action. Crux chooses
-Register Camera, Start Receiving or Stop and supplies its label, icon role,
+Pause or Resume and supplies its label, icon role,
 availability and event. SwiftUI and Compose render the supplied action.
 While stopping, Crux disables it and rejects a stale tap. The same action
 can also appear in a Mac menu without a second implementation.
@@ -314,8 +316,8 @@ platforms given the same capabilities. Layout may differ.
 
 - Add a settings row using an existing control and effect. Both shells
   render it and dispatch its action with no handwritten platform changes.
-- Register successfully and authorize photo access. Start exactly one
-  receiver. Stop while authorization is pending, then grant it. Stay stopped.
+- On first launch, authorize photo access. Start exactly one receiver.
+  Pause while authorization is pending, then grant it. Stay paused.
 - In Review, verify that a background import updates the history
   and saved indicators without navigating away. A zero-photo completion
   preserves selection. A failed publication must never produce a saved receipt.
