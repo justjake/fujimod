@@ -80,13 +80,7 @@ impl Trial {
     }
 }
 
-/// Imports every photo the camera offers, connecting once the bridge listens,
-/// and waits for the camera to close the connection.
-fn import(
-    port: u16,
-    trial: Trial,
-    expected_name: String,
-) -> Result<Vec<(String, Vec<u8>)>, String> {
+fn connection(port: u16) -> Result<(TcpStream, Client), String> {
     let started = Instant::now();
     let stream = loop {
         match TcpStream::connect(("127.0.0.1", port)) {
@@ -101,54 +95,20 @@ fn import(
         name: "FUJIMOD".into(),
         guid: *b"fujimod-pc-save-",
     };
+    Ok((stream, client))
+}
+
+/// Imports every photo the camera offers, connecting once the bridge listens,
+/// and waits for the camera to close the connection.
+fn import(
+    port: u16,
+    already_saved: bool,
+    expected_name: String,
+) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let (stream, client) = connection(port)?;
     let watcher = stream.try_clone().unwrap();
     let photos = futures_lite::future::block_on(async {
-        let (mut session, camera) = connect(AssertAsync::new(stream), &client).await?;
-        if trial.probes_remote() {
-            use fujimod_fuji_wireless::{
-                begin_import, download, events, finish, gallery::Profile, object_info, progress,
-                remote,
-            };
-            if trial == Trial::BeforeAcceptance {
-                let mut offered = false;
-                for _ in 0..100 {
-                    let changes = events(&mut session).await?;
-                    if changes.contains(&(fujimod_fuji_wireless::CAMERA_STATE, 3)) {
-                        offered = true;
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-                assert!(offered);
-            } else {
-                assert_eq!(begin_import(&mut session).await?, 1);
-            }
-            watcher
-                .set_read_timeout(Some(Duration::from_secs(12)))
-                .unwrap();
-            let first = session.next_transaction();
-            eprintln!("{trial:?}: requesting remote");
-            let result = if trial != Trial::Gallery {
-                remote::start_legacy(&mut session).await
-            } else {
-                remote::start(&mut session, Profile::LegacyRemote).await
-            };
-            eprintln!(
-                "{trial:?}: {} transactions, result {result:?}",
-                session.next_transaction() - first
-            );
-            match result {
-                Ok(capture) => remote::stop(&mut session, &capture).await?,
-                Err(error) => return Err(error),
-            }
-            eprintln!("{trial:?}: events: {:x?}", events(&mut session).await?);
-            let info = object_info(&mut session, 1).await?;
-            let bytes = download(&mut session, 1, &info).await?;
-            progress(&mut session, 1, 1).await?;
-            finish(session).await?;
-            return Ok(vec![(info.filename, bytes)]);
-        }
-        let already_saved = trial == Trial::Saved;
+        let (session, camera) = connect(AssertAsync::new(stream), &client).await?;
         let mut inbox = Inbox {
             expected_name,
             already_saved,
@@ -184,6 +144,92 @@ fn the_x70_completes_when_the_pc_already_has_every_photo() {
 #[test]
 fn the_x100t_sends_a_photo_to_the_registered_pc() {
     run_import("x100t", "1.11", "x100t-111", Trial::Import);
+}
+
+/// Exercise the SDK's low-level sequences directly. The high-level client
+/// correctly refuses state 3 before attempting remote negotiation.
+fn check_remote_entry(camera: &mut Camera, port: u16, trial: Trial) {
+    use fujimod_fuji_wireless::{CAMERA_STATE, begin_import, events, gallery::Profile, remote};
+    let (ready, started) = mpsc::channel();
+    let peer = std::thread::spawn(move || {
+        let (stream, client) = connection(port).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(60)))
+            .unwrap();
+        let control = stream.try_clone().unwrap();
+        futures_lite::future::block_on(async {
+            let (mut session, _) = connect(AssertAsync::new(stream), &client).await.unwrap();
+            if trial == Trial::BeforeAcceptance {
+                let mut offered = false;
+                for _ in 0..100 {
+                    if events(&mut session)
+                        .await
+                        .unwrap()
+                        .contains(&(CAMERA_STATE, 3))
+                    {
+                        offered = true;
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                assert!(offered, "no PC Auto Save offer");
+            } else {
+                assert_eq!(begin_import(&mut session).await.unwrap(), 1);
+            }
+            let first = session.next_transaction();
+            ready.send(control).unwrap();
+            let result = if trial == Trial::Gallery {
+                remote::start(&mut session, Profile::LegacyRemote).await
+            } else {
+                remote::start_legacy(&mut session).await
+            };
+            (session.next_transaction() - first, result)
+        })
+    });
+    let control = loop {
+        match started.try_recv() {
+            Ok(socket) => break socket,
+            Err(mpsc::TryRecvError::Disconnected) => panic!("peer failed before remote entry"),
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
+        assert!(camera.session.board.now() < 400 * camera.ticks_per_second);
+        camera.run_for(0.25).unwrap();
+    };
+
+    // Observe after a fixed interval. No emulator input depends on firmware memory.
+    camera.run_for(5.0).unwrap();
+    let pending = !peer.is_finished();
+    control.shutdown(std::net::Shutdown::Both).unwrap();
+    let (transactions, result) = peer.join().unwrap();
+    assert!(pending && result.is_err(), "{trial:?}: {result:?}");
+    assert_eq!(transactions, if trial == Trial::Gallery { 7 } else { 4 });
+    assert_eq!(network(camera)["associated"], true);
+
+    // Stock X70 1.10 overlay 4b. The PC Auto Save setter stores DF01
+    // (0x01e68590) without requesting a mode transition. The handler for
+    // 902B returns without replying when operations[0x90/4] is null
+    // (0x01e5ded4..0x01e5dedc). A socket timeout alone proves neither.
+    let word = |a| u32::from_le_bytes(camera.read_memory(a, 4).unwrap().try_into().unwrap());
+    let discovery = 0x0190_67e0;
+    let ptp = 0x0190_378c;
+    assert_eq!(word(discovery + 0xd8), 0, "active operation");
+    assert_eq!(
+        word(discovery + 0xdc),
+        0x01eb_4e84,
+        "PC Auto Save lifecycle"
+    );
+    assert_eq!(word(ptp), 0x01eb_4ea8, "PC Auto Save handlers");
+    assert_eq!(word(0x01eb_4ea8 + 0x90), 0, "descriptor callback");
+    assert_eq!(
+        word(ptp + 0x18) & 0xffff,
+        u32::from(remote::GET_PROPERTY_DESCRIPTORS)
+    );
+    assert_eq!(word(0x0190_47d8) >> 16, 5, "requested client mode");
+    assert_eq!(
+        word(0x0190_4f60) & 0xffff,
+        if trial == Trial::Gallery { 6 } else { 3 },
+        "reported camera mode"
+    );
 }
 
 #[test]
@@ -393,33 +439,17 @@ fn run_import(body: &str, version: &str, firmware: &str, trial: Trial) {
     press(camera, "menu_ok_button", 15_000);
     press(camera, "menu_ok_button", 2000);
 
+    if trial.probes_remote() {
+        check_remote_entry(camera, port, trial);
+        std::fs::remove_dir_all(&directory).unwrap();
+        return;
+    }
+
     let (sender, received) = mpsc::channel();
     let expected_name = body.to_ascii_uppercase();
-    std::thread::spawn(move || sender.send(import(port, trial, expected_name)));
-    let mut last = None;
+    let already_saved = trial == Trial::Saved;
+    std::thread::spawn(move || sender.send(import(port, already_saved, expected_name)));
     let photos = loop {
-        if trial.probes_remote() {
-            let word =
-                |a| u32::from_le_bytes(camera.read_memory(a, 4).unwrap().try_into().unwrap());
-            let state = [
-                word(0x19068b8),
-                word(0x19068bc),
-                word(0x190378c),
-                word(0x1904f60) & 0xffff,
-                word(0x19047d8) >> 16,
-                word(0x19390cc) & 0xffff,
-                word(0x19037a4) & 0xffff,
-                word(0x19037a8),
-                word(0x19037b4),
-            ];
-            if last != Some(state) {
-                eprintln!(
-                    "{trial:?}: operation, lifecycle, handlers, camera, client, network step, operation code, transaction, parameter = {state:x?}, associated={}",
-                    network(camera)["associated"]
-                );
-                last = Some(state);
-            }
-        }
         if let Ok(result) = received.try_recv() {
             break result.unwrap();
         }
@@ -429,7 +459,7 @@ fn run_import(body: &str, version: &str, firmware: &str, trial: Trial) {
         );
         camera.run_for(0.25).unwrap();
     };
-    if trial == Trial::Saved {
+    if already_saved {
         assert!(photos.is_empty());
     } else {
         assert_eq!(photos, [("DSCF0001.JPG".to_string(), photo())]);
