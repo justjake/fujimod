@@ -45,7 +45,7 @@ private struct RatingFilter: Equatable {
 
 extension ImageRow {
   fileprivate var reviewURL: URL {
-    preview ? Library.folder.appending(path: key + ".preview") : Library.thumbnail(key)
+    preview.map { URL(fileURLWithPath: $0) } ?? Library.thumbnail(key)
   }
   fileprivate var name: String { (filename as NSString).deletingPathExtension }
   fileprivate var date: Date? { Capture.date(captureDate) }
@@ -265,72 +265,69 @@ struct CameraReview: View {
         VStack(alignment: .leading, spacing: 6) {
           Text("Checking \(completed) of \(view.galleryCount)").font(.subheadline.monospacedDigit())
           ProgressView(value: Double(completed), total: Double(max(1, view.galleryCount)))
-        }.padding(.horizontal, 12).frame(minHeight: 46)
+        }.padding().background(.regularMaterial, in: .capsule)
       } else {
-        Button {
+        Button("Select All") {
           selecting = true
           send(
             .selectAll(
               saved: filter == .all ? nil : filter == .saved, minimum: ratings.lowerBound,
               maximum: ratings.upperBound))
-        } label: {
-          Text("Select All").font(.body.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
-            .frame(maxWidth: .infinity, minHeight: 46).contentShape(Rectangle())
         }
         .accessibilityValue(selecting ? "\(view.selected) selected" : "")
         .disabled(view.galleryLoading)
-        Button {
+        .frame(maxWidth: .infinity, alignment: .leading)
+
+        Button(view.importCount > 0 ? "Import \(view.importCount)" : "Import") {
           selecting = false
           send(.download)
-        } label: {
-          Label(
-            view.importCount > 0 ? "Import \(view.importCount)" : "Import",
-            systemImage: "square.and.arrow.down"
-          )
-          .font(.headline).lineLimit(1).minimumScaleFactor(0.7)
-          .frame(maxWidth: .infinity, minHeight: 46)
-          .foregroundStyle(view.importCount > 0 ? Color.black : .white.opacity(0.55))
-          .background(view.importCount > 0 ? Color.white : .white.opacity(0.12), in: Capsule())
         }
         .disabled(view.importCount == 0)
-        Button {
+
+        Button("Delete from camera", systemImage: "trash") {
           showingDeleteUnavailable = true
-        } label: {
-          Image(systemName: "trash").font(.title3)
-            .foregroundStyle(Color.secondary)
-            .frame(width: 46, height: 46).contentShape(Circle())
         }
-        .accessibilityLabel("Delete from camera")
+        .labelStyle(.iconOnly)
+        .buttonBorderShape(.circle)
         .accessibilityHint("Camera deletion unavailable")
         .disabled(view.selected == 0)
+        .frame(maxWidth: .infinity, alignment: .trailing)
       }
     }
-    .padding(8).buttonStyle(.plain).frame(maxWidth: 560).reviewGlass()
+    .lineLimit(1).minimumScaleFactor(0.75).frame(maxWidth: 560).reviewActions()
   }
 }
 
 extension View {
-  @ViewBuilder fileprivate func reviewGlass() -> some View {
+  @ViewBuilder fileprivate func reviewActions() -> some View {
     if #available(iOS 26, macOS 26, *) {
-      glassEffect(.regular, in: .rect(cornerRadius: 26))
+      buttonStyle(.glass).controlSize(.large)
     } else {
-      background(.regularMaterial, in: .rect(cornerRadius: 26))
+      buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
     }
   }
 }
 
 private struct CameraImage: View {
+  @EnvironmentObject private var session: Session
   let row: ImageRow
   var fit = false
   var body: some View {
     let url = row.reviewURL
     Rectangle().fill(.white.opacity(0.08))
       .overlay {
-        AsyncImage(url: url) { image in
-          image.resizable().aspectRatio(contentMode: fit ? .fit : .fill)
-        } placeholder: {
-          Image(systemName: "photo").foregroundStyle(.secondary)
-        }
+        AsyncImage(url: url) { phase in
+          if let image = phase.image {
+            image.resizable().aspectRatio(contentMode: fit ? .fit : .fill)
+          } else {
+            Image(systemName: "photo").foregroundStyle(.secondary)
+              .task(id: phase.error != nil) {
+                if phase.error != nil, row.preview != nil {
+                  session.connect(.browse(.restorePreview(handle: row.handle, key: row.key)))
+                }
+              }
+          }
+        }.id(row.revision)
       }.clipped()
   }
 }
@@ -442,9 +439,7 @@ private struct CameraFrame: View {
             row.saved ? "Saved" : "Import",
             systemImage: row.saved ? "checkmark" : "square.and.arrow.down"
           )
-          .font(.headline).frame(maxWidth: 330, minHeight: 54)
-          .foregroundStyle(.black).background(.white, in: Capsule())
-        }.buttonStyle(.plain).disabled(row.saved).padding(.bottom, 10)
+        }.reviewActions().disabled(row.saved).padding(.bottom, 10)
       }
       .background(.black)
       .navigationTitle(row.name)
