@@ -69,6 +69,7 @@ impl Destination for Inbox {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Trial {
     Import,
+    Location,
     Saved,
     Direct,
     Gallery,
@@ -141,6 +142,35 @@ fn import(
         Ok(0) => Ok(photos),
         other => Err(format!("the camera left the connection open: {other:?}")),
     }
+}
+
+/// Exercise the stock import session, without negotiating Camera Remote.
+/// A successful transaction is weaker evidence than GPS in a later JPEG.
+fn location_import(port: u16) -> Result<Vec<(String, Vec<u8>)>, String> {
+    use fujimod_fuji_wireless::{
+        begin_import, download, finish, gallery::Profile, geotag, object_info, progress,
+    };
+    let (stream, client) = connection(port)?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    futures_lite::future::block_on(async {
+        let (mut session, _) = connect(AssertAsync::new(stream), &client).await?;
+        assert_eq!(begin_import(&mut session).await?, 1);
+        let fix = geotag::LegacyLocation::from_degrees(-45.5, 90.25, "2026:12:17 01:02:03.004")?;
+        geotag::write(&mut session, Profile::Legacy, &fix).await?;
+        let info = object_info(&mut session, 1).await?;
+        let bytes = download(&mut session, 1, &info).await?;
+        progress(&mut session, 1, 1).await?;
+        finish(session).await?;
+        Ok(vec![(info.filename, bytes)])
+    })
+    .map_err(|error: fujimod_fuji_wireless::Error| error.to_string())
+}
+
+#[test]
+fn the_x70_accepts_location_during_pc_auto_save() {
+    run_import("x70", "1.10", "x70-110", Trial::Location);
 }
 
 #[test]
@@ -642,7 +672,13 @@ fn run_import(body: &str, version: &str, firmware: &str, trial: Trial) {
     let (sender, received) = mpsc::channel();
     let expected_name = body.to_ascii_uppercase();
     let already_saved = trial == Trial::Saved;
-    std::thread::spawn(move || sender.send(import(port, already_saved, expected_name)));
+    std::thread::spawn(move || {
+        sender.send(if trial == Trial::Location {
+            location_import(port)
+        } else {
+            import(port, already_saved, expected_name)
+        })
+    });
     let photos = loop {
         if let Ok(result) = received.try_recv() {
             break result.unwrap();
