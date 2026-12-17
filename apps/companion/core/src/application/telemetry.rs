@@ -80,7 +80,7 @@ impl Screen {
             ("recovery".into(), c.recovery.len() as i64),
             ("gallery".into(), c.gallery.len() as i64),
             ("selected".into(), i64::from(c.selected)),
-            ("choosing".into(), i64::from(c.choose)),
+            ("choosing".into(), i64::from(c.reviewing)),
             ("ticking".into(), i64::from(self.ticking)),
             ("settingsDepth".into(), self.settings_path.len() as i64),
         ]);
@@ -179,7 +179,6 @@ impl Connect {
 impl GalleryAction {
     fn diagnostic_name(&self) -> &'static str {
         match self {
-            Self::Choose { .. } => "GalleryAction.choose",
             Self::Toggle { .. } => "GalleryAction.toggle",
             Self::Next => "GalleryAction.next",
             Self::Previous => "GalleryAction.previous",
@@ -279,7 +278,7 @@ mod tests {
         view.inspector.key = Some("private filename".into());
         view.history = Some(0);
         view.connection.selected = 3;
-        view.connection.choose = true;
+        view.connection.reviewing = true;
         view.connection.issue = Some("private message".into());
         let values = view.diagnostics();
         assert_eq!(values["settingsDepth"], 2);

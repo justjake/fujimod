@@ -51,10 +51,9 @@ extern "C" fn callback(
             return true;
         }
         if phase == "registered" && status.camera == "FUJIFILM-X70-TEST" {
-            if status.choose {
-                return true;
-            }
-            action(Action::Choose { enabled: true });
+            unsafe { &*sink.app }
+                .transfers
+                .review(Some(status.camera.clone()));
         }
         if let Some(g) = &status.gallery {
             if !g.loading && !g.done {
@@ -70,6 +69,8 @@ extern "C" fn callback(
             return true;
         }
         if phase == "complete" {
+            // Return to automatic import for the repeat offer.
+            unsafe { &*sink.app }.transfers.review(None);
             sink.completed += 1;
             if sink.completed == 2 {
                 unsafe { fm_receiver_stop(&*sink.token) }

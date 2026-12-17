@@ -25,7 +25,6 @@ pub(super) type Actions = mpsc::Receiver<Action>;
 #[derive(Debug, Clone, Serialize, Deserialize, facet::Facet)]
 #[repr(C)]
 pub enum GalleryAction {
-    Choose { enabled: bool },
     Toggle { handle: u32 },
     Next,
     Previous,
@@ -63,21 +62,12 @@ pub(super) fn update(view: &mut View, event: Event) {
     match event {
         Event::Open(count) => {
             view.phase = Phase::Browsing;
-            view.choose = false;
             view.gallery = Some(Gallery {
                 count,
                 pages: count.div_ceil(PAGE),
                 loading: true,
                 ..Default::default()
             });
-        }
-        Event::Input(Action::Choose { enabled })
-            if matches!(
-                view.phase,
-                Phase::Listening | Phase::Registered | Phase::Complete
-            ) =>
-        {
-            view.choose = enabled;
         }
         event => {
             let Some(g) = view.gallery.as_mut() else {
@@ -118,14 +108,6 @@ impl Gallery {
 fn dispatch(shell: &Shell<'_>, event: Event) {
     shell.event(AppEvent::Browse(event))
 }
-pub(super) fn waiting(shell: &Shell<'_>, actions: &Actions) {
-    for action in actions.try_iter() {
-        if matches!(action, Action::Choose { .. }) {
-            dispatch(shell, Event::Input(action))
-        }
-    }
-}
-
 struct Previews(Vec<PathBuf>);
 impl Drop for Previews {
     fn drop(&mut self) {
@@ -149,12 +131,17 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
     if count > 1_000_000 {
         return Err(Error::Protocol("Camera photo count out of range".into()));
     }
+    // Drop input sent while the preceding gallery was closing.
+    for _ in actions.try_iter() {}
     dispatch(shell, Event::Open(count));
     let mut last_input = Instant::now();
     let mut previews = Previews(Vec::new());
     loop {
         if shell.stopped() {
             return Err(Error::Canceled);
+        }
+        if !shell.core.reviewing(camera) {
+            return Ok(BTreeMap::new());
         }
         let g = shell
             .core
@@ -333,6 +320,5 @@ mod tests {
         assert_eq!(chosen.selected.len(), 2);
         core.observe(AppEvent::Finished(Progress::default()));
         assert!(core.receiver().gallery.is_none());
-        assert!(!core.receiver().choose);
     }
 }
