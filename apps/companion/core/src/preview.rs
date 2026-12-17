@@ -232,14 +232,17 @@ impl Album {
             }
             _ if self.open.is_some() => {}
             Filter(name) => {
-                if let Some(index) = FILTERS.iter().position(|f| *f == name) {
+                if let Some(index) = FILTERS.iter().position(|f| *f == name)
+                    && self.filter != index
+                {
+                    self.set_selecting(self.selecting);
                     self.filter = index;
                 }
             }
             Select => self.set_selecting(!self.selecting),
             SelectVisible if self.selecting => {
                 for shot in self.days.iter_mut().flatten() {
-                    shot.selected |= Self::visible(self.filter, shot);
+                    shot.selected = Self::visible(self.filter, shot);
                 }
             }
             Tap(id) => {
@@ -384,33 +387,33 @@ mod tests {
     use PhotoInput::*;
 
     #[test]
-    fn select_all_adds_only_matches_and_trash_keeps_protection_and_dates() {
+    fn select_all_uses_only_matches_and_trash_keeps_protection_and_dates() {
         let mut album = Album::sample(0);
         album.update(Select);
         assert!(album.view("X70").trash_confirmation.is_none());
         album.update(Tap(428));
         album.update(Filter("Saved".into()));
         album.update(SelectVisible);
-        album.update(Filter("All".into()));
         let view = album.view("X70");
-        assert_eq!(view.selection_title, "Done (7)");
-        assert_eq!(view.import_title, "Import 1");
+        assert_eq!(view.selection_title, "Done (6)");
+        assert!(!view.can_import);
         assert_eq!(
             view.trash_confirmation.as_deref(),
-            Some("Delete 7 sample photos?")
+            Some("Delete 6 sample photos?")
         );
         album.update(Trash);
+        album.update(Filter("All".into()));
         let view = album.view("X70");
         assert!(!view.selecting);
-        assert_eq!(view.days[0].shots.len(), 1);
-        assert_eq!(view.days[0].shots[0].id, 426);
+        assert_eq!(view.days[0].shots.len(), 2);
+        assert_eq!(view.days[0].shots[1].id, 426);
         assert_eq!(view.days[1].date, "Yesterday");
         assert_eq!(view.days[1].shots[0].id, 424);
         album.update(Select);
         album.update(SelectVisible);
         assert_eq!(
             album.view("X70").trash_confirmation.as_deref(),
-            Some("Delete 4 sample photos?")
+            Some("Delete 5 sample photos?")
         );
         album.update(Trash);
         album.update(Select);
@@ -448,7 +451,6 @@ mod tests {
         album.update(Select);
         album.update(Tap(428));
         album.update(Tap(419));
-        album.update(Filter("All".into()));
         assert_eq!(album.view("X70").import_title, "Import 2");
         album.update(Download);
         album.update(Pause);

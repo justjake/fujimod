@@ -87,14 +87,12 @@ pub(super) struct Item {
 pub(crate) struct Selection {
     photo: Photo,
     pub saved: bool,
-    pub protected: bool,
 }
 impl From<&Item> for Selection {
     fn from(i: &Item) -> Self {
         Self {
             photo: i.photo.clone(),
             saved: i.saved,
-            protected: i.protected,
         }
     }
 }
@@ -397,7 +395,6 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
                         let photo = Photo::from(&info);
                         Selection {
                             saved: inbox.review_receipt(camera, &photo).is_some(),
-                            protected: info.protection != 0,
                             photo,
                         }
                     };

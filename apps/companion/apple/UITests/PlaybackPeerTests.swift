@@ -27,7 +27,7 @@
       if !photo.isHittable { app.swipeUp() }
       let all = app.buttons["Select All"]
       XCTAssertTrue(all.wait(for: \.isEnabled, toEqual: true, timeout: 40))
-      let twoPages = app.staticTexts["Page 1 of 2"].exists
+      XCTAssertTrue(app.staticTexts["Page 1 of 2"].exists)
       capture("RemoteReview")
       photo.tap()
       let stars = app.buttons["4 stars"]
@@ -39,7 +39,7 @@
       capture("RemoteFrame")
       app.navigationBars.buttons.element(boundBy: 0).tap()
       all.tap()
-      let total = twoPages ? 26 : 2
+      let total = 26
       XCTAssertTrue(app.buttons["Import \(total)"].waitForExistence(timeout: 15))
       Thread.sleep(forTimeInterval: 0.5)
       capture("RemoteAll")
