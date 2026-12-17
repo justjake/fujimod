@@ -88,6 +88,10 @@ struct PhoneWiFi: Equatable {
   @Published private(set) var detected: String?
   private(set) var detectedAt: Date?
   var verified: Bool { detected != nil }
+  var verifiedAddress: UInt32? {
+    guard verified, let address = wifi?.address, let ip = IPv4Address(address) else { return nil }
+    return ip.rawValue.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+  }
   private var retryAfter: ContinuousClock.Instant?
   private var forgotten = false
   private let probe: (UInt32) async -> (Bool, String)

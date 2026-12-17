@@ -180,7 +180,10 @@ impl Connect {
             Self::Expired(_) => "Connect.expired",
             Self::RestorePeer(_) => "Connect.restorePeer",
             Self::EditAddress(_) => "Connect.editAddress",
-            Self::RestoreAddress(_) | Self::Route(_) | Self::ConfirmImports(_) => return None,
+            Self::RestoreAddress(_)
+            | Self::Route(_)
+            | Self::ConfirmImports(_)
+            | Self::RemoteWifi(_) => return None,
         })
     }
 }

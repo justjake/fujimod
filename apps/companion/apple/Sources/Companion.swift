@@ -32,6 +32,7 @@ struct Root: View {
         if scenePhase == .active { network.start() } else { network.stop() }
       }
       .onChange(of: session.view.connection.camera) { network.reset() }
+      .onChange(of: network.verifiedAddress) { session.connect(.remoteWifi(network.verifiedAddress)) }
       .task(id: network.wifi) {
         guard let wifi = network.wifi else { return }
         while !Task.isCancelled && network.wifi == wifi {
