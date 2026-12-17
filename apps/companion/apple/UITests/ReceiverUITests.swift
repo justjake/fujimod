@@ -8,6 +8,20 @@ import XCTest
     add(attachment)
   }
 
+  func testOpenWiFiSettings() {
+    let app = XCUIApplication()
+    app.launchArguments = ["-receive", "NO", "-RemoteDiagnostics", "NO", "-camera", "X70"]
+    app.launch()
+    let wifi = app.buttons["Open Wi-Fi Settings"]
+    XCTAssertTrue(wifi.waitForExistence(timeout: 10))
+    if !wifi.isHittable { app.swipeUp() }
+    wifi.tap()
+    let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+    XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 10))
+    XCTAssertTrue(settings.navigationBars.firstMatch.waitForExistence(timeout: 10))
+    capture("WiFiSettings")
+  }
+
   func testGeolocation() {
     let app = XCUIApplication()
     app.launchArguments = ["-receive", "NO", "-RemoteDiagnostics", "NO", "-camera", "X70"]

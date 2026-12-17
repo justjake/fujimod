@@ -3,31 +3,33 @@ import XCTest
 @testable import FujiMod
 
 @MainActor final class CameraNetworkTests: XCTestCase {
-  func testHotspotStopsAtFirstAcceptedLinkOrFallsBackToAppSettings() async {
-    let links = [
+  func testHotspotSettingsLinks() async {
+    await checkSettingsLinks(.hotspot, [
       "settings-navigation://com.apple.Settings.PersonalHotspot",
       "prefs:root=INTERNET_TETHERING",
       "App-Prefs:root=INTERNET_TETHERING",
-      UIApplication.openSettingsURLString,
-    ]
-    for accepted in links + ["none"] {
-      var attempts = [String]()
-      await NetworkSettings.hotspot.open { url in
-        attempts.append(url.absoluteString)
-        return url.absoluteString == accepted
-      }
-      let count = links.firstIndex(of: accepted).map { $0 + 1 } ?? links.count
-      XCTAssertEqual(attempts, Array(links.prefix(count)))
-    }
+    ])
   }
 
-  func testWiFiSkipsHotspotLinks() async {
-    var attempts = [String]()
-    await NetworkSettings.wifi.open { url in
-      attempts.append(url.absoluteString)
-      return false
+  func testWiFiSettingsLinks() async {
+    await checkSettingsLinks(.wifi, [
+      "settings-navigation://com.apple.Settings.WiFi",
+      "prefs:root=WIFI",
+      "App-Prefs:root=WIFI",
+    ])
+  }
+
+  private func checkSettingsLinks(_ destination: NetworkSettings, _ expected: [String]) async {
+    let links = expected + [UIApplication.openSettingsURLString]
+    // Include the case where iOS rejects every URL.
+    for acceptedIndex in 0...links.count {
+      var attempts = [String]()
+      await destination.open { url in
+        attempts.append(url.absoluteString)
+        return attempts.count == acceptedIndex + 1
+      }
+      XCTAssertEqual(attempts, Array(links.prefix(acceptedIndex + 1)))
     }
-    XCTAssertEqual(attempts, ["App-Prefs:root=WIFI", UIApplication.openSettingsURLString])
   }
 
   func testNetworkTypeRequiresEvidence() {

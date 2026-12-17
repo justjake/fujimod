@@ -149,13 +149,17 @@ Guide manual hotspot setup when the OS requires it. Never put credentials
 in logs, shareable recipe codes or history. Pairing needs a separate scanner
 protocol. A stock registration alone cannot authorize Fujimod writes.
 
+**iPhone network settings** — Open Wi-Fi Settings and Open Personal Hotspot
+Settings on Camera try `settings-navigation`, `prefs`, then `App-Prefs` until
+iOS accepts a URL. If iOS rejects all three, open Fujimod’s settings. On an
+iPhone, the first two schemes reached both panes from Shortcuts. An app can
+get a different result, including the main Settings screen or Apps.
+
 **iPhone Live Activities** — Listen on foreground launch unless paused. The first
 camera HELLO alerts once while the user is in Settings. Tapping Check Personal Hotspot
 on the Lock Screen or Dynamic Island uses the same Settings links as Open
-Personal Hotspot Settings on Camera. Try `settings-navigation`, `prefs`, then
-`App-Prefs` until iOS accepts a URL. iOS can open Settings or Apps without
-reaching Personal Hotspot. If it rejects all three, open Fujimod’s settings.
-All other states open Camera. Track each camera in its own activity.
+Personal Hotspot Settings on Camera. All other states open Camera.
+Track each camera in its own activity.
 Pause and Resume apply to both paired delivery and PC AUTO SAVE.
 Keep the model and status together on the left and the cropped camera drawing
 on the right. During imports, replace the drawing with Photo and Queue meters.
