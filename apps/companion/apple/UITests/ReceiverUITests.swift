@@ -48,6 +48,38 @@ import XCTest
     XCTAssertTrue(accuracy.waitForNonExistence(timeout: 4))
   }
 
+  func testNetworkAndCameraName() {
+    let app = XCUIApplication()
+    app.launchArguments = ["-LiveTestPeer", "YES", "-receive", "NO", "-RemoteDiagnostics", "NO",
+                           "-camera", "FUJIFILM-X70-AB12"]
+    app.launch()
+    let edit = app.buttons["Edit Camera Name"]
+    XCTAssertTrue(edit.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Open Wi-Fi Settings"].exists)
+    XCTAssertTrue(app.buttons["Open Personal Hotspot Settings"].exists)
+    edit.tap()
+    let field = app.alerts.textFields.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 4))
+    capture("Rename")
+    field.tap()
+    field.typeText(XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue
+                   + XCUIKeyboardKey.delete.rawValue + "Pocket")
+    app.alerts.buttons["Save"].tap()
+    XCTAssertTrue(app.staticTexts["Pocket"].waitForExistence(timeout: 4))
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Pocket"].waitForExistence(timeout: 10))
+    capture("Renamed")
+    edit.tap()
+    app.alerts.buttons["Use Default Name"].tap()
+    XCTAssertTrue(app.staticTexts["X70"].waitForExistence(timeout: 4))
+    let check = app.buttons["Check Camera Connection"]
+    for _ in 0..<3 where !check.isHittable { app.swipeUp() }
+    XCTAssertTrue(check.isHittable)
+    XCTAssertFalse(app.buttons["Scan QR Code"].exists)
+    capture("Remote")
+  }
+
   func testOneCameraWithBothConnections() {
     let app = XCUIApplication()
     app.launchArguments = ["-LiveTestPeer", "YES", "-receive", "NO", "-RemoteDiagnostics", "NO",
