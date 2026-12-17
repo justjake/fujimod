@@ -247,16 +247,16 @@
         ]
       },
       "flash_calibration": {
-        "basis": "Borrowed discovery input from xt20-discovery, not measured on an X-T2. X-T20 basis: Synthetic, not camera values. Segment 5 copies the factory calibration blocks at flash 0x3320000 and 0x3340000 to RAM 0x2e08000 and 0x2e28000. The store reader 0xcd7488 reaches them as offsets 0x1a0000 and 0x1c0000 from the store base 0x2c68000 (pointer 0xffb164). Past the installed update the flash reads erased, and erased values stop still development.",
+        "basis": "Synthetic, not camera values. X-T2 4.41 uses the X-T20's calibration layout: segment 5 copies the factory calibration blocks at flash 0x3320000 and 0x3340000 to RAM 0x2e08000 and 0x2e28000, and the store reader 0xce323c reaches them as offsets 0x1a0000 and 0x1c0000 from the store base 0x2c68000 (pointer 0x1025344, set at 0xce3984; offset translation 0xce31b8). The record offsets inside the blocks differ from the X-T20's where the records say so. X-T20 basis: Synthetic, not camera values. Segment 5 copies the factory calibration blocks at flash 0x3320000 and 0x3340000 to RAM 0x2e08000 and 0x2e28000. The store reader 0xcd7488 reaches them as offsets 0x1a0000 and 0x1c0000 from the store base 0x2c68000 (pointer 0xffb164). Past the installed update the flash reads erased, and erased values stop still development.",
         "records": [
           {
-            "basis": "Borrowed discovery input from xt20-discovery, not measured on an X-T2. X-T20 basis: Lens correction enables, all clear. 0x160c730 enables the resizer's correction table from bit n of store offset 0x1a3a4c. With erased bits the first resizer job takes erased coefficients, its set-up 0xc6cccc refuses them (-30), and the main picture at 0x80000000 is never written.",
+            "basis": "Lens correction enables, all clear, as the X-T20 discovery declares them. X-T2 4.41 reads the same store offset 0x1a3a4c (0x1679be8; the twin of the X-T20 reader 0x160c6e8 is 0x1679ae0). X-T20 basis: Lens correction enables, all clear. 0x160c730 enables the resizer's correction table from bit n of store offset 0x1a3a4c. With erased bits the first resizer job takes erased coefficients, its set-up 0xc6cccc refuses them (-30), and the main picture at 0x80000000 is never written.",
             "flash": 53623372,
             "data": "00000000"
           },
           {
-            "basis": "Borrowed discovery input from xt20-discovery, not measured on an X-T2. X-T20 basis: Development tone curve: 28 u16 values rising evenly from 0x800 to 0xfc0. 0x160cd28 copies them from store offset 0x1cc000 into the parameters that 0x1563e4c programs at 0xfffa9048..0xfffa9088. Erased values make it fail (-30), and recfReccProcess then skips development.",
-            "flash": 53788672,
+            "basis": "Synthetic, not camera values: the xt20-discovery development tone curve, 28 u16 values rising evenly from 0x800 to 0xfc0, placed where X-T2 4.41 reads it. Measured in the emulator: the u16 store reader 0xce35f4 reads it 28 times per still at store offsets 0x1d4a00..0x1d4a37 (the X-T20 reads 0x1cc000), which segment 5 copies from flash 0x3354a00 (block 0x3340000 to RAM 0x2e28000; store base 0x2c68000, pointer 0x1025344). With erased values the still programs 0x3fff3fff into 0xfffa9050..0xfffa9084, never starts the developer 0xfff98000, and the main picture at 0x80000000 is never written; with this curve the still develops.",
+            "flash": 55921152,
             "data": "000849089208dc0825096f09b809020a4b0a950ade0a280b710bbb0b040c4e0c970ce10c2a0d740dbd0d070e500e9a0ee30e2d0f760fc00f"
           }
         ]
