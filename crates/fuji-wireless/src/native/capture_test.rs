@@ -132,7 +132,7 @@ fn location_uses_one_command_connection_and_closes_after_one_write() {
             let mut link = open_at(
                 addr,
                 Some(LOCAL),
-                "FujiMod",
+                "Fujimod",
                 Purpose::Geotag,
                 TIME,
                 pending(),

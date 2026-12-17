@@ -168,7 +168,7 @@ fn studio_collection_filters_and_remixes_keep_the_source_intact() {
     let remix = library.view().detail.unwrap();
     assert_eq!(remix.title, "Golden Hour");
     assert_eq!(remix.edit.as_deref(), Some("Edit"));
-    assert!(remix.credit.contains("FujiMod"));
+    assert!(remix.credit.contains("Fujimod"));
     assert!(remix.credit.contains("Remixed by Me"));
     library.send(Close);
     library.send(Filter { id: "Mine".into() });

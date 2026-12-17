@@ -1,4 +1,4 @@
-# FujiMod Companion
+# Fujimod Companion
 
 **The target experience** — Pair an X70 once, put the phone in your pocket
 and keep shooting. New photos appear in the system photo library. When you
@@ -21,7 +21,7 @@ The first targets are X70 1.10 and X100T 1.11.
 | Android     | [Compose Design Studio and arm64 library](README.md#android-library)                                                                              | Add native camera and MediaStore adapters                                               |
 | Shared core | Crux 0.17 owns the [app model](#crux-application-architecture), screen state, receiver policy and platform commands.                              | Exercise editing and photo selection through both native bindings                       |
 | Transfers   | Stock PC AUTO SAVE registration, automatic or selective import, X70 QR pairing and authenticated plaintext delivery, local receipts, optional location matching | Verify both bodies, including zero new photos. Prove uninterrupted shooting separately. |
-| FujiMod     | Recipe QR, camera control and transfer building blocks exist in the [SDK](../../SDK.md)                                                           | Establish which operations each body and connection can actually perform                |
+| Fujimod     | Recipe QR, camera control and transfer building blocks exist in the [SDK](../../SDK.md)                                                           | Establish which operations each body and connection can actually perform                |
 
 ## Four destinations
 
@@ -35,9 +35,9 @@ connected cameras can continue transferring.
 - **Review** opens the selected camera's gallery. Import History is a
   separate view of batches across cameras.
 - **Settings** shows C1–C7 directly, with Library, Packs, camera settings,
-  FujiMod configuration, backup and restore.
+  Fujimod configuration, backup and restore.
 
-On stock bodies, disable FujiMod-only actions and offer a route to
+On stock bodies, disable Fujimod-only actions and offer a route to
 installation. Distinguish a missing feature from a disconnected camera
 or a denied permission.
 
@@ -140,14 +140,14 @@ ownership, who opens a socket and who initiates an import are separate choices.
 | Path                           | User experience                                                                         | Contract                                                                                                                                                                            |
 | ------------------------------ | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Stock PC AUTO SAVE             | Register a destination once. Start each batch from camera playback.                     | Camera announces itself, app connects back over PTP. Registration checks names and addresses.                                                                                       |
-| FujiMod pairing on iPhone      | Pair Camera → enter hotspot credentials → Show QR Code → PAIR on camera → Done on phone | A private code provisions one reusable device key. Forget Camera revokes it locally. A future one-use exchange should limit the impact of copied codes.                             |
+| Fujimod pairing on iPhone      | Pair Camera → enter hotspot credentials → Show QR Code → PAIR on camera → Done on phone | A private code provisions one reusable device key. Forget Camera revokes it locally. A future one-use exchange should limit the impact of copied codes.                             |
 | USB, proposed                  | Connect by cable for supported direct operations or choose to pair for wireless use     | Verify device identity and approve provisioning. Unplug and reconnect wirelessly without a second pairing.                                                                          |
 | Fujimod live transfer          | Open Companion and continue shooting in REC                                            | A paired sender offers each JPEG over authenticated TCP. The receiver checks its receipt before requesting the body. Measure capture latency, battery use and recovery on hardware. |
 | Direct Wi-Fi gallery or remote | Explicitly enter a compatible camera-hosted session                                     | Explain any network change before switching. Restore the previous session when finished.                                                                                            |
 
 Guide manual hotspot setup when the OS requires it. Never put credentials
 in logs, shareable recipe codes or history. Pairing needs a separate scanner
-protocol. A stock registration alone cannot authorize FujiMod writes.
+protocol. A stock registration alone cannot authorize Fujimod writes.
 
 **iPhone Live Activities** — Listen on foreground launch unless paused. The first
 camera HELLO alerts once while the user is in Settings. Tapping Check Personal Hotspot
@@ -189,8 +189,8 @@ and original transfers off the UI thread. Coordinate exclusive camera modes.
 **Camera Settings** reads capabilities for the connected body, firmware,
 mode and transport. Confirm writes by reading back. Keep stock
 [PTP settings and slots](../../crates/fuji-ptp/SETTINGS.md) separate from the
-FujiMod file library. Installation guides the owner through one compatible
-FujiMod build and SD card setup. Configuration reflects features on that build.
+Fujimod file library. Installation guides the owner through one compatible
+Fujimod build and SD card setup. Configuration reflects features on that build.
 
 **Editing photos** can later send development settings to a compatible
 camera and retrieve its rendered result. Qualify a [camera conversion
@@ -385,7 +385,7 @@ platforms given the same capabilities. Layout may differ.
 
 - [ ] Map each body and mode against [receiver](../../crates/fuji-wireless/RECEIVER.md),
       [gallery](../../crates/fuji-wireless/GALLERY.md), [remote](../../crates/fuji-wireless/REMOTE.md)
-      and USB APIs. Identify missing FujiMod operations. Reuse the SDK
+      and USB APIs. Identify missing Fujimod operations. Reuse the SDK
       receiver wherever it preserves selective import and durable delivery.
 - [ ] Run the [receiver tests](README.md#repeatable-tests) and repeat the import
       on both physical bodies. Cover zero new photos, cancel, partial file, denied permission,

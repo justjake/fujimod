@@ -15,7 +15,7 @@ import XCTest
     let modes = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Geolocation'")).firstMatch
     XCTAssertTrue(modes.waitForExistence(timeout: 10))
     let backgroundNote = app.staticTexts.matching(
-      NSPredicate(format: "label CONTAINS 'listen for photos' AND label CONTAINS 'background' AND label CONTAINS 'screen is locked'")
+      NSPredicate(format: "label CONTAINS 'Fujimod listen for photos' AND label CONTAINS 'background' AND label CONTAINS 'screen is locked'")
     ).firstMatch
     XCTAssertTrue(backgroundNote.exists)
     capture("Geolocation")

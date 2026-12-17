@@ -1,4 +1,4 @@
-# FujiMod Companion
+# Fujimod Companion
 
 The iPhone, iPad and Mac app listens for PC AUTO SAVE on the same Wi-Fi network as
 the camera. The initial targets are X70 1.10 and X100T 1.11. Stock cameras
@@ -52,7 +52,7 @@ to Evergreen and reset the scenario to replay the initial offer.
 
 | Studio camera | Simulated connection                      | Location          |
 | ------------- | ----------------------------------------- | ----------------- |
-| X70           | FujiMod on the phone hotspot              | Sent to camera    |
+| X70           | Fujimod on the phone hotspot              | Sent to camera    |
 | X100T         | PC AUTO SAVE on the home network          | Applied on import |
 | X100VI        | Bluetooth and Wi-Fi on the camera hotspot | Off               |
 | X-T5          | Offline, with cached thumbnails           | Off               |
@@ -137,7 +137,7 @@ mise run companion-android
 ```
 
 The task installs the Rust target, uses the JDK and Gradle pinned in [mise.toml](mise.toml),
-generates the Kotlin bindings and installs FujiMod Studio. Set `ANDROID_SERIAL`
+generates the Kotlin bindings and installs Fujimod Studio. Set `ANDROID_SERIAL`
 to select a specific test device. Open the wrench menu to change the next
 simulated reply. Try Set as Current, then switch cameras and return to the
 first camera. The first camera shows **Current on X70**.
@@ -177,7 +177,7 @@ outside the editor, including processor overrides, stay in the file.
 Edit updates a writable setting in place. Remix creates a new editable copy of
 any custom setting, including an existing remix. It records the parent file and
 retains the original author and source. Protected settings only offer Remix. Mine
-includes remixes. Share QR uses the [FujiMod recipe format](../../crates/qr/README.md)
+includes remixes. Share QR uses the [Fujimod recipe format](../../crates/qr/README.md)
 when the document fits. Share JSON remains available for larger documents.
 
 The library stays on this device. Registration exposes the C1–C7 positions,
@@ -514,7 +514,7 @@ the matching prototype logic.
 | Identity and name                     | Give settings and custom films stable IDs. Names, filenames and favorites can change. Unrelated items with identical names must stay distinct.     |
 | Library entries, slots and Current    | C1–C7 are assignments. A setting can occupy zero or more slots. Replacing C3 preserves its old entry. Applying a setting leaves assignments alone. |
 | Phone and camera copies               | Build one Library row from separate versions and their last confirmed common version. Detect edits on either side without losing a copy.           |
-| Editor draft and compatibility        | Default to the selected body and its FujiMod capabilities. Changing targets recomputes warnings and preserves unsupported values.                  |
+| Editor draft and compatibility        | Default to the selected body and its Fujimod capabilities. Changing targets recomputes warnings and preserves unsupported values.                  |
 | Operation identity and lifetime       | Track the operation, camera and item. A stale reply cannot complete a newer request or change another camera's state.                              |
 
 ### 7. Make cross-platform parity enforceable
@@ -723,7 +723,7 @@ delivery.
 
 ### Pair an X70 with an iPhone
 
-Use an X70 with FujiMod shooting-mode transfers and QR pairing support.
+Use an X70 with Fujimod shooting-mode transfers and QR pairing support.
 
 1. In Settings → Personal Hotspot, turn on Allow Others to Join and
    Maximize Compatibility when available. The [X70 uses 2.4 GHz](https://fujifilm-dsc.com/en-int/manual/x70/X70_OMW_EN_S_F_02.pdf#page=158).
