@@ -158,6 +158,24 @@ fn the_x100t_sends_a_photo_to_the_registered_pc() {
     run_import("x100t", "1.11", "x100t-111", Trial::Import);
 }
 
+struct StreamPorts([u16; 2]);
+impl fujimod_fuji_wireless::remote_session::Connector for StreamPorts {
+    type Stream = AssertAsync<TcpStream>;
+    async fn connect(&mut self, port: u16) -> ImportResult<Self::Stream> {
+        use fujimod_fuji_wireless::remote::{EVENT_PORT, VIDEO_PORT};
+        let host = match port {
+            EVENT_PORT => self.0[0],
+            VIDEO_PORT => self.0[1],
+            _ => panic!("unexpected port {port}"),
+        };
+        let socket = TcpStream::connect(("127.0.0.1", host)).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        Ok(AssertAsync::new(socket))
+    }
+}
+
 /// Exercise the SDK's low-level sequences directly. The high-level client
 /// correctly refuses state 3 before attempting remote negotiation.
 fn check_remote_entry(camera: &mut Camera, port: u16, trial: Trial, streams: [u16; 2]) {
@@ -171,6 +189,43 @@ fn check_remote_entry(camera: &mut Camera, port: u16, trial: Trial, streams: [u1
         let control = stream.try_clone().unwrap();
         futures_lite::future::block_on(async {
             let (mut session, _) = connect(AssertAsync::new(stream), &client).await.unwrap();
+            if trial == Trial::Hotspot {
+                use fujimod_fuji_wireless::remote_session::Shooting;
+                use std::future::pending;
+                let timeout = Duration::from_secs(10);
+                let mut owner = Shooting::from_fujimod_auto_save(session, timeout, pending())
+                    .await
+                    .unwrap();
+                ready.send(control).unwrap();
+                let result: ImportResult<()> = async {
+                    let mut media = owner
+                        .start(&mut StreamPorts(streams), 4 << 20, timeout, pending())
+                        .await?;
+                    let view = owner.capture().unwrap();
+                    let properties = view.properties()?;
+                    assert!(!properties.is_empty());
+                    eprintln!(
+                        "capture {} descriptors {} bytes, {} settings",
+                        view.transaction(),
+                        view.descriptor_bytes().len(),
+                        properties.len()
+                    );
+                    for index in 0..3 {
+                        let frame = media.frame(timeout, pending()).await?;
+                        eprintln!("frame {index}: {} bytes", frame.payload.len());
+                        assert!(frame.payload.starts_with(&[0xff, 0xd8]));
+                        assert!(frame.payload.ends_with(&[0xff, 0xd9]));
+                    }
+                    owner.stop(timeout, pending()).await?;
+                    drop(media);
+                    Ok(())
+                }
+                .await;
+                if result.is_err() && owner.capture().is_some() {
+                    let _ = owner.stop(timeout, pending()).await;
+                }
+                return (owner.into_session().next_transaction(), result);
+            }
             if matches!(trial, Trial::BeforeAcceptance | Trial::DirectControl) {
                 let mut offered = false;
                 for _ in 0..100 {
@@ -195,10 +250,8 @@ fn check_remote_entry(camera: &mut Camera, port: u16, trial: Trial, streams: [u1
             } else {
                 remote::start_legacy(&mut session).await
             };
-            if matches!(
-                trial,
-                Trial::Hotspot | Trial::Control | Trial::DirectControl
-            ) && let Ok(view) = &result
+            if matches!(trial, Trial::Control | Trial::DirectControl)
+                && let Ok(view) = &result
             {
                 eprintln!(
                     "capture {} descriptors {} bytes",
@@ -206,19 +259,6 @@ fn check_remote_entry(camera: &mut Camera, port: u16, trial: Trial, streams: [u1
                     view.descriptor_bytes().len()
                 );
                 events(&mut session).await.unwrap();
-                if trial == Trial::Hotspot {
-                    std::thread::sleep(Duration::from_millis(50));
-                    let _event = TcpStream::connect(("127.0.0.1", streams[0])).unwrap();
-                    let video = TcpStream::connect(("127.0.0.1", streams[1])).unwrap();
-                    video
-                        .set_read_timeout(Some(Duration::from_secs(5)))
-                        .unwrap();
-                    let mut video = remote::VideoStream::new(AssertAsync::new(video), 4 << 20);
-                    let frame = video.next_frame().await.unwrap();
-                    eprintln!("frame {} bytes", frame.payload.len());
-                    assert!(frame.payload.starts_with(&[0xff, 0xd8]));
-                    assert!(frame.payload.ends_with(&[0xff, 0xd9]));
-                }
                 assert!(
                     !view
                         .properties()
@@ -227,7 +267,7 @@ fn check_remote_entry(camera: &mut Camera, port: u16, trial: Trial, streams: [u1
                 );
                 remote::stop(&mut session, view).await.unwrap();
             }
-            (session.next_transaction() - first, result)
+            (session.next_transaction() - first, result.map(|_| ()))
         })
     });
     let control = loop {
