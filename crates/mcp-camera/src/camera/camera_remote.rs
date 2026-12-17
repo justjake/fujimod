@@ -375,7 +375,7 @@ fn x70_companion_review_peer() {
     // Supply a folder containing DSCF0001.JPG and DSCF0002.JPG at minimum.
     if let Some(samples) = std::env::var_os("COMPANION_REVIEW_JPEGS") {
         let destination = browse.root.join("sd-card/DCIM/100_FUJI");
-        for number in 1..=24 {
+        for number in 1..=48 {
             let name = format!("DSCF{number:04}.JPG");
             let source = PathBuf::from(&samples).join(&name);
             if number > 2 && !source.exists() {
