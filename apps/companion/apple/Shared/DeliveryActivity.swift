@@ -16,6 +16,7 @@ struct DeliveryActivity: ActivityAttributes {
 
   struct ContentState: Codable, Hashable {
     var phase: Phase = .listening
+    var filename: String?
     var completed = 0
     var depth = 0
     var progress = 0.0

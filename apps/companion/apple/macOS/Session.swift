@@ -229,7 +229,7 @@ import SwiftUI
         _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
         restore(nil)
       }
-    case .code: connect(.code(entry.render(for: pairing)))
+    case .code: connect(.code(entry.render(for: pairing, reuse: view.connection.paired)))
     case .saveKey:
       do {
         try entry.save(in: pairing)

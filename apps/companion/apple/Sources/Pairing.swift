@@ -147,8 +147,8 @@ struct PersonalHotspot {
     password = saved.password
   }
 
-  func render(for pair: TransferPairing) -> Int32 {
-    guard let bytes = try? pair.randomKey() else { return -3 }
+  func render(for pair: TransferPairing, reuse: Bool = false) -> Int32 {
+    guard let bytes = try? (reuse ? pair.key() : pair.randomKey()) else { return -3 }
     var pixels = [UInt8](repeating: 255, count: 128 * 128)
     let capacity = pixels.count
     let side = fm_pairing_qr(
