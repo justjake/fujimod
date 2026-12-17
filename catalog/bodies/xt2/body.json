@@ -17,7 +17,48 @@
           }
         }
       ],
-      "dram_basis": "Declared discovery input from firmware, not measured: X-T2 4.41 section 5 0xcf8200 sets the attribute of 0x13d4000-0x3fffffff to 3, the value it gives its own read-write data at 0xf99000 (0xcf81b0), so the firmware uses RAM up to 1 GiB. RAM population and the camera MMU table are not read."
+      "dram_basis": "Declared discovery input from firmware, not measured: X-T2 4.41 section 5 0xcf8200 sets the attribute of 0x13d4000-0x3fffffff to 3, the value it gives its own read-write data at 0xf99000 (0xcf81b0), so the firmware uses RAM up to 1 GiB. RAM population and the camera MMU table are not read.",
+      "encoders": [
+        {
+          "name": "controls-encoder-front",
+          "options": {
+            "phase_ticks": 240000,
+            "pins": [
+              {
+                "port": 1,
+                "pin": 5
+              },
+              {
+                "port": 1,
+                "pin": 4
+              }
+            ],
+            "rest_phase": 2
+          }
+        },
+        {
+          "name": "controls-encoder-rear",
+          "options": {
+            "phase_ticks": 240000,
+            "pins": [
+              {
+                "port": 1,
+                "pin": 2
+              },
+              {
+                "port": 1,
+                "pin": 3
+              }
+            ],
+            "rest_phase": 2
+          }
+        }
+      ],
+      "limits": [
+        "Measured in the emulator on X-T2 4.41 (graph board, REC and playback), not on a camera: the command-dial poller 0xc9b634 reads GPIO port 1 pins 2/3 and 4/5 and posts through 0xc9a854. One full Gray cycle on pins 2/3 posts one CMD_LEFT (0x24) or CMD_RIGHT (0x25); one on pins 4/5 posts one CMD2_L (0x3c) or CMD2_R (0x3d), in the direction opposite to the X-T20 2.11's for the same pin sequence. Cycles on pins 0/1 and 6/7 post nothing. The front encoder therefore lists pin 5 before pin 4, so one declared step up posts CMD2_R, as on the X-T20.",
+        "Pins 4/5 are the front dial and pins 2/3 the rear, as on the X-T20: in playback with two pictures, a step either way on pins 4/5 decodes another picture, while CMD_RIGHT on pins 2/3 enters the playback zoom (on the X-T20 it decodes nothing new; on the X-T2 it reaches the playback display engine at 0xfffd5000). The camera's pins were not read, and the owner's manual is the source for which physical dial browses (front) and which zooms (rear).",
+        "Edge pacing and the rest phase are the X-T20's declarations: each phase edge is held 240000 ticks (two of the X-T20 poller's 120000-tick periods), and the rest phase 2 is not measured on an X-T2. One firmware step is one full Gray cycle; edges per physical detent are not measured."
+      ]
     },
     "reset_inputs": {
       "adc_input": {
@@ -916,6 +957,42 @@
           "port": 2,
           "pin": 2,
           "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "controls-encoder-front",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 5,
+          "active_level": true
+        },
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 4,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "controls-encoder-rear",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 2,
+          "active_level": true
+        },
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 3,
+          "active_level": true
         }
       ]
     }

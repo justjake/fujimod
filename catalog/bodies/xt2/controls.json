@@ -578,6 +578,9 @@
       "location": "front",
       "manual_page": 7,
       "short_name": "FRONT DIAL",
+      "connection_ids": [
+        "controls-encoder-front"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "Rotate to adjust aperture, exposure compensation when the exposure compensation dial is at C, or settings in menus; press at C to switch between aperture and compensation.",
@@ -588,11 +591,11 @@
           "kind": "steps",
           "decrease": {
             "kind": "debug_key",
-            "name": "CMD_LEFT"
+            "name": "CMD2_L"
           },
           "increase": {
             "kind": "debug_key",
-            "name": "CMD_RIGHT"
+            "name": "CMD2_R"
           }
         },
         "press": {
@@ -795,6 +798,9 @@
       "location": "rear",
       "manual_page": 7,
       "short_name": "REAR DIAL",
+      "connection_ids": [
+        "controls-encoder-rear"
+      ],
       "assignable": true,
       "pushable": true,
       "default_function": "Rotate to highlight menu items, adjust shutter speed or other settings, change focus-frame size, and zoom; press the center for Focus check by default.",
@@ -805,11 +811,11 @@
           "kind": "steps",
           "decrease": {
             "kind": "debug_key",
-            "name": "CMD2_L"
+            "name": "CMD_LEFT"
           },
           "increase": {
             "kind": "debug_key",
-            "name": "CMD2_R"
+            "name": "CMD_RIGHT"
           }
         },
         "press": {
