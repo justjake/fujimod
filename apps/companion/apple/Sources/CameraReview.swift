@@ -16,6 +16,33 @@ private enum PhotoFilter: String, CaseIterable {
   }
 }
 
+private enum Comparison: String, CaseIterable {
+  case minimum = "At Least"
+  case exact = "Exactly"
+  case maximum = "At Most"
+
+  var symbol: String {
+    switch self {
+    case .minimum: "≥"
+    case .exact: "="
+    case .maximum: "≤"
+    }
+  }
+}
+
+private struct RatingFilter: Equatable {
+  let comparison: Comparison
+  let stars: UInt8
+
+  var range: ClosedRange<UInt8> {
+    switch comparison {
+    case .minimum: stars...5
+    case .exact: stars...stars
+    case .maximum: 0...stars
+    }
+  }
+}
+
 extension ImageRow {
   fileprivate var reviewURL: URL {
     preview ? Library.folder.appending(path: key + ".preview") : Library.thumbnail(key)
@@ -47,11 +74,15 @@ private struct DayGroup: Identifiable {
 struct CameraReview: View {
   @EnvironmentObject private var session: Session
   @State private var filter = PhotoFilter.all
+  @State private var rating: RatingFilter?
   @State private var selecting = false
   @State private var showingDeleteUnavailable = false
   @State private var inspected: String?
   private var view: ConnectionScreen { session.view.connection }
-  private var visible: [ImageRow] { view.gallery.filter(filter.matches) }
+  private var ratings: ClosedRange<UInt8> { rating?.range ?? 0...5 }
+  private var visible: [ImageRow] {
+    view.gallery.filter { filter.matches($0) && ratings.contains($0.rating) }
+  }
 
   private var days: [DayGroup] {
     var groups: [DayGroup] = []
@@ -72,9 +103,8 @@ struct CameraReview: View {
     GeometryReader { area in
       ZStack(alignment: .bottom) {
         ScrollView {
-          VStack(spacing: 12) {
+          LazyVStack(spacing: 12) {
             filters
-            if view.galleryPages > 1 { paging }
             ForEach(days) { day in
               HStack {
                 Text(day.id).font(.headline)
@@ -101,19 +131,21 @@ struct CameraReview: View {
                 }
               }
             }
-            if view.galleryLoading {
+            if view.gallery.count < Int(view.galleryCount) {
               ProgressView().padding()
+                .task(id: view.galleryLoading || view.scanning != nil) {
+                  guard !view.galleryLoading, view.scanning == nil else { return }
+                  send(.loadMore(loaded: UInt32(view.gallery.count)))
+                }
             } else if visible.isEmpty {
               ContentUnavailableView("No photos", systemImage: "photo.on.rectangle")
             }
           }
           .padding(.bottom, 96)
-        }.id(view.galleryPage)
-          .disabled(view.scanning != nil)
+        }.disabled(view.scanning != nil)
         dock.padding(.horizontal, 16).padding(.bottom, 8)
       }
     }
-    .navigationTitle("Review")
     .toolbar {
       ToolbarItem(placement: .navigation) {
         if selecting {
@@ -128,7 +160,6 @@ struct CameraReview: View {
       if !selecting {
         ToolbarItemGroup(placement: .primaryAction) {
           ReviewHistoryButton()
-          Button("Done") { send(.done) }
           Button("Select") {
             selecting = true
           }
@@ -172,18 +203,60 @@ struct CameraReview: View {
               .frame(minHeight: 44)
           }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
         }
+        ratingMenu
       }.padding(.horizontal, 16).disabled(view.scanning != nil)
     }
   }
 
-  private var paging: some View {
-    HStack {
-      Button("Previous", systemImage: "chevron.left") { send(.previous) }.disabled(!view.previous)
-      Spacer()
-      Text("Page \(view.galleryPage) of \(view.galleryPages)").foregroundStyle(.secondary)
-      Spacer()
-      Button("Next", systemImage: "chevron.right") { send(.next) }.disabled(!view.next)
-    }.font(.subheadline).padding(.horizontal, 16).disabled(view.galleryLoading)
+  private func setRating(_ next: RatingFilter?) {
+    guard rating != next else { return }
+    if selecting { send(.clearSelection) }
+    rating = next
+  }
+
+  private var ratingMenu: some View {
+    Menu {
+      Button("Any Rating", systemImage: rating == nil ? "checkmark" : "star") { setRating(nil) }
+      ForEach(Comparison.allCases, id: \.self) { comparison in
+        Menu(comparison.rawValue) {
+          ForEach((1...5).reversed(), id: \.self) { count in
+            let option = RatingFilter(comparison: comparison, stars: UInt8(count))
+            Button {
+              setRating(option)
+            } label: {
+              let text = String(repeating: "★", count: count)
+              if rating == option {
+                Label(text, systemImage: "checkmark")
+              } else {
+                Text(text)
+              }
+            }.accessibilityLabel(count == 1 ? "1 star" : "\(count) stars")
+          }
+        }
+      }
+      Button("No Stars", systemImage: rating?.stars == 0 ? "checkmark" : "star.slash") {
+        setRating(RatingFilter(comparison: .exact, stars: 0))
+      }
+    } label: {
+      HStack(spacing: 5) {
+        if let rating {
+          Text(rating.stars == 0 ? "No Stars" : "\(rating.comparison.symbol) \(rating.stars)")
+          if rating.stars > 0 { Image(systemName: "star.fill") }
+        } else {
+          Image(systemName: "star")
+          Text("Rating")
+        }
+        Image(systemName: "chevron.down").font(.caption2.bold())
+      }.font(.subheadline.weight(.medium))
+        .foregroundStyle(rating == nil ? .white : .black)
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .background(rating == nil ? Color(white: 0.14) : Color.yellow, in: Capsule())
+        .frame(minHeight: 44)
+    }
+    .accessibilityIdentifier("ratingFilter")
+    .accessibilityLabel("Rating")
+    .accessibilityValue(
+      rating.map { "\($0.comparison.rawValue) \($0.stars) stars" } ?? "Any Rating")
   }
 
   private var dock: some View {
@@ -196,7 +269,10 @@ struct CameraReview: View {
       } else {
         Button {
           selecting = true
-          send(.selectAll(saved: filter == .all ? nil : filter == .saved))
+          send(
+            .selectAll(
+              saved: filter == .all ? nil : filter == .saved, minimum: ratings.lowerBound,
+              maximum: ratings.upperBound))
         } label: {
           Text("Select All").font(.body.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
             .frame(maxWidth: .infinity, minHeight: 46).contentShape(Rectangle())
@@ -216,7 +292,7 @@ struct CameraReview: View {
           .foregroundStyle(view.importCount > 0 ? Color.black : .white.opacity(0.55))
           .background(view.importCount > 0 ? Color.white : .white.opacity(0.12), in: Capsule())
         }
-        .disabled(view.importCount == 0 || view.galleryLoading)
+        .disabled(view.importCount == 0)
         Button {
           showingDeleteUnavailable = true
         } label: {
@@ -226,7 +302,7 @@ struct CameraReview: View {
         }
         .accessibilityLabel("Delete from camera")
         .accessibilityHint("Camera deletion unavailable")
-        .disabled(view.selected == 0 || view.galleryLoading)
+        .disabled(view.selected == 0)
       }
     }
     .padding(8).buttonStyle(.plain).frame(maxWidth: 560).reviewGlass()
@@ -368,7 +444,7 @@ private struct CameraFrame: View {
           )
           .font(.headline).frame(maxWidth: 330, minHeight: 54)
           .foregroundStyle(.black).background(.white, in: Capsule())
-        }.buttonStyle(.plain).disabled(row.saved || view.galleryLoading).padding(.bottom, 10)
+        }.buttonStyle(.plain).disabled(row.saved).padding(.bottom, 10)
       }
       .background(.black)
       .navigationTitle(row.name)

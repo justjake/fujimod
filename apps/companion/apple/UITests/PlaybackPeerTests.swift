@@ -27,7 +27,8 @@
       if !photo.isHittable { app.swipeUp() }
       let all = app.buttons["Select All"]
       XCTAssertTrue(all.wait(for: \.isEnabled, toEqual: true, timeout: 40))
-      XCTAssertTrue(app.staticTexts["Page 1 of 2"].exists)
+      XCTAssertFalse(app.buttons["Next"].exists)
+      XCTAssertFalse(app.buttons["Done"].exists)
       let title = app.navigationBars["Review"]
       XCTAssertTrue(title.exists)
       capture("RemoteReview")
@@ -68,9 +69,10 @@
       XCTAssertTrue(photo.waitForExistence(timeout: 15))
       XCTAssertEqual(photo.value as? String, "Saved")
       capture("RemoteImport")
-      XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 3))
-      app.buttons["Done"].tap()
-      XCTAssertTrue(app.staticTexts["Import complete"].waitForExistence(timeout: 15))
+      let camera = app.tabBars.buttons["Camera"].firstMatch
+      camera.tap()
+      XCTAssertTrue(camera.wait(for: \.isSelected, toEqual: true, timeout: 5))
+      Thread.sleep(forTimeInterval: 2)
       app.terminate()
       // Allow the peer to bring up the access point again.
       Thread.sleep(forTimeInterval: 6)
@@ -82,6 +84,20 @@
       XCTAssertTrue(neighbor.waitForExistence(timeout: 5))
       XCTAssertTrue(neighbor.isEnabled)
       XCTAssertTrue(all.wait(for: \.isEnabled, toEqual: true, timeout: 40))
+      let rating = app.buttons["ratingFilter"]
+      rating.tap()
+      XCTAssertTrue(app.buttons["Exactly"].waitForExistence(timeout: 4))
+      capture("RemoteRatingMenu")
+      app.buttons["Exactly"].tap()
+      let four = app.buttons["4 stars"]
+      XCTAssertTrue(four.waitForExistence(timeout: 4))
+      capture("RemoteStars")
+      four.tap()
+      XCTAssertTrue(photo.waitForExistence(timeout: 5))
+      XCTAssertEqual(rating.value as? String, "Exactly 4 stars")
+      capture("RemoteFiltered")
+      rating.tap()
+      app.buttons["Any Rating"].tap()
       app.buttons["Saved"].tap()
       XCTAssertTrue(photo.waitForExistence(timeout: 4))
       XCTAssertFalse(neighbor.exists)
@@ -96,9 +112,17 @@
       XCTAssertTrue(app.buttons["Import \(total - 1)"].waitForExistence(timeout: 15))
       capture("RemoteUnsaved")
       app.buttons["Cancel"].tap()
-      XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 3))
-      app.buttons["Done"].tap()
-      XCTAssertTrue(app.staticTexts["Browsing finished"].waitForExistence(timeout: 12))
+      app.buttons["All"].tap()
+      let last = app.buttons["DSCF0026.JPG"]
+      for _ in 0..<10 where !last.isHittable { app.swipeUp() }
+      XCTAssertTrue(last.waitForExistence(timeout: 6))
+      capture("RemoteScroll")
+      for _ in 0..<10 where !all.isHittable || !app.buttons["ratingFilter"].isHittable {
+        app.swipeDown()
+      }
+      XCTAssertTrue(photo.waitForExistence(timeout: 5))
+      camera.tap()
+      XCTAssertTrue(camera.wait(for: \.isSelected, toEqual: true, timeout: 5))
     }
 
     func testReviewAfterConnecting() throws {
