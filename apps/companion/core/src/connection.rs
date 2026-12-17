@@ -681,6 +681,16 @@ impl Connection {
                 .cloned()
                 .or_else(|| m.last_stock.clone())
         });
+        let pc_section = camera
+            .clone()
+            .filter(|_| !showing_paired)
+            .or_else(|| {
+                self.stock
+                    .iter()
+                    .find(|name| **name == monitors.active)
+                    .cloned()
+            })
+            .or_else(|| self.stock.first().cloned());
         drop(monitors);
         let status = if !visible && self.run == Run::Running {
             "Listening"
@@ -730,16 +740,7 @@ impl Connection {
             signals: self.signals.clone(),
             delivery,
             stock_camera: camera.clone().filter(|_| !showing_paired),
-            pc_section: camera
-                .clone()
-                .filter(|_| !showing_paired)
-                .or_else(|| {
-                    self.stock
-                        .iter()
-                        .find(|name| **name == monitors.active)
-                        .cloned()
-                })
-                .or_else(|| self.stock.first().cloned()),
+            pc_section,
             can_edit_address: self.can_reconfigure(),
             headline: match status {
                 "Idle" if self.issue.is_none() && s.error.is_empty() => "Paused",
@@ -847,6 +848,31 @@ mod tests {
         assert_eq!(c.camera().as_deref(), Some("X70"));
         assert!(c.target().is_none());
     }
+    #[test]
+    fn reopening_the_qr_preserves_the_key_and_separate_playback_camera() {
+        let service = Transfers::default();
+        let mut c = Connection::default();
+        c.update(
+            Connect::Launch(Launch {
+                paired: Some("sync".into()),
+                camera: Some("X70".into()),
+                resume: Some(false),
+            }),
+            &service,
+        );
+        c.update(Connect::Pair, &service);
+        c.update(Connect::Code(0), &service);
+        let (tasks, auth) = c.update(Connect::SavePairing, &service);
+        assert!(matches!(tasks.as_slice(), [Device::Clear]));
+        assert!(auth.is_none());
+        let view = c.view(&service, None);
+        assert!(!view.pairing);
+        assert_eq!(view.pc_section.as_deref(), Some("X70"));
+        assert!(view.cameras[0].sync);
+        assert!(!view.cameras[1].sync);
+        assert_eq!(view.camera.as_deref(), Some("sync"));
+    }
+
     #[test]
     fn first_launch_and_paired_launch_register_without_restarting() {
         for paired in [None, Some("key".to_string())] {
