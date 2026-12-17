@@ -18,6 +18,7 @@ import XCTest
     let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
     app.open(URL(string: "fujimod://personal-hotspot")!)
     XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 10))
+    XCTAssertTrue(settings.navigationBars.firstMatch.waitForExistence(timeout: 10))
     capture("ActivitySettings")
   }
 
