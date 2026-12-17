@@ -29,7 +29,7 @@ import { shownError } from '@fujimod/emulator-ui/ui/shown-error';
 import type { HomeState, PreviewCredit } from './state';
 import type { HomeSetter } from './state';
 
-import { supportedCameras } from './state';
+import { hasModRelease, supportedCameras } from './state';
 declare const __FUJIMOD_LOCAL_DAT__: boolean;
 declare const __FUJIMOD_SIMULATOR_BUILD__: string;
 declare const __FUJIMOD_CATALOG__: string;
@@ -80,7 +80,7 @@ export function startHome(
         ? 'Not identified'
         : !modEnabled
           ? 'Unmodded'
-          : release?.patches[selectedFirmware.sha256]
+          : release && hasModRelease(release, selectedFirmware.sha256)
             ? `${release.release}${release.built_utc ? ` / ${release.built_utc}` : ' / Build date unavailable'}`
             : 'Stock firmware (no mods)',
       canRestart: !!selectedFile,
@@ -159,10 +159,12 @@ export function startHome(
     const index = release,
       selected = selectedFirmware!;
     const firmware = index?.firmwares.find((entry) => entry.sha256 === selected.sha256);
-    if (!index || !firmware || !index.patches[selected.sha256])
-      return { identities: Promise.resolve([]), load: async () => [] };
+    if (!index || !firmware) return { identities: Promise.resolve([]), load: async () => [] };
     const camera = sdBootV2Camera(firmware);
-    return camera ? sdBootV2Media(index, camera) : patchMedia(index, firmware, file);
+    if (camera) return sdBootV2Media(index, camera);
+    if (!index.patches[selected.sha256])
+      return { identities: Promise.resolve([]), load: async () => [] };
+    return patchMedia(index, firmware, file);
   }
   /** The release's SD boot v2 camera for a firmware, when its processor has SD boot v2. */
   function sdBootV2Camera(firmware: { id: string }) {
@@ -247,7 +249,14 @@ export function startHome(
     );
   }
   function patchFirmware(file: File): Promise<PatchResult | undefined> {
-    if (!release?.patches[selectedFirmware!.sha256]) return Promise.resolve(undefined);
+    const selected = selectedFirmware!;
+    if (!release?.patches[selected.sha256]) {
+      if (hasModRelease(release, selected.sha256))
+        return Promise.reject(
+          Error('This firmware uses SD boot v2 and has no release patch to download.'),
+        );
+      return Promise.resolve(undefined);
+    }
     return new Promise((resolve, reject) => {
       const worker = new Worker(new URL('../patch/worker.ts', import.meta.url), {
         type: 'module',
@@ -360,7 +369,7 @@ export function startHome(
       runningLayout();
       if (camera && !restart) modEnabled = camera.modEnabled;
       const modSupported =
-        'sdCardBoot' in device && !!device.sdCardBoot && !!release?.patches[entry.sha256];
+        'sdCardBoot' in device && !!device.sdCardBoot && hasModRelease(release, entry.sha256);
       // A Fujimod boot downloads its SD card, or patches the firmware, before the camera is built.
       if (modSupported && modEnabled) {
         const media = loadingStep(sdBootV2Camera(entry) ? 'card' : 'patch', 'waiting');
