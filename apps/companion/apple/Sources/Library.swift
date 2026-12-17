@@ -67,6 +67,8 @@ enum Library {
       try? data?.write(
         to: thumbnail(item.id), options: .atomic)
     }
+    let size = try? path.resourceValues(forKeys: [.fileSizeKey]).fileSize
+    Diagnostics.shared.record("photosCommit", ["bytes": size ?? -1, "tagged": fix == nil ? 0 : 1])
     var prepared = false
     do {
       try PHPhotoLibrary.shared().performChangesAndWait {

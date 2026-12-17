@@ -60,7 +60,7 @@ fn receive(
         let limit = buffer.len().min((size - received) as usize);
         match stream.read(&mut buffer[..limit]) {
             Ok(0) => {
-                conn.benchmark(Detail::Eof, size, received, start.elapsed());
+                conn.benchmark(Detail::EOF, size, received, start.elapsed());
                 return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
             }
             Ok(n) => received += n as u32,
@@ -158,7 +158,7 @@ mod tests {
         let size = 2 * CHUNK + 17;
         for (available, fail_write_at, timeout, stop, expected, received) in [
             (size + 1, None, false, false, Detail::Success, size),
-            (size - 1, None, false, false, Detail::Eof, size - 1),
+            (size - 1, None, false, false, Detail::EOF, size - 1),
             (42, None, true, false, Detail::Timeout, 42),
             (size, Some(0), false, false, Detail::IO, 0),
             (size, Some(19), false, false, Detail::IO, size),

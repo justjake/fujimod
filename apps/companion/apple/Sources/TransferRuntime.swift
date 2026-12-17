@@ -19,6 +19,7 @@ import SwiftUI
         self.end(id)
         expired(id)
       }
+      Diagnostics.shared.record("backgroundTask", ["granted": task == .invalid ? 0 : 1])
       if task == .invalid {
         request = nil
         expired(id)

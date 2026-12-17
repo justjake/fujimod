@@ -97,7 +97,7 @@ impl Album {
                 true,
                 Some(76),
                 "Wi-Fi · Phone hotspot",
-                "FujiMod · JPEG as I shoot",
+                "Fujimod · JPEG as I shoot",
                 "Sent to camera",
             ),
             1 => (

@@ -39,7 +39,9 @@ pub fn offer(phone: Ipv4Addr, target: &str) -> Result<()> {
     socket.connect((phone, port))?;
     let ip = socket.local_addr()?.ip();
     let listener = TcpListener::bind((ip, NOTIFY_PORT))?;
-    socket.send(format!("DISCOVER {target} HTTP/1.1\r\nDSCADDR:{ip}\r\n").as_bytes())?;
+    if std::env::var_os("DIRECT_ONLY").is_none() {
+        socket.send(format!("DISCOVER {target} HTTP/1.1\r\nDSCADDR:{ip}\r\n").as_bytes())?;
+    }
     let mut notify = accept(&listener, phone)?;
     let mut lines = BufReader::new((&notify).take(4096)).lines();
     let importer = lines.nth(2).ok_or("missing importer")??;
