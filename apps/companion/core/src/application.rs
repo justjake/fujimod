@@ -288,9 +288,12 @@ impl Companion {
         } else {
             None
         };
-        self.transfers
-            .remote_review(camera.clone().zip(m.connection.remote_wifi));
+        if camera.is_some() {
+            *self.transfers.review_sources.lock().unwrap() = m.connection.review_sources();
+        }
+        let remote = camera.clone().zip(m.connection.remote_wifi);
         self.transfers.review(camera);
+        self.transfers.remote_review(remote);
     }
 }
 
@@ -682,6 +685,50 @@ mod tests {
         let _ = core.process_event(Event::ResetStudio);
         assert_eq!(core.view().current, None);
     }
+    #[test]
+    fn verified_remote_opens_once_per_visible_review_visit() {
+        let app = Companion::default();
+        let mut m = Model::default();
+        let update = |m: &mut Model, event| {
+            let _ = app.update(event, m);
+        };
+        update(
+            &mut m,
+            Event::Connection(Connect::Launch(Launch {
+                camera: None,
+                paired: None,
+                resume: None,
+            })),
+        );
+        update(
+            &mut m,
+            Event::Permission {
+                attempt: 1,
+                grant: Grant { allowed: true },
+            },
+        );
+        let address = u32::from(std::net::Ipv4Addr::new(192, 168, 115, 2));
+        update(
+            &mut m,
+            Event::Connection(Connect::RemoteWifi(Some(address))),
+        );
+        assert!(!app.transfers.remote_pending());
+        update(&mut m, Event::Navigate(Tab::Review));
+        let first = app.transfers.take_remote().unwrap();
+        assert_eq!(first.camera, "remote:primary");
+        update(&mut m, Event::Connection(Connect::Refresh));
+        assert!(app.transfers.take_remote().is_none());
+        update(&mut m, Event::History);
+        assert!(!app.transfers.current_remote(&first));
+        update(&mut m, Event::Back);
+        let second = app.transfers.take_remote().unwrap();
+        assert!(!app.transfers.current_remote(&first));
+        assert!(app.transfers.current_remote(&second));
+        update(&mut m, Event::Connection(Connect::RemoteWifi(None)));
+        assert!(!app.transfers.current_remote(&second));
+        assert!(!app.transfers.reviewing(&second.camera));
+    }
+
     #[test]
     fn review_only_routes_the_visible_camera_and_never_intercepts_history() {
         let app = Companion::default();

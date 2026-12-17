@@ -329,6 +329,13 @@ impl Connection {
                     Phase::Listening | Phase::Registered | Phase::Complete
                 ))
     }
+    pub(crate) fn review_sources(&self) -> Vec<String> {
+        let entry = self.directory.current();
+        let mut sources = vec![format!("remote:{}", entry.id)];
+        sources.extend(entry.playback.clone());
+        sources.extend(entry.sync.clone());
+        sources
+    }
     pub fn review_camera(&self) -> Option<String> {
         if self.run != Run::Running {
             return None;
@@ -783,7 +790,9 @@ impl Connection {
                 history.push(ImportRow {
                     key: r.item.id.clone(),
                     filename: r.item.photo.filename.clone(),
-                    camera: if r.item.camera.len() == 32
+                    camera: if r.item.camera.starts_with("remote:") {
+                        r.model.clone().unwrap_or_else(|| "Camera Remote".into())
+                    } else if r.item.camera.len() == 32
                         && r.item.camera.bytes().all(|b| b.is_ascii_hexdigit())
                     {
                         r.model.clone().unwrap_or_else(|| "Fujimod".into())
