@@ -29,7 +29,8 @@ extension ImageRow {
     return date.formatted(date: .abbreviated, time: .omitted)
   }
   fileprivate var details: String {
-    let dimensions = width > 0 && height > 0 ? "\(width) × \(height)" : nil
+    let dimensions =
+      width > 0 && height > 0 && width != .max && height != .max ? "\(width) × \(height)" : nil
     return [
       dimensions, (filename as NSString).pathExtension.uppercased(),
       ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file),
@@ -209,9 +210,13 @@ struct CameraReview: View {
           choose(
             view.galleryPages > 1 ? "Select Page" : "Select All", "checkmark.circle", available)
           Divider()
-          Button("Done", systemImage: "checkmark") { send(.done) }
-            .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
-            .accessibilityHint("End camera browsing")
+          Button {
+            send(.done)
+          } label: {
+            Label("Done", systemImage: "checkmark")
+              .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+              .contentShape(Rectangle())
+          }.accessibilityHint("End camera browsing")
           Divider()
         }.padding(.horizontal, 18)
       }
@@ -356,7 +361,7 @@ private struct CameraFrame: View {
               }.scrollTargetLayout()
             }
             .scrollIndicators(.hidden).scrollTargetBehavior(.paging)
-            .scrollPosition(id: $current)
+            .scrollPosition(id: Binding(get: { current }, set: { if let id = $0 { current = id } }))
             .frame(height: min(geometry.size.width * 0.75, max(200, geometry.size.height * 0.51)))
             Button {
               showInfo = true
