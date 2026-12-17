@@ -218,6 +218,7 @@ impl PhotoInput {
             Self::Rate(_) => "PhotoInput.rate",
             Self::Protect => "PhotoInput.protect",
             Self::Download => "PhotoInput.download",
+            Self::Trash => "PhotoInput.trash",
             Self::Pause => "PhotoInput.pause",
         }
     }
