@@ -146,7 +146,7 @@ fn registration_session(paired: bool, port: u16, manual: bool) {
                     &*app,
                     &*token,
                     folder.as_ptr(),
-                    c"FUJI-TEST".as_ptr(),
+                    c"ABCDEFGHIJKLMNOPQRSTUVWXYZ".as_ptr(),
                     std::ptr::null(),
                     &[1; 16],
                     if paired { &key } else { std::ptr::null() },
@@ -184,7 +184,7 @@ fn registration_session(paired: bool, port: u16, manual: bool) {
     assert_eq!(receive(), "registered");
     let ptp = TcpListener::bind((ip, PTP_PORT)).unwrap();
     for attempt in 0..2 {
-        offer(ip, "FUJI-TEST").unwrap();
+        offer(ip, "ABCDEFGHIJKLMNOPQRSTUVWXYZ").unwrap();
         assert_eq!(receive(), "connecting");
         let original = vec![55; 1_048_601];
         let mut images = vec![original.as_slice()];
