@@ -48,11 +48,12 @@ import XCTest
     XCTAssertTrue(accuracy.waitForNonExistence(timeout: 4))
   }
 
-  func testNetworkAndCameraName() {
+  func testNetworkAndCameraName() throws {
     let app = XCUIApplication()
     app.launchArguments = ["-LiveTestPeer", "YES", "-receive", "NO", "-RemoteDiagnostics", "NO",
                            "-camera", "FUJIFILM-X70-AB12"]
     app.launch()
+    XCTAssertTrue(app.staticTexts["X70"].waitForExistence(timeout: 10))
     let edit = app.buttons["Edit Camera Name"]
     XCTAssertTrue(edit.waitForExistence(timeout: 10))
     XCTAssertTrue(app.buttons["Open Wi-Fi Settings"].exists)
@@ -60,10 +61,13 @@ import XCTest
     edit.tap()
     let field = app.alerts.textFields.firstMatch
     XCTAssertTrue(field.waitForExistence(timeout: 4))
+    let initial = try XCTUnwrap(field.value as? String)
+    XCTAssertEqual(initial, "X70")
     capture("Rename")
     field.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-    field.typeText(XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue
-                   + XCUIKeyboardKey.delete.rawValue + "Pocket")
+    field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: initial.count))
+    field.typeText("Pocket")
+    XCTAssertEqual(field.value as? String, "Pocket")
     app.alerts.buttons["Save"].tap()
     XCTAssertTrue(app.staticTexts["Pocket"].waitForExistence(timeout: 4))
     app.terminate()
