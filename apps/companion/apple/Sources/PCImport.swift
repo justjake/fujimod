@@ -4,51 +4,62 @@ import SwiftUI
 struct PCImportPanel: View {
   @EnvironmentObject private var session: Session
   let camera: ReceiverCamera?
-  @State private var destination = ""
-  @State private var editingDestination = false
-  @State private var address = ""
-  @State private var editing = false
 
   var body: some View {
     let v = session.view.connection
-    let peer = v.delivery.peer ?? "Automatic"
-    Button {
-      destination = v.destination
-      editingDestination = true
-    } label: {
-      LabeledContent("Destination Name") {
-        Text(verbatim: v.destination).foregroundStyle(.tint)
-      }
+    ImportField(title: "Destination Name", value: v.customDestination ?? "",
+                placeholder: v.automaticDestination, keyboard: .asciiCapable) { name in
+      session.connect(.editDestination(name.isEmpty ? nil : name))
     }
-    .accessibilityLabel("Destination Name")
-    .accessibilityValue(v.destination)
     .disabled(!v.canReconfigure || v.reviewing)
-    .alert("Destination Name", isPresented: $editingDestination) {
-      TextField(v.automaticDestination, text: $destination)
-        .keyboardType(.asciiCapable).textInputAutocapitalization(.never).autocorrectionDisabled()
-      Button("Save") { session.connect(.editDestination(destination)) }
-      if v.customDestination != nil {
-        Button("Use Default Name") { session.connect(.editDestination(nil)) }
-      }
-      Button("Cancel", role: .cancel) {}
+
+    ImportField(title: "Camera IP", value: v.delivery.address,
+                placeholder: v.delivery.peer.map { "Automatic · " + $0 } ?? "Automatic",
+                keyboard: .numbersAndPunctuation) { address in
+      guard session.view.connection.camera == v.camera else { return }
+      session.connect(.editAddress(address))
     }
-    Button {
-      address = v.delivery.address
-      editing = true
-    } label: {
-      LabeledContent("Camera IP") {
-        Text(v.delivery.address.isEmpty ? peer : v.delivery.address)
-          .monospacedDigit().foregroundStyle(.tint)
-      }
-    }
-    .disabled(!v.canReconfigure)
-    .alert("Camera IP", isPresented: $editing) {
-      TextField(peer, text: $address)
-        .keyboardType(.numbersAndPunctuation).autocorrectionDisabled()
-      Button("Automatic") { session.connect(.editAddress("")) }
-      Button("Save") { session.connect(.editAddress(address)) }
-      Button("Cancel", role: .cancel) {}
-    }
+    .id(v.camera)
+    .disabled(!v.canReconfigure || v.reviewing)
+
     LabeledContent("Camera Name", value: camera?.name ?? "Not registered")
+  }
+}
+
+// Changing a receiver setting may restart its listener. Keep edits local until blur.
+private struct ImportField: View {
+  let title: String
+  let value: String
+  let placeholder: String
+  let keyboard: UIKeyboardType
+  let save: (String) -> Void
+  @State private var draft: String?
+  @FocusState private var focused: Bool
+
+  var body: some View {
+    HStack {
+      Text(title).layoutPriority(1)
+      TextField(title, text: Binding(get: { draft ?? value }, set: { draft = $0 }),
+                prompt: Text(verbatim: placeholder))
+        .multilineTextAlignment(.trailing)
+        .keyboardType(keyboard)
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+        .focused($focused)
+        .submitLabel(.done)
+        .onSubmit { focused = false }
+        .onChange(of: focused) { _, editing in
+          if !editing { commit() }
+        }
+        .onDisappear { commit() }
+    }
+    .contentShape(Rectangle())
+    .onTapGesture { focused = true }
+  }
+
+  private func commit() {
+    guard let text = draft?.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+    draft = nil
+    if text != value { save(text) }
   }
 }
