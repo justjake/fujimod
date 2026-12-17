@@ -1,5 +1,6 @@
-//! Optional selection inside one camera-initiated PC AUTO SAVE offer.
+//! Shared Review selection for Camera Remote and PC AUTO SAVE.
 //! One session owns its handles from the initial offer through selection and transfer.
+pub(crate) mod remote;
 use crate::{
     Event as AppEvent, Phase, Shell, View,
     stage::{self, Inbox},
@@ -19,6 +20,7 @@ use std::{
 };
 
 const PAGE: u32 = 24;
+const MAX_PREVIEW: usize = 4 * 1024 * 1024;
 pub use GalleryAction as Action;
 pub(super) type Actions = mpsc::Receiver<Action>;
 
@@ -130,6 +132,7 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
     shell: &Shell<'_>,
     actions: &Actions,
     count: u32,
+    mut remote: Option<&mut remote::Source<'_>>,
 ) -> Result<BTreeMap<u32, Photo>> {
     if count == 0 {
         return Ok(BTreeMap::new());
@@ -142,11 +145,16 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
     dispatch(shell, Event::Open(count));
     let mut last_input = Instant::now();
     let mut previews = Previews(Vec::new());
+    let mut checked = Instant::now();
     loop {
         if shell.stopped() {
             return Err(Error::Canceled);
         }
-        if !shell.core.reviewing(camera) {
+        if !shell.core.reviewing(camera)
+            || remote
+                .as_ref()
+                .is_some_and(|r| !shell.core.current_remote(r.request))
+        {
             return Ok(BTreeMap::new());
         }
         let g = shell
@@ -161,29 +169,53 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
             if g.items.is_empty() {
                 previews = Previews(Vec::new());
             }
-            let handle = count - g.page * PAGE - g.items.len() as u32;
-            if handle == 0 || g.items.len() == PAGE as usize {
+            let remaining = count - g.page * PAGE - g.items.len() as u32;
+            if remaining == 0 || g.items.len() == PAGE as usize {
                 dispatch(shell, Event::Ready);
                 last_input = Instant::now();
                 continue;
             }
-            let info = wifi::object_info(session, handle).await?;
-            let photo = Photo::from(&info);
+            let (handle, photo, bytes) = if let Some(source) = remote.as_deref_mut() {
+                if g.items.is_empty() {
+                    source.originals.retain(|h, _| g.selected.contains_key(h));
+                }
+                let handle = source.gallery.handles[remaining as usize - 1];
+                let (photo, bytes) = wifi::remote_session::bounded(
+                    Duration::from_secs(15),
+                    std::future::pending(),
+                    source.row(session, handle),
+                )
+                .await?;
+                if !shell.core.current_remote(source.request) {
+                    return Err(Error::Canceled);
+                }
+                (handle, photo, bytes)
+            } else {
+                let handle = remaining;
+                let info = wifi::object_info(session, handle).await?;
+                let photo = Photo::from(&info);
+                let mut bytes = None;
+                if !inbox.saved(camera, &photo)
+                    && info.thumb_format != 0
+                    && info.thumb_size <= MAX_PREVIEW as u32
+                {
+                    match session.thumbnail(handle).await {
+                        Ok(data) => bytes = Some(data),
+                        Err(fujimod_ptp::Error::Response { .. }) => {}
+                        Err(e) => return Err(e.into()),
+                    }
+                }
+                (handle, photo, bytes)
+            };
             let id = stage::id(camera, &photo);
             let saved = inbox.saved(camera, &photo);
             let mut preview = false;
-            if !saved && info.thumb_format != 0 && info.thumb_size <= 4 * 1024 * 1024 {
-                match session.thumbnail(handle).await {
-                    Ok(data)
-                        if data.starts_with(&[0xff, 0xd8]) && data.len() <= 4 * 1024 * 1024 =>
-                    {
-                        let path = inbox.folder.join(format!("{id}.preview"));
-                        preview = fs::write(&path, data).is_ok();
-                        previews.0.push(path);
-                    }
-                    Ok(_) | Err(fujimod_ptp::Error::Response { .. }) => {}
-                    Err(e) => return Err(e.into()),
-                }
+            if let Some(data) =
+                bytes.filter(|data| data.starts_with(&[0xff, 0xd8]) && data.len() <= MAX_PREVIEW)
+            {
+                let path = inbox.folder.join(format!("{id}.preview"));
+                preview = fs::write(&path, data).is_ok();
+                previews.0.push(path);
             }
             dispatch(
                 shell,
@@ -202,7 +234,17 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
                 last_input = Instant::now();
                 dispatch(shell, Event::Input(action));
             }
-            Err(mpsc::RecvTimeoutError::Timeout) if last_input.elapsed() < CHOICE_TIMEOUT => {}
+            Err(mpsc::RecvTimeoutError::Timeout) if last_input.elapsed() < CHOICE_TIMEOUT => {
+                if remote.is_some() && checked.elapsed() >= CHECK_CAMERA {
+                    wifi::remote_session::bounded(
+                        Duration::from_secs(10),
+                        std::future::pending(),
+                        wifi::events(session),
+                    )
+                    .await?;
+                    checked = Instant::now();
+                }
+            }
             _ => return Err(Error::Timeout("Camera selection expired".into())),
         }
     }
@@ -269,7 +311,7 @@ async fn transfer<S: AsyncRead + AsyncWrite + Unpin>(
         })
         .await;
     }
-    let selected = select(session, camera, inbox, shell, actions, p.offered).await?;
+    let selected = select(session, camera, inbox, shell, actions, p.offered, None).await?;
     p.total = selected.len() as u32;
     wifi::progress(session, 0, p.total).await?;
     for (handle, photo) in selected.into_iter().rev() {

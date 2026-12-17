@@ -145,8 +145,8 @@ impl<'a> Listener<'a> {
                 input(wake.map_or(-1, AsRawFd::as_raw_fd)),
             ];
             // A stop wakes the second descriptor without a timer or TCP traffic.
-            // Preserve a bounded wait if the local socket pair was unavailable.
-            let timeout = if wake.is_some() { -1 } else { 1000 };
+            // Recheck phone-initiated Review even when PC discovery is unavailable.
+            let timeout = 1000;
             // SAFETY: both descriptors are borrowed for the duration of this call.
             if unsafe { libc::poll(descriptors.as_mut_ptr(), 2, timeout) } < 0 {
                 let error = io::Error::last_os_error();
