@@ -1173,6 +1173,106 @@ impl Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn move_to(kind: PairingKind, from: &str, to: &str, create: bool) -> Connect {
+        Connect::MovePairing {
+            kind,
+            from: from.into(),
+            to: to.into(),
+            create,
+        }
+    }
+
+    #[test]
+    fn move_keeps_remote_receipt_ids_and_sync_account_across_relaunch() {
+        let service = Transfers::default();
+        let launch = Connect::Launch(Launch {
+            paired: Some("key".into()),
+            camera: Some(PLAYBACK.into()),
+            resume: Some(false),
+        });
+        let mut c = Connection::default();
+        c.update(launch.clone(), &service);
+        c.update(
+            Connect::RemoteContact {
+                id: "key".into(),
+                name: "X70".into(),
+                contact: 42.,
+            },
+            &service,
+        );
+        c.update(Connect::RestorePeer("172.20.10.4".into()), &service);
+        c.update(Connect::EditAddress("192.168.0.2".into()), &service);
+        c.update(move_to(PairingKind::Sync, "key", "second", true), &service);
+        assert_eq!(c.target().as_deref(), Some("172.20.10.4"));
+        assert_eq!(c.review_sources(), ["remote:second", "key"]);
+        assert_eq!(c.slots[1].sync, "key");
+        assert_eq!(c.slots[0].sync, "second");
+        c.update(Connect::InspectCamera("key".into()), &service);
+        assert_eq!(c.target().as_deref(), Some("192.168.0.2"));
+        assert_eq!(c.review_sources(), ["remote:key", PLAYBACK]);
+        c.update(
+            move_to(PairingKind::Remote, "key", "second", false),
+            &service,
+        );
+        assert!(c.book().valid());
+        let mut next = Connection::default();
+        next.update(Connect::RestoreDirectory(c.book()), &service);
+        next.update(launch, &service);
+        assert_eq!(next.review_sources(), ["remote:key", "key"]);
+        assert_eq!(next.slots[1].contact, 42.);
+        assert_eq!(next.slots[1].remote_name.as_deref(), Some("X70"));
+        assert!(next.slots[0].remote_name.is_none());
+        next.update(Connect::InspectCamera("key".into()), &service);
+        assert_eq!(next.review_sources(), ["remote:second", PLAYBACK]);
+        next.update(
+            move_to(PairingKind::Playback, "key", "second", false),
+            &service,
+        );
+        assert_eq!(next.target().as_deref(), Some("192.168.0.2"));
+        assert_eq!(next.review_sources(), ["remote:key", PLAYBACK, "key"]);
+        assert!(service.registrations.accepts(PLAYBACK, true));
+        next.update(Connect::ForgetRemote("second".into()), &service);
+        assert!(next.slots[1].remote_name.is_none());
+        assert_eq!(next.directory.current().sync.as_deref(), Some("key"));
+        assert_eq!(next.playback().as_deref(), Some(PLAYBACK));
+    }
+
+    #[test]
+    fn move_refuses_busy_or_occupied_destinations_and_restarts_idle_listener() {
+        let service = Transfers::default();
+        let mut c = Connection::default();
+        c.update(
+            Connect::RestoreCameras(vec!["A".into(), "B".into()]),
+            &service,
+        );
+        let (_, grant) = c.update(
+            Connect::Launch(Launch {
+                paired: None,
+                camera: None,
+                resume: Some(true),
+            }),
+            &service,
+        );
+        c.grant(grant.unwrap().attempt, true);
+        c.status.phase = Phase::Importing;
+        let new = move_to(PairingKind::Playback, "A", "third", true);
+        c.update(new.clone(), &service);
+        assert_eq!(c.directory.entries.len(), 2);
+        c.status.phase = Phase::Listening;
+        c.update(move_to(PairingKind::Playback, "A", "B", false), &service);
+        assert_eq!(c.playback().as_deref(), Some("A"));
+        assert_eq!(c.directory.entries[1].playback.as_deref(), Some("B"));
+        c.directory.current_mut().sync = Some("account".into());
+        assert!(matches!(
+            c.update(new, &service).0.as_slice(),
+            [Device::Stop]
+        ));
+        assert_eq!(c.camera().as_deref(), Some("third"));
+        assert_eq!(c.playback().as_deref(), Some("A"));
+        assert!(c.directory.current().sync.is_none());
+        assert!(c.update(Connect::Ended, &service).1.is_some());
+    }
+
     #[test]
     fn selected_profile_owns_each_pairing_even_with_identical_bodies() {
         let service = Transfers::default();
