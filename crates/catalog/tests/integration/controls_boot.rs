@@ -37,6 +37,19 @@ fn confirmed_combinations_load_from_controls() {
                 .collect::<Vec<_>>(),
             ["rear_command_dial.press", "shutter_button"]
         );
+        assert_eq!(gfx.boot[&BootMode::Sd].usb, Some(false));
+        assert_eq!(
+            gfx.boot[&BootMode::Sd]
+                .hold
+                .iter()
+                .map(|input| input.id.as_str())
+                .collect::<Vec<_>>(),
+            ["rear_command_dial.press", "ael_afl_button"]
+        );
+        assert_eq!(
+            gfx.boot[&BootMode::FirmwareUpdate].hold[0].id,
+            "disp_back_button"
+        );
         let xt1 = catalog.resolve_firmware("xt1-552").unwrap();
         let xt1_controls = xt1.physical_controls.as_ref().unwrap();
         let xt1_boot =
