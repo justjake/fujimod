@@ -8,6 +8,19 @@ import XCTest
     add(attachment)
   }
 
+  func testLiveActivityTapDestinations() {
+    let app = XCUIApplication()
+    app.launchArguments = ["-LiveTestPeer", "YES", "-receive", "NO"]
+    app.open(URL(string: "fujimod://camera")!)
+    XCTAssertTrue(app.navigationBars["Camera"].waitForExistence(timeout: 10))
+    capture("ActivityCamera")
+
+    let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+    app.open(URL(string: "fujimod://personal-hotspot")!)
+    XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 10))
+    capture("ActivitySettings")
+  }
+
   func testStudioApplyAndClear() {
     let app = XCUIApplication()
     app.launchArguments = ["-Studio", "success"]
