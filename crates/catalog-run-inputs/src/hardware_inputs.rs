@@ -1156,10 +1156,44 @@ pub struct StabilizerLink {
     /// Reply data by decimal command id; an id not listed replies 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replies: Option<BTreeMap<String, u64>>,
+    /// Declared block transfers (a virtual loader peer); without them the
+    /// link has its four-byte frames only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loader: Option<StabilizerLoader>,
     /// Output that holds the controller in reset while high.
     pub reset: GpioPad,
     /// Chip-select output and its active level.
     pub select: Select,
+}
+
+/// Declared block transfers of a virtual in-body stabilizer controller: block
+/// read and write sessions opened by link commands, packets of one block each
+/// (see `fujimod_emulator_xp4_io::stabilizer_link`). The controller side is
+/// not measured.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(rename = "ResetStabilizerLoader"))]
+pub struct StabilizerLoader {
+    /// Declared basis.
+    pub basis: String,
+    /// Data bytes of one block packet: a power of two.
+    pub block_bytes: u64,
+    /// Virtual ticks from power applied with the reset output high to the
+    /// ready pad going low (the loader start).
+    pub boot_ticks: u64,
+    /// Virtual ticks the ready pad stays low after a programming step.
+    pub busy_ticks: u64,
+    /// Value of never-written bytes.
+    pub erased: u64,
+    /// Command id that opens a read session; data bits 3..0 select a region.
+    pub read_command: u64,
+    /// Flash address each read selector (decimal) reads from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_regions: Option<BTreeMap<String, u64>>,
+    /// Command ids that open a write session, in order: block count, address
+    /// high half, address low half.
+    pub write_commands: Vec<u64>,
 }
 
 /// Declared temperature input facts.
