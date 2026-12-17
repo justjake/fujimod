@@ -260,10 +260,6 @@ impl Ports {
             }
             if request.purpose == Purpose::Register {
                 // Persist only after the positive reply was written successfully.
-                if !cameras.contains(&name) {
-                    cameras.push(name.clone());
-                    shell.core.registrations.restore(cameras);
-                }
                 shell.event(Event::Registered(name));
                 continue;
             }
