@@ -148,12 +148,14 @@ impl Connect {
             Self::RestoreCameras(_)
             | Self::RenameCamera { .. }
             | Self::RestoreDirectory(_)
-            | Self::LearnCamera { .. }
+            | Self::RemoteContact { .. }
             | Self::SearchBodies(_)
             | Self::ChooseBody(_)
             | Self::AddCamera(_) => {
                 return None;
             }
+            Self::MovePairing { .. } => "Connect.movePairing",
+            Self::ForgetRemote(_) => "Connect.forgetRemote",
             Self::InspectCamera(_) => "Connect.inspectCamera",
             Self::Start => "Connect.start",
             Self::Stop => "Connect.stop",

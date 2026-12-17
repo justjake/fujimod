@@ -1,6 +1,6 @@
 //! Decisions about receiving, independent of worker and OS lifetimes.
 use crate::bodies::BodyOption;
-use crate::profiles::CameraDirectory;
+use crate::profiles::{CameraBook, CameraDirectory, CameraSlot, PairingKind};
 use crate::{Phase, Transfers, View, browse::GalleryAction};
 use crux_core::capability::Operation;
 use facet::Facet;
@@ -26,7 +26,10 @@ pub enum Connect {
     Launch(Launch),
     Start,
     Stop,
-    DecideRegistration { id: u64, allow: bool },
+    DecideRegistration {
+        id: u64,
+        allow: bool,
+    },
     Pair,
     ShowCode,
     SavePairing,
@@ -49,11 +52,25 @@ pub enum Connect {
     RestoreCameras(Vec<String>),
     InspectCamera(String),
     AddCamera(String),
-    RestoreDirectory(CameraDirectory),
-    LearnCamera { id: String, name: String },
+    RestoreDirectory(CameraBook),
+    MovePairing {
+        kind: PairingKind,
+        from: String,
+        to: String,
+        create: bool,
+    },
+    RemoteContact {
+        id: String,
+        name: String,
+        contact: f64,
+    },
+    ForgetRemote(String),
     SearchBodies(Option<String>),
     ChooseBody(Option<String>),
-    RenameCamera { id: String, name: String },
+    RenameCamera {
+        id: String,
+        name: String,
+    },
     RestorePeer(String),
     EditAddress(String),
     RestoreAddress(String),
@@ -172,7 +189,7 @@ pub struct CameraProfile {
 }
 #[derive(Serialize, Facet)]
 pub struct ConnectionScreen {
-    directory: Option<CameraDirectory>,
+    book: Option<CameraBook>,
     bodies: Vec<BodyOption>,
     can_select_camera: bool,
     pub cameras: Vec<CameraProfile>,
@@ -223,6 +240,7 @@ pub struct Connection {
     background: Option<u64>,
     generation: u64,
     directory: CameraDirectory,
+    slots: Vec<CameraSlot>,
     restored: bool,
     search: Option<String>,
     stock: Vec<String>,
@@ -342,9 +360,24 @@ impl Connection {
                     Phase::Listening | Phase::Registered | Phase::Complete
                 ))
     }
+    fn book(&self) -> CameraBook {
+        CameraBook {
+            directory: self.directory.clone(),
+            slots: self.slots.clone(),
+        }
+    }
+    fn remote_id(&self) -> String {
+        let id = &self.directory.selected;
+        let key = self
+            .slots
+            .iter()
+            .find(|s| &s.profile == id)
+            .map_or(id, |s| &s.remote);
+        format!("remote:{key}")
+    }
     pub(crate) fn review_sources(&self) -> Vec<String> {
         let entry = self.directory.current();
-        let mut sources = vec![format!("remote:{}", entry.id)];
+        let mut sources = vec![self.remote_id()];
         sources.extend(entry.playback.clone());
         sources.extend(entry.sync.clone());
         sources
@@ -354,7 +387,7 @@ impl Connection {
             return None;
         }
         self.remote_wifi
-            .map(|_| format!("remote:{}", self.directory.selected))
+            .map(|_| self.remote_id())
             .or_else(|| self.playback())
     }
     pub fn grant(&mut self, id: u64, allowed: bool) -> Vec<Device> {
@@ -403,12 +436,41 @@ impl Connection {
                 }
             }
             RestoreDirectory(book) if !self.launched && book.valid() => {
-                self.directory = book;
+                self.directory = book.directory;
+                self.slots = book.slots;
                 self.restored = true;
             }
-            LearnCamera { id, name } => {
-                if let Some(entry) = self.directory.entries.iter_mut().find(|e| e.id == id) {
-                    entry.learn(&name);
+            RemoteContact { id, name, contact } if self.directory.selected == id => {
+                if let Some(slot) = self.slots.iter_mut().find(|s| s.profile == id) {
+                    self.directory.current_mut().learn(&name);
+                    slot.remote_name = Some(name);
+                    slot.contact = contact;
+                }
+            }
+            ForgetRemote(id) if self.directory.selected == id && self.can_reconfigure() => {
+                if let Some(slot) = self.slots.iter_mut().find(|s| s.profile == id) {
+                    slot.remote_name = None;
+                    slot.contact = 0.;
+                }
+                self.remote_wifi = None;
+            }
+            MovePairing {
+                kind,
+                from,
+                to,
+                create,
+            } if self.can_select()
+                && self.can_reconfigure()
+                && !service.remote_pending()
+                && (self.idle()
+                    || (self.status.offer.is_none() && self.status.gallery.is_none())) =>
+            {
+                if self
+                    .directory
+                    .move_pairing(&mut self.slots, kind, &from, &to, create)
+                {
+                    self.select(to, service, &mut tasks);
+                    self.remote_wifi = None;
                 }
             }
             SearchBodies(query) => self.search = query,
@@ -421,6 +483,7 @@ impl Connection {
                     && !id.is_empty()
                     && !self.directory.entries.iter().any(|e| e.id == id) =>
             {
+                self.slots.push(CameraSlot::new(&id));
                 self.directory.add(id.clone());
                 self.select(id, service, &mut tasks);
             }
@@ -452,6 +515,12 @@ impl Connection {
                         .collect();
                 } else {
                     self.directory.initialize(l.paired, &self.stock);
+                    self.slots = self
+                        .directory
+                        .entries
+                        .iter()
+                        .map(|e| CameraSlot::new(&e.id))
+                        .collect();
                 }
                 service.registrations.restore(self.stock.clone());
                 service
@@ -961,7 +1030,7 @@ impl Connection {
             ),
         };
         ConnectionScreen {
-            directory: self.launched.then(|| self.directory.clone()),
+            book: self.launched.then(|| self.book()),
             bodies: self
                 .search
                 .as_deref()
@@ -1134,7 +1203,7 @@ mod tests {
             c.update(Connect::Ended, &service);
         }
         let mut next = Connection::default();
-        next.update(Connect::RestoreDirectory(c.directory.clone()), &service);
+        next.update(Connect::RestoreDirectory(c.book()), &service);
         next.update(launch(), &service);
         assert_eq!(next.camera().as_deref(), Some("second"));
         let view = next.view(&service, None);
