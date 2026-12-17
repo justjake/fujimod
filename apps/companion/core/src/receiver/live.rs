@@ -718,6 +718,51 @@ mod tests {
             } else {
                 fs::write(folder.join("pair"), [7; 36]).unwrap();
                 fs::write(folder.join("image"), &image).unwrap();
+                // Exercise both a signed refusal and a fresh position on
+                // the real listener before accepting any JPEG bytes.
+                use crate::{
+                    connection::Fix,
+                    geolocation::{GeoMode, Geolocation},
+                };
+                let mut geo = Geolocation::default();
+                geo.select(
+                    if attempt == 0 {
+                        GeoMode::Record
+                    } else {
+                        GeoMode::Push
+                    },
+                    shell.core,
+                    Some(&listener.camera),
+                );
+                geo.permission(true, shell.core);
+                geo.sample(
+                    Fix {
+                        time: time::OffsetDateTime::now_utc().unix_timestamp() as f64
+                            - 978_307_201.,
+                        latitude: -45.5,
+                        longitude: 90.25,
+                        accuracy: 100.,
+                    },
+                    shell.core,
+                );
+                let probe = std::process::Command::new(std::env::var("PEER").unwrap())
+                    .arg(folder.join("pair"))
+                    .arg("location")
+                    .arg(r"DCIM\100_FUJI\DSCF0001.JPG")
+                    .arg("-")
+                    .stdout(std::process::Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                listener.accept(&shell).unwrap();
+                let result = probe.wait_with_output().unwrap();
+                if attempt == 0 {
+                    assert_eq!(result.status.code(), Some(1));
+                    assert!(result.stdout.is_empty());
+                } else {
+                    assert_eq!(result.status.code(), Some(3));
+                    assert!(result.stdout.starts_with(b"4530.000000,S 09015.000000,E "));
+                }
+                assert_eq!(sink.photos.len(), attempt);
                 let child = std::process::Command::new(std::env::var("PEER").unwrap())
                     .arg(folder.join("pair"))
                     .arg(folder.join("image"))
