@@ -159,6 +159,12 @@ impl Destination for Inbox<'_> {
             return Err(fail("Invalid camera file"));
         }
         // A disconnected camera can reuse handles. Restart only the unfinished file.
+        {
+            let mut monitor = self.shell.core.monitor();
+            if monitor.receiving_stock {
+                monitor.stock_filename = Some(photo.filename.clone());
+            }
+        }
         self.active = Some(File::create(self.folder.join("incoming.part")).map_err(fail)?);
         self.offset = 0;
         self.last_display = Some(std::time::Instant::now());

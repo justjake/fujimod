@@ -13,6 +13,7 @@ pub struct ConnectionEntry {
 
 #[derive(Clone, Debug, Default, Serialize, Facet)]
 pub struct PhotoTransfer {
+    pub filename: Option<String>,
     pub completed: u32,
     pub depth: u32,
     pub total: u32,
@@ -100,6 +101,7 @@ impl std::ops::DerefMut for Monitors {
 pub(crate) struct Monitor {
     pub view: DeliveryScreen,
     pub last_stock: Option<PhotoTransfer>,
+    pub stock_filename: Option<String>,
     pub report: bool,
     pub receiving_stock: bool,
     stock_start: Option<Instant>,
@@ -202,7 +204,7 @@ impl Monitor {
         self.pending = None;
     }
 
-    pub fn live_offer(&mut self, id: String, size: u32, depth: u32, now: Instant) {
+    pub fn live_offer(&mut self, id: String, filename: &str, size: u32, depth: u32, now: Instant) {
         self.receiving_stock = false;
         // The peer may have missed our last STORED and still include it in depth.
         if self.last_receipt.take().as_ref() == Some(&id)
@@ -211,6 +213,7 @@ impl Monitor {
             p.completed = p.completed.saturating_sub(1);
         }
         self.offer(size, depth, now);
+        self.view.current.as_mut().unwrap().filename = Some(filename.to_owned());
         self.pending = Some(id);
     }
 
@@ -307,6 +310,7 @@ impl Monitor {
         let depth = p.total.saturating_sub(p.saved);
         if p.bytes == 0 || self.view.current.is_none() {
             self.offer(p.size, depth, now);
+            self.view.current.as_mut().unwrap().filename = self.stock_filename.take();
         }
         self.progress(p.bytes, depth, now);
     }
@@ -324,6 +328,7 @@ impl Monitor {
             return;
         };
         self.last_receipt = self.pending.take();
+        p.filename = None;
         p.completed += 1;
         p.depth = p.depth.saturating_sub(1);
         let left = p.depth;
@@ -356,7 +361,7 @@ mod tests {
         let mut m = Monitor::default();
         let start = Instant::now();
         let at = |seconds| start + Duration::from_secs(seconds);
-        m.live_offer("a".into(), 1_000_000, 2, start);
+        m.live_offer("a".into(), "a.JPG", 1_000_000, 2, start);
         m.progress(250_000, 2, at(1));
         let p = m.view.current.as_ref().unwrap();
         assert_eq!((p.photo_progress, p.queue_progress), (0.25, 0.125));
@@ -379,11 +384,11 @@ mod tests {
         m.progress(1_000_000, 3, at(52));
         assert_eq!(m.view.current.as_ref().unwrap().status, "Saving");
         m.acknowledged(false);
-        m.live_offer("a".into(), 1_000_000, 3, at(53));
+        m.live_offer("a".into(), "a.JPG", 1_000_000, 3, at(53));
         m.acknowledged(true);
-        m.live_offer("b".into(), 500_000, 2, at(54));
+        m.live_offer("b".into(), "b.JPG", 500_000, 2, at(54));
         m.interrupted();
-        m.live_offer("b".into(), 500_000, 2, at(55));
+        m.live_offer("b".into(), "b.JPG", 500_000, 2, at(55));
         let p = m.view.current.unwrap();
         assert_eq!(
             (p.completed, p.total, p.received, p.kilobytes_per_second),
