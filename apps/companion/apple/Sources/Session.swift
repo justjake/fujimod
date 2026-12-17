@@ -26,7 +26,7 @@ import SwiftUI
     return keyStore(for: slot.sync, primary: first.id)
   }
 
-  private func savedBook() throws -> CameraBook? {
+  static func savedBook(from defaults: UserDefaults, forKey directoryKey: String) throws -> CameraBook? {
     if let data = defaults.dictionary(forKey: directoryKey)?["book"] as? Data {
       return try CameraBook.bincodeDeserialize(input: Array(data))
     }
@@ -41,6 +41,7 @@ import SwiftUI
     }
     return CameraBook(directory: directory, slots: slots)
   }
+
   let entry = PairingEntry()
   let assets = PhotoAdapter()
   private let files: RecipeFiles
@@ -112,7 +113,7 @@ import SwiftUI
         }
       #endif
       let profile = try primaryPairing.exists() ? primaryPairing.identity() : nil
-      var book = try savedBook()
+      var book = try Self.savedBook(from: defaults, forKey: directoryKey)
       if var saved = book, let first = saved.directory.entries.first {
         for i in saved.directory.entries.indices {
           guard let slot = saved.slots.first(where: { $0.profile == saved.directory.entries[i].id }) else {
