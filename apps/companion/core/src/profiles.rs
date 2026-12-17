@@ -170,7 +170,7 @@ pub struct BodyOption {
 
 pub fn catalog(query: &str) -> Vec<BodyOption> {
     let query = compact(query);
-    BODIES
+    let mut matches: Vec<_> = BODIES
         .iter()
         .filter(|(asset, name, generation, wireless)| {
             compact(asset).contains(&query)
@@ -184,7 +184,13 @@ pub fn catalog(query: &str) -> Vec<BodyOption> {
             generation: generation.into(),
             wireless: wireless.into(),
         })
-        .collect()
+        .collect();
+    // Keep newest-first order within each group. A search for X100 should
+    // start with the X100 series before matching the middle of GFX100.
+    if !query.is_empty() {
+        matches.sort_by_key(|row| !compact(&row.title).starts_with(&query));
+    }
+    matches
 }
 
 #[cfg(test)]
@@ -204,6 +210,7 @@ mod tests {
         assert_eq!(identify("FUJIFILM X-T30 II"), Some("X-T30-II"));
         assert_eq!(identify("Pocket X70"), None);
         assert!(catalog("x100 vi").iter().any(|row| row.asset == "X100VI"));
+        assert_eq!(catalog("x100")[0].asset, "X100VI");
         let rows = catalog("");
         assert_eq!(
             rows.len(),

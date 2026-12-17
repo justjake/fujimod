@@ -207,7 +207,6 @@ pub struct Connection {
     directory: CameraDirectory,
     restored: bool,
     search: Option<String>,
-    registering: Option<(String, String)>,
     stock: Vec<String>,
     nicknames: std::collections::BTreeMap<String, String>,
     receiving_stock: bool,
@@ -297,6 +296,9 @@ impl Connection {
         let old_target = self.target();
         let had_key = self.directory.current().sync.is_some();
         self.directory.selected = id;
+        service
+            .registrations
+            .select(&self.directory.selected, self.playback());
         self.issue = None;
         // The phone proves knowledge of the key before reading any camera
         // metadata. Changing keys therefore requires replacing the listener.
@@ -411,6 +413,9 @@ impl Connection {
                     self.directory.initialize(l.paired, &self.stock);
                 }
                 service.registrations.restore(self.stock.clone());
+                service
+                    .registrations
+                    .select(&self.directory.selected, self.playback());
                 tasks.push(Device::Restore(None));
                 if l.resume.unwrap_or(true) {
                     let (more, auth) = self.update(Start, service);
@@ -472,10 +477,6 @@ impl Connection {
                 );
             }
             DecideRegistration { id, allow } if self.run == Run::Running => {
-                if let Some(request) = service.registrations.prompt().filter(|r| r.id == id) {
-                    self.registering =
-                        allow.then(|| (request.camera, self.directory.selected.clone()));
-                }
                 service.registrations.decide(id, allow);
             }
             Stop if self.run == Run::Permission || self.run == Run::Running => {
@@ -555,6 +556,7 @@ impl Connection {
                         self.stock.retain(|name| name != &id);
                         service.registrations.restore(self.stock.clone());
                         self.directory.current_mut().playback = None;
+                        service.registrations.select(&self.directory.selected, None);
                         service.monitor().forget(&id);
                         self.activities.remove(&id);
                         tasks.push(Device::Remember(self.stock.clone()));
@@ -627,19 +629,16 @@ impl Connection {
                     monitor.stop_all();
                 }
                 drop(monitor);
-                if let Some(names) = service.registrations.take_completed() {
-                    for name in names.iter().filter(|name| !self.stock.contains(name)) {
-                        let owner = self
-                            .registering
-                            .take()
-                            .filter(|(camera, _)| camera == name)
-                            .map(|(_, id)| id)
-                            .unwrap_or_else(|| self.directory.selected.clone());
-                        if let Some(entry) =
-                            self.directory.entries.iter_mut().find(|e| e.id == owner)
-                        {
-                            entry.playback = Some(name.clone());
-                            entry.learn(name);
+                let registrations = service.registrations.take_completed();
+                if !registrations.is_empty() {
+                    for (owner, name) in registrations {
+                        for entry in &mut self.directory.entries {
+                            if entry.id == owner {
+                                entry.playback = Some(name.clone());
+                                entry.learn(&name);
+                            } else if entry.playback.as_ref() == Some(&name) {
+                                entry.playback = None;
+                            }
                         }
                     }
                     self.stock = self
@@ -648,9 +647,10 @@ impl Connection {
                         .iter()
                         .filter_map(|e| e.playback.clone())
                         .collect();
-                    if names != self.stock {
-                        service.registrations.restore(self.stock.clone());
-                    }
+                    service.registrations.restore(self.stock.clone());
+                    service
+                        .registrations
+                        .select(&self.directory.selected, self.playback());
                     tasks.push(Device::Remember(self.stock.clone()));
                 }
                 if matches!(event, Ended) {

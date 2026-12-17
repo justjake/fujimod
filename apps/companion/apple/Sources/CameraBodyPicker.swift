@@ -57,7 +57,7 @@ struct CameraBodyPicker: View {
                   Group {
                     Text(model.generation)
                     if !model.wireless.isEmpty { Text(model.wireless) }
-                  }.font(.caption).foregroundStyle(.secondary)
+                  }.font(.footnote).foregroundStyle(.secondary)
                 }.fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 if selected { checkmark }
@@ -70,6 +70,7 @@ struct CameraBodyPicker: View {
           }
         }
       }
+      .contentMargins(.top, 12, for: .scrollContent)
       .listSectionSpacing(14)
       .overlay {
         if !query.isEmpty && view.bodies.isEmpty {
