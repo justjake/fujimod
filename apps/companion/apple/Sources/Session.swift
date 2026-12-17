@@ -101,11 +101,6 @@ import SwiftUI
           Launch(
             camera: defaults.string(forKey: "camera"), paired: profile,
             resume: resume)))
-      if let profile, let link = defaults.dictionary(forKey: "PlaybackLink"),
-        link["sync"] as? String == profile, let name = link["playback"] as? String,
-        let linked = link["linked"] as? Bool {
-        connect(.linkPlayback(sync: profile, playback: name, linked: linked))
-      }
     } catch {
       Diagnostics.shared.record("pairingError", ["code": (error as NSError).code])
       connect(.failure(error.localizedDescription))
@@ -129,10 +124,6 @@ import SwiftUI
     connect(.renameCamera(id: id, name: name))
   }
 
-  func linkPlayback(sync: String, playback: String, linked: Bool) {
-    defaults.set(["sync": sync, "playback": playback, "linked": linked], forKey: "PlaybackLink")
-    connect(.linkPlayback(sync: sync, playback: playback, linked: linked))
-  }
   func connect(_ input: Connect) { send(.connection(input)) }
   func importRecipe(_ url: URL) { Task { recipe(await files.read(url)) } }
   func send(_ event: CompanionTypes.Event) {
@@ -281,10 +272,6 @@ import SwiftUI
     case .rememberPeer(let ip):
       defaults.set(ip.isEmpty ? nil : ip, forKey: "LastPeer")
     case .remember(let names):
-      if let name = defaults.dictionary(forKey: "PlaybackLink")?["playback"] as? String,
-        !names.contains(name) {
-        defaults.removeObject(forKey: "PlaybackLink")
-      }
       defaults.set(names, forKey: "registeredCameras")
       defaults.removeObject(forKey: "camera")
     case .resume(let enabled):
@@ -313,7 +300,6 @@ import SwiftUI
     case .forget:
       do {
         try pairing.forget()
-        defaults.removeObject(forKey: "PlaybackLink")
         rememberReceiver(false)
         connect(.forgotten)
       } catch {
