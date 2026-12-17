@@ -6,7 +6,7 @@ struct Review: View {
   var body: some View {
     let v = session.view.connection
     Group {
-      if v.galleryPages > 0 {
+      if v.galleryCount > 0 {
         CameraReview()
       } else {
         ScrollView {
