@@ -344,6 +344,13 @@ fn hosted(browse: Option<&Browse>, port: u16, events: u16, video: u16) -> (Camer
 #[ignore = "requires the iOS Companion UI test on loopback TCP port 55740"]
 fn x70_companion_review_peer() {
     let browse = Browse::new();
+    // Identical size and timestamp. Only the filename distinguishes the
+    // unselected neighbor when checking receipts on the second visit.
+    std::fs::write(
+        browse.root.join("sd-card/DCIM/100_FUJI/DSCF0002.JPG"),
+        &browse.original,
+    )
+    .unwrap();
     let (mut camera, _) = hosted(Some(&browse), PTP_PORT, EVENT_PORT, VIDEO_PORT);
     eprintln!("Waiting for Companion Review");
     let mut confirmed = 0;
@@ -364,6 +371,9 @@ fn x70_companion_review_peer() {
             restarted = true;
             continue;
         }
+        if confirmed == 2 && state["phase"] == "Idle" {
+            return;
+        }
         if connections.is_empty() {
             std::thread::sleep(Duration::from_millis(75));
             continue;
@@ -381,10 +391,6 @@ fn x70_companion_review_peer() {
                 .unwrap();
             confirmed += 1;
             eprintln!("Confirmed gallery {confirmed}");
-        }
-        if confirmed == 2 && last["received"]["bytes"].as_u64().unwrap_or(0) > 450 {
-            camera.run_for(2.0).unwrap();
-            return;
         }
     }
     panic!("Companion did not finish both visits: {}", phone(&camera));
