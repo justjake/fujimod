@@ -28,6 +28,8 @@
       let all = app.buttons["Select All"]
       XCTAssertTrue(all.wait(for: \.isEnabled, toEqual: true, timeout: 40))
       XCTAssertTrue(app.staticTexts["Page 1 of 2"].exists)
+      let title = app.navigationBars["Review"]
+      XCTAssertTrue(title.exists)
       capture("RemoteReview")
       photo.tap()
       let stars = app.buttons["4 stars"]
@@ -48,6 +50,7 @@
       let total = 26
       XCTAssertTrue(app.buttons["Import \(total)"].waitForExistence(timeout: 15))
       Thread.sleep(forTimeInterval: 0.5)
+      XCTAssertTrue(title.exists)
       capture("RemoteAll")
       app.buttons["Delete from camera"].tap()
       XCTAssertTrue(app.alerts["Camera deletion unavailable"].waitForExistence(timeout: 5))
@@ -58,6 +61,7 @@
       photo.tap()
       let download = app.buttons["Import 1"]
       XCTAssertTrue(download.waitForExistence(timeout: 5))
+      XCTAssertTrue(title.exists)
       capture("RemoteSelection")
       download.tap()
       XCTAssertTrue(download.waitForNonExistence(timeout: 15))
@@ -82,7 +86,9 @@
       XCTAssertTrue(photo.waitForExistence(timeout: 4))
       XCTAssertFalse(neighbor.exists)
       all.tap()
-      XCTAssertTrue(app.navigationBars["1 Selected"].waitForExistence(timeout: 10))
+      XCTAssertTrue(photo.wait(for: \.isSelected, toEqual: true, timeout: 10))
+      XCTAssertTrue(title.exists)
+      XCTAssertEqual(all.value as? String, "1 selected")
       XCTAssertFalse(app.buttons["Import"].isEnabled)
       capture("RemoteSaved")
       app.buttons["Unsaved"].tap()
