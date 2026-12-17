@@ -133,14 +133,14 @@ pub struct Archive {
 #[derive(Default)]
 pub struct Transfers {
     pub(crate) registrations: crate::registration::Registrations,
-    pub(crate) monitor: Mutex<crate::delivery::Monitor>,
+    pub(crate) monitor: Mutex<crate::delivery::Monitors>,
     pub track: Mutex<std::collections::VecDeque<crate::connection::Fix>>,
     pub journal: Mutex<()>,
     pub archive: Mutex<Archive>,
     status: Mutex<View>,
 }
 impl Transfers {
-    pub(crate) fn monitor(&self) -> std::sync::MutexGuard<'_, crate::delivery::Monitor> {
+    pub(crate) fn monitor(&self) -> std::sync::MutexGuard<'_, crate::delivery::Monitors> {
         self.monitor.lock().unwrap()
     }
     pub(crate) fn receiver(&self) -> View {

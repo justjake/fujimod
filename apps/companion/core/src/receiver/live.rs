@@ -177,6 +177,7 @@ impl<'a> Listener<'a> {
                 return Err(e.into());
             }
         };
+        shell.core.monitor().activate(&self.camera);
         let notify = || shell.refresh();
         let conn = Connection::new(Some(shell.core)).notify(&notify);
         shell.refresh();

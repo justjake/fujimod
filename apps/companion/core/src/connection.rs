@@ -42,6 +42,8 @@ pub enum Connect {
     Retry(String),
     Check,
     Expired(u64),
+    RestoreCameras(Vec<String>),
+    InspectCamera(String),
     RestorePeer(String),
     EditAddress(String),
     RestoreAddress(String),
@@ -60,7 +62,7 @@ pub enum Device {
     Stop,
     Restore(Option<String>),
     Check,
-    Remember(String),
+    Remember(Vec<String>),
     Resume(bool),
     Code,
     SaveKey,
@@ -128,7 +130,15 @@ pub struct CameraControl {
     enabled: bool,
 }
 #[derive(Serialize, Facet)]
+pub struct ReceiverCamera {
+    id: String,
+    name: String,
+    activity: crate::activity::ActivityScreen,
+}
+#[derive(Serialize, Facet)]
 pub struct ConnectionScreen {
+    pub cameras: Vec<ReceiverCamera>,
+    pub showing_paired: bool,
     pub stock_camera: Option<String>,
     activity: crate::activity::ActivityScreen,
     pc_photo: Option<crate::delivery::PhotoTransfer>,
@@ -168,9 +178,10 @@ pub struct Connection {
     background: Option<u64>,
     generation: u64,
     paired: Option<String>,
-    stock: Option<String>,
+    stock: Vec<String>,
+    inspected: Option<String>,
     receiving_stock: bool,
-    activity: crate::activity::Activity,
+    activities: std::collections::BTreeMap<String, crate::activity::Activity>,
     pub(crate) signals: Vec<crate::delivery::Diagnostic>,
     pairing: bool,
     code: bool,
@@ -222,7 +233,10 @@ impl Connection {
         )
     }
     pub fn camera(&self) -> Option<String> {
-        self.paired.clone().or_else(|| self.stock.clone())
+        self.inspected
+            .clone()
+            .or_else(|| self.paired.clone())
+            .or_else(|| self.stock.first().cloned())
     }
     fn target(&self) -> Option<String> {
         if self.address.trim().is_empty() {
@@ -248,7 +262,7 @@ impl Connection {
             Device::Resume(true),
             Device::Receive(Receive {
                 address: self.target(),
-                camera: self.stock.clone(),
+                camera: self.stock.first().cloned(),
                 paired: self.paired.is_some(),
             }),
         ]
@@ -258,10 +272,29 @@ impl Connection {
         let mut tasks = vec![];
         self.signals.clear();
         match event {
-            Route(wifi) => self.activity.route(wifi),
+            Route(wifi) => {
+                for activity in self.activities.values_mut() {
+                    activity.route(wifi);
+                }
+            }
+            InspectCamera(id) if self.paired.as_ref() == Some(&id) || self.stock.contains(&id) => {
+                self.inspected = Some(id);
+            }
+            RestoreCameras(names) if !self.launched => {
+                for name in names {
+                    if !name.trim().is_empty() && !self.stock.contains(&name) {
+                        self.stock.push(name);
+                    }
+                }
+            }
             Launch(l) if !self.launched => {
                 self.launched = true;
-                self.stock = l.camera.filter(|v| !v.trim().is_empty());
+                if let Some(name) = l.camera.filter(|v| !v.trim().is_empty())
+                    && !self.stock.contains(&name)
+                {
+                    self.stock.push(name);
+                }
+                service.registrations.restore(self.stock.clone());
                 self.paired = l.paired;
                 tasks.push(Device::Restore(None));
                 if l.resume {
@@ -285,10 +318,15 @@ impl Connection {
             Start if self.idle() => {
                 {
                     let mut monitor = service.monitor();
-                    monitor.last_stock = None;
+                    monitor.stop_all();
+                    if let Some(id) = self.camera() {
+                        monitor.activate(&id);
+                    }
                     monitor.receiving_stock = false;
                 }
-                self.activity.reset();
+                for activity in self.activities.values_mut() {
+                    activity.reset();
+                }
                 self.issue = None;
                 service.monitor().view.issue = None;
                 self.attempt += 1;
@@ -328,6 +366,7 @@ impl Connection {
             }
             SavePairing if self.code => tasks.push(Device::SaveKey),
             Paired(id) if self.code => {
+                self.inspected = None;
                 self.paired = Some(id);
                 self.pairing = false;
                 self.code = false;
@@ -342,9 +381,26 @@ impl Connection {
                 self.issue = None;
                 tasks.push(Device::Clear)
             }
-            Forget if self.idle() && self.paired.is_some() => tasks.push(Device::Forget),
+            Forget if self.idle() => {
+                if let Some(id) = self.camera() {
+                    if self.paired.as_ref() == Some(&id) {
+                        tasks.push(Device::Forget);
+                    } else {
+                        self.stock.retain(|name| name != &id);
+                        service.registrations.restore(self.stock.clone());
+                        self.inspected = None;
+                        service.monitor().forget(&id);
+                        self.activities.remove(&id);
+                        tasks.push(Device::Remember(self.stock.clone()));
+                    }
+                }
+            }
             Forgotten => {
-                *service.monitor() = Default::default();
+                if let Some(id) = self.paired.take() {
+                    service.monitor().forget(&id);
+                    self.activities.remove(&id);
+                }
+                self.inspected = None;
                 self.peer = None;
                 self.address.clear();
                 tasks.push(Device::RememberAddress(String::new()));
@@ -360,13 +416,16 @@ impl Connection {
                 self.signals = std::mem::take(&mut monitor.signals);
                 let hello = std::mem::take(&mut monitor.report);
                 if matches!(event, Ended) {
-                    self.activity.reset();
-                } else if self.paired.is_some() && self.run == Run::Running {
+                    for activity in self.activities.values_mut() {
+                        activity.reset();
+                    }
+                } else if !monitor.active.is_empty() && self.run == Run::Running {
+                    let activity = self.activities.entry(monitor.active.clone()).or_default();
                     let now = crate::delivery::timestamp() as i64;
-                    if hello && monitor.view.current.is_none() && !self.activity.view().announced {
-                        self.activity.hello(now);
+                    if hello && monitor.view.current.is_none() && !activity.view().announced {
+                        activity.hello(now);
                     } else {
-                        self.activity.render(&monitor.view, now);
+                        activity.render(&monitor.view, now);
                     }
                 }
                 if let Some(ip) = &monitor.view.peer
@@ -376,12 +435,12 @@ impl Connection {
                     tasks.push(Device::RememberPeer(ip.clone()));
                 }
                 if matches!(event, Ended) {
-                    monitor.stop();
+                    monitor.stop_all();
                 }
                 drop(monitor);
-                if let Some(camera) = service.registrations.take_completed() {
-                    self.stock = Some(camera.clone());
-                    tasks.push(Device::Remember(camera));
+                if let Some(names) = service.registrations.take_completed() {
+                    self.stock = names.clone();
+                    tasks.push(Device::Remember(names));
                 }
                 if matches!(event, Ended) {
                     self.run = Run::Idle;
@@ -486,28 +545,43 @@ impl Connection {
                 })
             }
         }
-        let status = self.status_label();
         let camera = self.camera();
+        let showing_paired = self.paired.is_some() && self.paired == camera;
+        let cameras: Vec<_> = self
+            .paired
+            .iter()
+            .chain(self.stock.iter())
+            .map(|id| {
+                let name = if self.paired.as_ref() == Some(id) {
+                    archive
+                        .items
+                        .iter()
+                        .rev()
+                        .filter(|r| &r.item.camera == id)
+                        .find_map(|r| r.model.clone())
+                        .unwrap_or_else(|| "X70".into())
+                } else {
+                    id.clone()
+                };
+                ReceiverCamera {
+                    id: id.clone(),
+                    name,
+                    activity: self.activities.get(id).cloned().unwrap_or_default().view(),
+                }
+            })
+            .collect();
+        let selected = cameras.iter().find(|c| Some(&c.id) == camera.as_ref());
+        let display_name = selected
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| "Add a camera".into());
         let model = archive
             .items
             .iter()
             .rev()
             .filter(|r| Some(&r.item.camera) == camera.as_ref())
-            .find_map(|r| r.model.clone());
-        let display_name = model.unwrap_or_else(|| {
-            if self.paired.is_some() {
-                "Fujimod".into()
-            } else {
-                self.stock.clone().unwrap_or_else(|| "Add a camera".into())
-            }
-        });
-        let has_pairing = self.paired.is_some();
-        let display_name = if has_pairing && (camera.is_none() || display_name == "Fujimod") {
-            "X70".into()
-        } else {
-            display_name
-        };
-        let normalized: String = display_name
+            .find_map(|r| r.model.clone())
+            .unwrap_or_else(|| display_name.clone());
+        let normalized: String = model
             .to_ascii_uppercase()
             .replace(".PNG", "")
             .chars()
@@ -527,7 +601,7 @@ impl Connection {
                 enabled: self.idle(),
             });
         }
-        if self.paired.is_some() {
+        if camera.is_some() {
             setup.push(CameraControl {
                 title: "Forget Camera".into(),
                 event: Connect::Forget,
@@ -535,32 +609,42 @@ impl Connection {
                 enabled: self.idle(),
             });
         }
-        let monitor = service.monitor();
-        let mut delivery = monitor.view.clone();
-        let pc_photo = if self.receiving_stock {
-            delivery
+        let monitors = service.monitor();
+        let current = camera.as_deref().unwrap_or_default();
+        let monitor = monitors.for_camera(current);
+        let visible = monitors.active.is_empty() || monitors.active == current;
+        let mut delivery = monitor.map(|m| m.view.clone()).unwrap_or_default();
+        let pc_photo = monitor.filter(|m| m.receiving_stock).and_then(|m| {
+            m.view
                 .current
                 .as_ref()
                 .filter(|p| p.status != "Waiting for Camera")
                 .cloned()
-                .or_else(|| monitor.last_stock.clone())
+                .or_else(|| m.last_stock.clone())
+        });
+        drop(monitors);
+        let status = if !visible && self.run == Run::Running {
+            "Listening"
         } else {
-            None
+            self.status_label()
         };
-        drop(monitor);
-        delivery.peer = delivery.peer.or_else(|| self.peer.clone());
+        if showing_paired {
+            delivery.peer = delivery.peer.or_else(|| self.peer.clone());
+        }
         delivery.address = self.address.clone();
         if delivery.issue.is_some() && s.phase == Phase::Failed {
             delivery.issue = None;
         }
         ConnectionScreen {
-            activity: self.activity.view(),
+            activity: selected.map(|c| c.activity.clone()).unwrap_or_default(),
+            cameras,
+            showing_paired,
             pc_photo,
             signals: self.signals.clone(),
             delivery,
-            stock_camera: self.stock.clone(),
+            stock_camera: camera.clone().filter(|_| !showing_paired),
             headline: match status {
-                "Listening" if self.paired.is_none() && self.stock.is_some() => {
+                "Listening" if !showing_paired && !self.stock.is_empty() => {
                     "Ready for playback import"
                 }
                 "Idle" if self.paired.is_none() && self.status.phase == Phase::Complete => {
@@ -591,10 +675,10 @@ impl Connection {
                 .clone()
                 .or_else(|| (!s.error.is_empty()).then(|| s.error.clone())),
             tracking: self.location,
-            progress: if active { s.fraction } else { 0. },
+            progress: if active && visible { s.fraction } else { 0. },
             choose: s.choose,
             can_choose: self.run == Run::Running
-                && self.stock.is_some()
+                && !self.stock.is_empty()
                 && matches!(
                     s.phase,
                     Phase::Listening | Phase::Registered | Phase::Complete
@@ -687,10 +771,12 @@ mod tests {
             // A fast camera can start importing before the UI refresh.
             service.observe(crate::Event::Connecting("X70".into()));
             let (tasks, a) = c.update(Connect::Refresh, &service);
-            assert!(matches!(&tasks[..],[Device::Remember(name)] if name=="X70"));
+            assert!(
+                matches!(&tasks[..],[Device::Remember(names), Device::BeginTransfer(_)] if names==&["X70"])
+            );
             assert!(a.is_none());
             assert!(c.update(Connect::Refresh, &service).0.is_empty());
-            assert_eq!(c.stock.as_deref(), Some("X70"));
+            assert_eq!(c.stock, ["X70"]);
             assert_eq!(c.paired, paired);
             assert!(c.run == Run::Running);
         }

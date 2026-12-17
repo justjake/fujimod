@@ -20,7 +20,8 @@ pub(crate) struct Registrations(Mutex<State>);
 struct State {
     sequence: u64,
     pending: Option<(Registration, mpsc::Sender<bool>)>,
-    completed: Option<String>,
+    known: Vec<String>,
+    changed: bool,
 }
 
 impl Registrations {
@@ -44,11 +45,26 @@ impl Registrations {
     }
 
     pub fn remember(&self, name: String) {
-        self.0.lock().unwrap().completed = Some(name);
+        let mut state = self.0.lock().unwrap();
+        if !state.known.contains(&name) {
+            state.known.push(name);
+            state.changed = true;
+        }
     }
 
-    pub fn take_completed(&self) -> Option<String> {
-        self.0.lock().unwrap().completed.take()
+    pub fn restore(&self, names: Vec<String>) {
+        let mut state = self.0.lock().unwrap();
+        state.known = names;
+        state.changed = false;
+    }
+
+    pub fn known(&self) -> Vec<String> {
+        self.0.lock().unwrap().known.clone()
+    }
+
+    pub fn take_completed(&self) -> Option<Vec<String>> {
+        let mut state = self.0.lock().unwrap();
+        std::mem::take(&mut state.changed).then(|| state.known.clone())
     }
 
     fn begin(&self, camera: String, address: String) -> (u64, mpsc::Receiver<bool>) {

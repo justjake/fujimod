@@ -42,6 +42,60 @@ pub(crate) fn timestamp() -> u64 {
         .as_millis() as u64
 }
 
+// One worker writes at a time. Keep each camera's samples and queue intact
+// when another camera takes its turn, independently of the UI selection.
+#[derive(Default)]
+pub(crate) struct Monitors {
+    pub active: String,
+    current: Monitor,
+    others: std::collections::BTreeMap<String, Monitor>,
+}
+impl Monitors {
+    pub fn activate(&mut self, camera: &str) {
+        if self.active == camera {
+            return;
+        }
+        let next = self.others.remove(camera).unwrap_or_default();
+        let previous = std::mem::replace(&mut self.current, next);
+        let old = std::mem::replace(&mut self.active, camera.to_owned());
+        if !old.is_empty() {
+            self.others.insert(old, previous);
+        }
+    }
+    pub fn for_camera(&self, id: &str) -> Option<&Monitor> {
+        if self.active == id {
+            Some(&self.current)
+        } else {
+            self.others.get(id)
+        }
+    }
+    pub fn forget(&mut self, id: &str) {
+        if self.active == id {
+            self.current = Monitor::default();
+            self.active.clear();
+        } else {
+            self.others.remove(id);
+        }
+    }
+    pub fn stop_all(&mut self) {
+        for m in std::iter::once(&mut self.current).chain(self.others.values_mut()) {
+            m.stop();
+            m.last_stock = None;
+        }
+    }
+}
+impl std::ops::Deref for Monitors {
+    type Target = Monitor;
+    fn deref(&self) -> &Monitor {
+        &self.current
+    }
+}
+impl std::ops::DerefMut for Monitors {
+    fn deref_mut(&mut self) -> &mut Monitor {
+        &mut self.current
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Monitor {
     pub view: DeliveryScreen,
