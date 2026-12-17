@@ -77,6 +77,13 @@ extern "C" fn callback(
 #[test]
 #[ignore = "requires exclusive use of the PC AUTO SAVE ports"]
 fn register_import_and_repeat() {
+    // Exercise discovery and playback both before and after QR pairing.
+    for paired in [false, true] {
+        registration_session(paired);
+    }
+}
+
+fn registration_session(paired: bool) {
     let (send, events) = mpsc::channel();
     let receive = || events.recv_timeout(TIMEOUT).unwrap();
     let path = env::temp_dir().join(format!("companion-peer-{}", std::process::id()));
@@ -84,6 +91,10 @@ fn register_import_and_repeat() {
     let receiver = thread::spawn(move || {
         let app = fm_new(false);
         let token = fm_receiver_new(0);
+        // SAFETY: only this thread owns the newly allocated receiver. Request
+        // an ephemeral loopback port, never the device's paired TCP port.
+        unsafe { (*token).loopback_port = Some(0) };
+        let key = [7u8; 32];
         let mut sink = Sink {
             folder,
             events: send,
@@ -102,7 +113,11 @@ fn register_import_and_repeat() {
                     c"FUJI-TEST".as_ptr(),
                     name.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
                     &[1; 16],
-                    std::ptr::null(),
+                    if paired && camera.is_some() {
+                        &key
+                    } else {
+                        std::ptr::null()
+                    },
                     std::ptr::null(),
                     false,
                     std::ptr::from_mut(&mut sink).cast(),

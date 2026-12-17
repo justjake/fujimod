@@ -8,6 +8,11 @@ import java.util.function.Predicate
 class CompanionCore(studio: Boolean = false) : AutoCloseable {
     companion object { init { System.loadLibrary("fujimod_companion") } }
 
+    /** Stable receipt scope for Launch.paired. Keep the key in platform storage. */
+    external fun pairingIdentity(key: ByteArray): String
+    /** Returns the square grayscale image width, or the error code for Connect.Code. */
+    external fun pairingQr(ssid: ByteArray, password: ByteArray, key: ByteArray, output: ByteArray): Int
+
     private external fun createNative(studio: Boolean): Long
     private external fun dropNative(handle: Long)
     private external fun updateNative(handle: Long, event: ByteArray): ByteArray

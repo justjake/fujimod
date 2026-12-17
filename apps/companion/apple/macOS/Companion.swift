@@ -144,6 +144,10 @@ private struct CameraHome: View {
               .textInputAutocapitalization(.never)
             #endif
         }
+        if let registration = v.registration {
+          Button(registration.title) { session.connect(registration.event) }
+            .disabled(!registration.enabled)
+        }
       }
       Button(v.primary) { session.connect(v.action) }.disabled(!v.enabled)
       if v.canChoose {

@@ -135,4 +135,10 @@ import XCTest
     XCTAssertEqual(failed.rows.first?.errors, true)
     XCTAssertNil(try record("receiver.Authenticated", connection: 4).alert)
   }
+
+  func testPairedReceiptScopeMatchesAndroid() {
+    var scope = [UInt8](repeating: 0, count: 32)
+    XCTAssertTrue(fm_pairing_identity([UInt8](repeating: 7, count: 32), &scope))
+    XCTAssertEqual(String(decoding: scope, as: UTF8.self), "3ae2c4d4f2ae37257f7403c52063c7b7")
+  }
 }

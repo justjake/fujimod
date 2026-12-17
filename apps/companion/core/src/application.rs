@@ -285,6 +285,9 @@ impl App for Companion {
     type ViewModel = Screen;
     type Effect = Effect;
     fn update(&self, event: Event, m: &mut Model) -> Command<Effect, Event> {
+        // Receiver diagnostics are delivered once, even if navigation renders
+        // another screen before the next network callback.
+        m.connection.signals.clear();
         m.diagnostic_event = match &event {
             Event::Pulse
             | Event::Connection(Connect::Sample(_) | Connect::Refresh | Connect::Code(_)) => None,

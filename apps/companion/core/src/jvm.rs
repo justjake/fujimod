@@ -17,6 +17,64 @@ use std::{
     ptr,
 };
 
+// Neither credentials nor QR pixels are Crux messages. They cross this synchronous
+// boundary only during pairing and never become part of a view or diagnostic.
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_fujimod_companion_CompanionCore_pairingIdentity(
+    mut env: JNIEnv,
+    _: JObject,
+    key: JByteArray,
+) -> jni::sys::jstring {
+    let key: Option<[u8; 32]> = env
+        .convert_byte_array(key)
+        .ok()
+        .and_then(|k| k.try_into().ok());
+    let Some(key) = key.filter(|k| k != &[0; 32]) else {
+        let _ = env.throw_new("java/lang/IllegalArgumentException", "Invalid pairing key");
+        return ptr::null_mut();
+    };
+    env.new_string(crate::pairing::identity(&key))
+        .map_or(ptr::null_mut(), |s| s.into_raw())
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_com_fujimod_companion_CompanionCore_pairingQr(
+    env: JNIEnv,
+    _: JObject,
+    ssid: JByteArray,
+    password: JByteArray,
+    key: JByteArray,
+    output: JByteArray,
+) -> jint {
+    let Ok(name) = env.convert_byte_array(ssid) else {
+        return -1;
+    };
+    let Ok(password) = env.convert_byte_array(password) else {
+        return -2;
+    };
+    let Some(key) = env
+        .convert_byte_array(key)
+        .ok()
+        .and_then(|k| k.try_into().ok())
+    else {
+        return -3;
+    };
+    let mut pixels = vec![0u8; 128 * 128];
+    let side = match crate::pairing::render(&name, &password, &key, &mut pixels) {
+        Ok(n) => n,
+        Err(code) => return code,
+    };
+    let count = side * side;
+    if env.get_array_length(&output).unwrap_or_default() < count {
+        return -3;
+    }
+    let signed: Vec<i8> = pixels[..count as usize].iter().map(|&b| b as i8).collect();
+    if env.set_byte_array_region(output, 0, &signed).is_err() {
+        return -3;
+    }
+    side
+}
+
 #[unsafe(no_mangle)]
 extern "system" fn Java_com_fujimod_companion_CompanionCore_createNative(
     _: JNIEnv,

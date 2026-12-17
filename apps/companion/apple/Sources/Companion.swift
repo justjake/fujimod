@@ -187,6 +187,10 @@ private struct CameraHome: View {
     Section {
       DisclosureGroup("PC AUTO SAVE") {
         PCImportPanel(destination: session.destination, editable: v.canSetup)
+        if let registration = v.registration {
+          Button(registration.title) { session.connect(registration.event) }
+            .disabled(!registration.enabled)
+        }
       }
       if v.canChoose {
         Toggle(

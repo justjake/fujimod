@@ -147,6 +147,7 @@ pub struct ConnectionScreen {
     pub(crate) display_name: String,
     pub(crate) illustration: Option<String>,
     pub(crate) setup: Vec<CameraControl>,
+    registration: Option<CameraControl>,
     pub(crate) status: String,
     pub(crate) issue: Option<String>,
     pub(crate) tracking: bool,
@@ -172,7 +173,7 @@ pub struct Connection {
     registering: bool,
     receiving_stock: bool,
     activity: crate::activity::Activity,
-    signals: Vec<crate::delivery::Diagnostic>,
+    pub(crate) signals: Vec<crate::delivery::Diagnostic>,
     pairing: bool,
     code: bool,
     location: bool,
@@ -293,7 +294,11 @@ impl Connection {
                 tasks.push(Device::RememberAddress(self.address.clone()));
             }
             Start if self.idle() && self.camera().is_some() => {
-                service.monitor().last_stock = None;
+                {
+                    let mut monitor = service.monitor();
+                    monitor.last_stock = None;
+                    monitor.receiving_stock = false;
+                }
                 self.activity.reset();
                 self.issue = None;
                 service.monitor().view.issue = None;
@@ -314,7 +319,11 @@ impl Connection {
                 tasks.push(Device::Stop);
             }
             Register if self.idle() => {
-                service.monitor().last_stock = None;
+                {
+                    let mut monitor = service.monitor();
+                    monitor.last_stock = None;
+                    monitor.receiving_stock = false;
+                }
                 self.issue = None;
                 service.monitor().view.issue = None;
                 self.run = Run::Running;
@@ -567,19 +576,17 @@ impl Connection {
                 enabled: self.idle(),
             });
         }
-        if self.camera().is_some() {
-            setup.push(CameraControl {
-                title: if self.stock.is_some() {
-                    "Register Another Camera"
-                } else {
-                    "Register PC AUTO SAVE"
-                }
-                .into(),
-                event: Connect::Register,
-                destructive: false,
-                enabled: self.can_register(),
-            });
-        }
+        let registration = self.camera().is_some().then(|| CameraControl {
+            title: if self.stock.is_some() {
+                "Register Another Camera"
+            } else {
+                "Register Camera"
+            }
+            .into(),
+            event: Connect::Register,
+            destructive: false,
+            enabled: self.can_register(),
+        });
         if self.paired.is_some() {
             setup.push(CameraControl {
                 title: "Forget Camera".into(),
@@ -622,6 +629,7 @@ impl Connection {
             }
             .into(),
             setup,
+            registration,
             display_name,
             illustration,
             status: status.into(),
