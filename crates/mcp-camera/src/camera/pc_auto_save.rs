@@ -66,11 +66,19 @@ impl Destination for Inbox {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Trial {
+    Import,
+    Saved,
+    Direct,
+    Gallery,
+}
+
 /// Imports every photo the camera offers, connecting once the bridge listens,
 /// and waits for the camera to close the connection.
 fn import(
     port: u16,
-    already_saved: bool,
+    trial: Trial,
     expected_name: String,
 ) -> Result<Vec<(String, Vec<u8>)>, String> {
     let started = Instant::now();
@@ -89,7 +97,37 @@ fn import(
     };
     let watcher = stream.try_clone().unwrap();
     let photos = futures_lite::future::block_on(async {
-        let (session, camera) = connect(AssertAsync::new(stream), &client).await?;
+        let (mut session, camera) = connect(AssertAsync::new(stream), &client).await?;
+        if matches!(trial, Trial::Direct | Trial::Gallery) {
+            use fujimod_fuji_wireless::{
+                begin_import, download, events, finish, gallery::Profile, object_info, progress,
+                remote,
+            };
+            let offered = begin_import(&mut session).await?;
+            assert_eq!(offered, 1);
+            let first = session.next_transaction();
+            eprintln!("{trial:?}: import accepted, requesting remote");
+            let result = if trial == Trial::Direct {
+                remote::start_legacy(&mut session).await
+            } else {
+                remote::start(&mut session, Profile::LegacyRemote).await
+            };
+            eprintln!(
+                "{trial:?}: {} transactions, result {result:?}",
+                session.next_transaction() - first
+            );
+            match result {
+                Ok(capture) => remote::stop(&mut session, &capture).await?,
+                Err(error) => eprintln!("{trial:?}: {error}"),
+            }
+            eprintln!("{trial:?}: events: {:x?}", events(&mut session).await?);
+            let info = object_info(&mut session, 1).await?;
+            let bytes = download(&mut session, 1, &info).await?;
+            progress(&mut session, 1, 1).await?;
+            finish(session).await?;
+            return Ok(vec![(info.filename, bytes)]);
+        }
+        let already_saved = trial == Trial::Saved;
         let mut inbox = Inbox {
             expected_name,
             already_saved,
@@ -114,17 +152,27 @@ fn import(
 
 #[test]
 fn the_x70_sends_a_photo_to_the_registered_pc() {
-    run_import("x70", "1.10", "x70-110", false);
+    run_import("x70", "1.10", "x70-110", Trial::Import);
 }
 
 #[test]
 fn the_x70_completes_when_the_pc_already_has_every_photo() {
-    run_import("x70", "1.10", "x70-110", true);
+    run_import("x70", "1.10", "x70-110", Trial::Saved);
 }
 
 #[test]
 fn the_x100t_sends_a_photo_to_the_registered_pc() {
-    run_import("x100t", "1.11", "x100t-111", false);
+    run_import("x100t", "1.11", "x100t-111", Trial::Import);
+}
+
+#[test]
+fn x70_remote_from_auto_save_direct() {
+    run_import("x70", "1.10", "x70-110", Trial::Direct);
+}
+
+#[test]
+fn x70_remote_from_auto_save_gallery() {
+    run_import("x70", "1.10", "x70-110", Trial::Gallery);
 }
 
 /// Keep the virtual network exchange with the test SD card for diagnosing a
@@ -158,13 +206,13 @@ fn network(camera: &Camera) -> Value {
         .expect("SDIO station")
 }
 
-fn run_import(body: &str, version: &str, firmware: &str, already_saved: bool) {
+fn run_import(body: &str, version: &str, firmware: &str, trial: Trial) {
     if !is_openable(firmware) {
         eprintln!("skipped: the library holds no openable {firmware}");
         return;
     }
     let directory = std::env::temp_dir().join(format!(
-        "fujimod-mcp-pc-auto-save-{firmware}-{already_saved}-{}",
+        "fujimod-mcp-pc-auto-save-{firmware}-{trial:?}-{}",
         std::process::id()
     ));
     let file = directory.join(PHOTO);
@@ -321,8 +369,28 @@ fn run_import(body: &str, version: &str, firmware: &str, already_saved: bool) {
 
     let (sender, received) = mpsc::channel();
     let expected_name = body.to_ascii_uppercase();
-    std::thread::spawn(move || sender.send(import(port, already_saved, expected_name)));
+    std::thread::spawn(move || sender.send(import(port, trial, expected_name)));
+    let mut last = None;
     let photos = loop {
+        if matches!(trial, Trial::Direct | Trial::Gallery) {
+            let word =
+                |a| u32::from_le_bytes(camera.read_memory(a, 4).unwrap().try_into().unwrap());
+            let state = [
+                word(0x19068b8),
+                word(0x19068bc),
+                word(0x190378c),
+                word(0x1904f60) & 0xffff,
+                word(0x19047d8) >> 16,
+                word(0x19390cc) & 0xffff,
+            ];
+            if last != Some(state) {
+                eprintln!(
+                    "{trial:?}: operation, lifecycle, handlers, camera, client, network step = {state:x?}, associated={}",
+                    network(camera)["associated"]
+                );
+                last = Some(state);
+            }
+        }
         if let Ok(result) = received.try_recv() {
             break result.unwrap();
         }
@@ -332,7 +400,7 @@ fn run_import(body: &str, version: &str, firmware: &str, already_saved: bool) {
         );
         camera.run_for(0.25).unwrap();
     };
-    if already_saved {
+    if trial == Trial::Saved {
         assert!(photos.is_empty());
     } else {
         assert_eq!(photos, [("DSCF0001.JPG".to_string(), photo())]);
