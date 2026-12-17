@@ -133,7 +133,12 @@ impl Ports {
         shell: &Shell,
         actions: &Actions,
     ) -> Result<()> {
-        let mut camera = opts.camera.clone();
+        let mut cameras = shell.core.registrations.known();
+        if let Some(name) = &opts.camera
+            && !cameras.contains(name)
+        {
+            cameras.push(name.clone());
+        }
         let mut pending = None;
         let mut declined = None;
         shell.event(Event::Listen);
@@ -152,7 +157,7 @@ impl Ports {
         while !service() {
             let offer = match pending.take() {
                 Some(next) => Some(next),
-                None => self.discover(camera.is_some())?,
+                None => self.discover(!cameras.is_empty())?,
             };
             let Some(ip) = offer.as_ref().map(|o| o.camera).or(direct) else {
                 std::thread::sleep(Duration::from_millis(100));
@@ -163,28 +168,26 @@ impl Ports {
                 let Some(name) = req.camera_name.as_deref().filter(|s| valid_name(s)) else {
                     return false;
                 };
-                if camera.as_deref() == Some(name) {
+                if cameras.iter().any(|known| known == name) {
                     return true;
                 }
                 if req.purpose != Purpose::Register {
                     return false;
                 }
                 // Ignore retransmissions of the same declined request.
-                if declined.as_ref().is_some_and(
+                let repeated = declined.as_ref().is_some_and(
                     |(addr, old, when): &(Ipv4Addr, String, Instant)| {
                         *addr == ip && old == name && when.elapsed() < Duration::from_secs(30)
                     },
-                ) || !shell.core.registrations.confirm(shell, name, peer.ip())
-                {
-                    if declined.as_ref().is_none_or(|(addr, old, when)| {
-                        *addr != ip || old != name || when.elapsed() >= Duration::from_secs(30)
-                    }) {
-                        declined = Some((ip, name.to_owned(), Instant::now()));
-                    }
-                    refused = true;
-                    return false;
+                );
+                if !repeated && shell.core.registrations.confirm(shell, name, peer.ip()) {
+                    return true;
                 }
-                true
+                if !repeated {
+                    declined = Some((ip, name.to_owned(), Instant::now()));
+                }
+                refused = true;
+                false
             };
             let result = if let Some(offer) = offer {
                 let listener = match offer.purpose {
@@ -205,7 +208,7 @@ impl Ports {
                         if service() {
                             return true;
                         }
-                        match self.discover(camera.is_some()) {
+                        match self.discover(!cameras.is_empty()) {
                             Ok(Some(next)) if next.camera != ip => pending = Some(next),
                             Err(e) => discovery_error = Some(e),
                             _ => (),
@@ -240,7 +243,9 @@ impl Ports {
             let name = request.camera_name.ok_or("Missing camera name")?;
             if request.purpose == Purpose::Register {
                 // Persist only after the positive reply was written successfully.
-                camera = Some(name.clone());
+                if !cameras.contains(&name) {
+                    cameras.push(name.clone());
+                }
                 shell.event(Event::Registered(name));
                 continue;
             }
@@ -267,7 +272,9 @@ fn receive_from(
 ) -> Result<()> {
     {
         let mut monitor = shell.core.monitor();
+        monitor.activate(&name);
         monitor.stop();
+        monitor.last_stock = None;
         monitor.receiving_stock = true;
     }
     shell.event(Event::Connecting(name.clone()));

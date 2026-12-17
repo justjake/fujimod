@@ -145,6 +145,8 @@ impl Connect {
     fn diagnostic_name(&self) -> Option<&'static str> {
         Some(match self {
             Self::Launch(_) => "Connect.launch",
+            Self::RestoreCameras(_) => return None,
+            Self::InspectCamera(_) => "Connect.inspectCamera",
             Self::Start => "Connect.start",
             Self::Stop => "Connect.stop",
             Self::DecideRegistration { allow: true, .. } => "Connect.allowCamera",
@@ -285,8 +287,7 @@ mod tests {
         for key in [
             "Tab.settings",
             "SettingsRoute.detail",
-            "Connect.allowCamera",
-            "Connect.declineCamera",
+            "Connect.start",
             "idle",
             "historyVisible",
             "photoDetail",
@@ -352,7 +353,8 @@ mod tests {
         {
             view.connection.status = status.into();
             let values = view.diagnostics();
-            assert_eq!(values["phase"], id as i64);
+            // Phase 4 was the separate registration worker.
+            assert_eq!(values["phase"], id as i64 + i64::from(id >= 4));
             assert_eq!(values[flag], 1);
             assert_eq!(view.connection.pc_change(&previous), change);
             assert_eq!(view.connection.pc_change(&view.connection), None);
