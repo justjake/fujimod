@@ -60,14 +60,28 @@ impl Session {
     }
 
     pub fn send(&self, stream: &mut impl Write, record: u32, body: Option<Body>) -> Result<()> {
+        self.write_frame(stream, record, body, tagged(record))
+    }
+
+    pub fn push(&self, stream: &mut impl Write, record: u32, body: Option<Body>) -> Result<()> {
+        self.write_frame(stream, record, body, true)
+    }
+
+    fn write_frame(
+        &self,
+        stream: &mut impl Write,
+        record: u32,
+        body: Option<Body>,
+        signed: bool,
+    ) -> Result<()> {
         let frame = Frame { body };
         let size = frame.encoded_len();
         if size > MAX_FRAME {
             return Err(WireError::Oversized.into());
         }
-        let mut wire = Vec::with_capacity(size + 3 + if tagged(record) { TAG_SIZE } else { 0 });
+        let mut wire = Vec::with_capacity(size + 3 + if signed { TAG_SIZE } else { 0 });
         frame.encode_length_delimited(&mut wire)?;
-        if tagged(record) {
+        if signed {
             let digest = self
                 .mac(record, &wire[wire.len() - size..])
                 .finalize()

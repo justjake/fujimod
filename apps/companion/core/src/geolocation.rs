@@ -1,4 +1,4 @@
-//! Paired cameras request a fresh fix on the Sync listener. Unpaired cameras
+//! New samples wake the paired Sync writer. Unpaired cameras
 //! use Camera Remote. Neither transport reads the private import track.
 use crate::{
     Transfers,
@@ -61,11 +61,20 @@ pub struct GeoScreen {
 pub(crate) struct SyncLocation {
     pub(crate) camera: String,
     fix: Option<Fix>,
+    pub(crate) wake: Weak<std::sync::mpsc::SyncSender<()>>,
 }
 
 impl SyncLocation {
-    pub(crate) fn current(&self) -> Option<LegacyLocation> {
-        encode(self.fix.as_ref()?, OffsetDateTime::now_utc())
+    fn notify(&self) {
+        if let Some(tx) = self.wake.upgrade() {
+            // A queued wake already covers the latest fix. Never queue a track.
+            let _ = tx.try_send(());
+        }
+    }
+
+    pub(crate) fn current(&self) -> Option<(f64, LegacyLocation)> {
+        let fix = self.fix.as_ref()?;
+        Some((fix.time, encode(fix, OffsetDateTime::now_utc())?))
     }
 }
 
@@ -148,12 +157,20 @@ impl Geolocation {
         Device::Track(self.authorized.then(|| self.settings()))
     }
     pub fn select(&mut self, mode: GeoMode, service: &Transfers, camera: Option<&str>) -> Device {
-        *service.sync_location.lock().unwrap() = camera
-            .filter(|_| matches!(mode, GeoMode::Push | GeoMode::Both))
-            .map(|camera| SyncLocation {
-                camera: camera.to_owned(),
-                fix: None,
-            });
+        {
+            let mut active = service.sync_location.lock().unwrap();
+            let camera = camera.filter(|_| matches!(mode, GeoMode::Push | GeoMode::Both));
+            if active.as_ref().map(|sync| sync.camera.as_str()) != camera {
+                if let Some(old) = active.take() {
+                    old.notify();
+                }
+                *active = camera.map(|camera| SyncLocation {
+                    camera: camera.to_owned(),
+                    fix: None,
+                    wake: Weak::new(),
+                });
+            }
+        }
         self.pending = None;
         self.acknowledged = None;
         self.attempted = None;
@@ -199,6 +216,7 @@ impl Geolocation {
         if let Some(sync) = service.sync_location.lock().unwrap().as_mut() {
             if sync.fix.as_ref().is_none_or(|last| last.time < fix.time) {
                 sync.fix = Some(fix);
+                sync.notify();
                 self.status = None;
             }
             return;

@@ -130,7 +130,7 @@ pub struct Archive {
 pub struct Transfers {
     pub(crate) registrations: crate::registration::Registrations,
     pub(crate) monitor: Mutex<crate::delivery::Monitors>,
-    pub(crate) sync_location: Mutex<Option<crate::geolocation::SyncLocation>>,
+    pub(crate) sync_location: std::sync::Arc<Mutex<Option<crate::geolocation::SyncLocation>>>,
     pub track: Mutex<std::collections::VecDeque<crate::connection::Fix>>,
     pub journal: Mutex<()>,
     pub archive: Mutex<Archive>,

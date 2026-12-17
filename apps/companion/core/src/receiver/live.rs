@@ -1,4 +1,4 @@
-//! One JPEG, location request or RAM benchmark per connection. Only control records carry HMAC tags.
+//! One JPEG, idle Sync session or RAM benchmark per connection. Only control records carry HMAC tags.
 //! One HMAC key covers both directions, with disjoint record numbers.
 //! Record 0 proves the phone knows the pairing secret before the camera sends metadata.
 //! 1 is metadata, 2 is the decision, 3.. are chunks, and MAX is the receipt.
@@ -22,8 +22,12 @@ use live_protocol::{Body, CHUNK, Decision, Session};
 use prost::Message;
 use std::{
     io::{self, Read, Write},
-    net::{Ipv4Addr, TcpListener},
+    net::{Ipv4Addr, TcpListener, TcpStream},
     path::Path,
+    sync::{
+        Arc,
+        mpsc::{SyncSender, sync_channel},
+    },
     time::{Duration, Instant},
 };
 
@@ -92,6 +96,7 @@ pub(super) struct Listener<'a> {
     key: &'a [u8; 32],
     folder: &'a Path,
     trace: Option<Trace>,
+    push: std::cell::RefCell<Option<Arc<SyncSender<()>>>>,
 }
 
 impl<'a> Listener<'a> {
@@ -117,6 +122,7 @@ impl<'a> Listener<'a> {
             camera: crate::pairing::identity(key),
             key,
             folder: &opts.folder,
+            push: Default::default(),
             trace: opts.trace.then(|| Trace::open(&opts.folder).ok()).flatten(),
         }))
     }
@@ -199,11 +205,13 @@ impl<'a> Listener<'a> {
             shell.core.monitor().authenticated(ip);
             shell.refresh();
         }
+        // A new authenticated connection supersedes the previous idle socket.
+        self.push.take();
         let offer = match request {
-            Request::Location => {
+            Request::Ready => {
                 if !shell.stopped() {
-                    // A location error must never fail or acknowledge a photo.
-                    let _ = send_location(&mut stream, &session, shell.core, &self.camera);
+                    self.push
+                        .replace(start_push(stream, session, shell.core, &self.camera)?);
                 }
                 return Ok(());
             }
@@ -264,31 +272,67 @@ impl Connection<'_> {
 
 #[derive(Debug, PartialEq)]
 enum Request {
-    Location,
+    Ready,
     Photo(live_protocol::Offer),
     Benchmark(u32),
 }
 
-fn send_location(
-    stream: &mut impl Write,
-    session: &Session,
+const FIRST_PUSH: u32 = 0x8000_0000;
+
+// Only the listener owns a strong sender. Stopping it releases a silent
+// connection. The one-slot channel carries wakeups, never coordinates.
+// Neither the sample callback nor the photo listener waits on socket writes.
+fn start_push(
+    mut stream: TcpStream,
+    session: Session,
     core: &crate::Transfers,
     camera: &str,
-) -> Result<()> {
-    let body = core
-        .sync_location
-        .lock()
-        .unwrap()
-        .as_ref()
-        .filter(|sync| sync.camera == camera)
-        .map(|sync| {
-            Body::Location(
-                sync.current()
-                    .map(|fix| fix.as_str().to_owned().into())
-                    .unwrap_or_default(),
-            )
-        });
-    session.send(stream, 2, body)
+) -> Result<Option<Arc<SyncSender<()>>>> {
+    let active = core.sync_location.clone();
+    let (tx, rx) = sync_channel(1);
+    let tx = Arc::new(tx);
+    let owner = Arc::downgrade(&tx);
+    {
+        let mut state = active.lock().unwrap();
+        let Some(sync) = state.as_mut().filter(|sync| sync.camera == camera) else {
+            drop(state);
+            session.push(&mut stream, FIRST_PUSH, None)?;
+            return Ok(None);
+        };
+        sync.wake = owner.clone();
+    }
+    // Deliver a still-fresh fix immediately when the camera comes online.
+    let _ = tx.try_send(());
+    std::thread::Builder::new()
+        .name("sync-location".into())
+        .spawn(move || {
+            let mut last = None;
+            let mut record = FIRST_PUSH;
+            while rx.recv().is_ok() && owner.strong_count() != 0 && record != u32::MAX {
+                let current = {
+                    let state = active.lock().unwrap();
+                    state
+                        .as_ref()
+                        .filter(|sync| sync.wake.ptr_eq(&owner))
+                        .map(|sync| sync.current())
+                };
+                let Some(fix) = current else {
+                    let _ = session.push(&mut stream, record, None);
+                    break;
+                };
+                let Some((time, fix)) = fix else { continue };
+                if last == Some(time) {
+                    continue;
+                }
+                let body = Body::Location(fix.as_str().to_owned().into());
+                if session.push(&mut stream, record, Some(body)).is_err() {
+                    break;
+                }
+                last = Some(time);
+                record += 1;
+            }
+        })?;
+    Ok(Some(tx))
 }
 
 fn authenticate(
@@ -333,7 +377,7 @@ fn frame_kind(mut bytes: &[u8]) -> Result<(u32, &[u8])> {
     let mut value = &[][..];
     while !bytes.is_empty() {
         let (field, wire) = decode_key(&mut bytes)?;
-        if (1..=6).contains(&field) {
+        if (1..=7).contains(&field) {
             if kind != 0 && (kind != field || field >= 5) {
                 return Ok((0, &[]));
             }
@@ -371,7 +415,7 @@ fn read_offer(stream: &mut impl Read, session: &Session, conn: Connection<'_>) -
                     continue;
                 }
             }
-            3 | 5 | 6 => {
+            3 | 5 | 7 => {
                 conn.ok(Stage::ReadOffer);
                 conn.run(Stage::VerifyOffer, || session.verify(stream, 1, &wire))?;
                 // Prost narrows a uint32 varint modulo 2^32. Reject a wider
@@ -387,7 +431,7 @@ fn read_offer(stream: &mut impl Read, session: &Session, conn: Connection<'_>) -
                 let frame = live_protocol::Frame::decode(wire)
                     .inspect_err(|e| conn.error(Stage::ReadOffer, e, 0))?;
                 match frame.body {
-                    Some(Body::Location(v)) if v.is_empty() => return Ok(Request::Location),
+                    Some(Body::Ready(true)) if count == 0 => return Ok(Request::Ready),
                     Some(Body::Offer(offer)) => return Ok(Request::Photo(offer)),
                     Some(Body::BenchmarkBytes(size)) => {
                         benchmark::validate(conn, count, hello_depth, size)?;
@@ -698,6 +742,7 @@ mod tests {
             key: key.as_slice().try_into().unwrap(),
             folder: &folder,
             trace: None,
+            push: Default::default(),
         };
         let mut image = vec![0x5a; CHUNK * 35 + 13];
         image[..3].copy_from_slice(&[0xff, 0xd8, 0xff]);
@@ -1009,32 +1054,49 @@ mod tests {
     }
 
     #[test]
-    fn location_requires_a_signed_request_and_current_camera_consent() {
+    fn ready_requires_authentication_and_is_not_a_location_request() {
+        let session = Session::new(&[1; 32], &[2; 64]);
+        for body in [
+            Body::Ready(true),
+            Body::Ready(false),
+            Body::Location(Default::default()),
+        ] {
+            let mut req = Vec::new();
+            session.send(&mut req, 1, Some(body.clone())).unwrap();
+            let decoded = read_offer(&mut req.as_slice(), &session, Connection::accepted());
+            assert_eq!(
+                decoded.ok(),
+                (body == Body::Ready(true)).then_some(Request::Ready)
+            );
+            *req.last_mut().unwrap() ^= 1;
+            assert!(read_offer(&mut req.as_slice(), &session, Connection::accepted()).is_err());
+        }
+    }
+
+    #[test]
+    fn movement_pushes_without_camera_requests_and_revocation_closes_the_socket() {
         use crate::{
             connection::Fix,
             geolocation::{GeoMode, Geolocation},
         };
-        let session = Session::new(&[1; 32], &[2; 64]);
-        let mut req = Vec::new();
-        session
-            .send(&mut req, 1, Some(Body::Location(Default::default())))
-            .unwrap();
-        assert_eq!(&req[..3], &[2, 50, 0]);
-        assert_eq!(
-            read_offer(&mut req.as_slice(), &session, Connection::accepted()).unwrap(),
-            Request::Location
-        );
-        req[3] ^= 1;
-        assert!(read_offer(&mut req.as_slice(), &session, Connection::accepted()).is_err());
-
         let core = Transfers::default();
         let mut geo = Geolocation::default();
-        let reply = |camera| {
-            let mut bytes = Vec::new();
-            send_location(&mut bytes, &session, &core, camera).unwrap();
-            session.read(&mut bytes.as_slice(), 2, |_| {}).unwrap()
+        let session = || Session::new(&[1; 32], &[2; 64]);
+        let connect = |camera| {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let push = start_push(listener.accept().unwrap().0, session(), &core, camera).unwrap();
+            (client, push)
         };
-        let time = time::OffsetDateTime::now_utc().unix_timestamp() as f64 - 978_307_201.;
+        let read = |stream: &mut TcpStream, record| {
+            let wire = live_protocol::read_frame(stream).unwrap();
+            session().verify(stream, record, &wire).unwrap();
+            live_protocol::Frame::decode(wire).unwrap().body
+        };
+        let time = time::OffsetDateTime::now_utc().unix_timestamp() as f64 - 978_307_204.;
         let fix = Fix {
             time,
             latitude: -45.5,
@@ -1044,6 +1106,8 @@ mod tests {
         for mode in [GeoMode::Push, GeoMode::Record, GeoMode::Both, GeoMode::Off] {
             geo.select(mode, &core, Some("camera"));
             geo.permission(true, &core);
+            let (mut other, _) = connect("other");
+            assert_eq!(read(&mut other, FIRST_PUSH), None);
             geo.sample(
                 Fix {
                     time: time - 61.,
@@ -1051,37 +1115,45 @@ mod tests {
                 },
                 &core,
             );
-            let push = geo.pushes();
-            assert_eq!(
-                reply("camera"),
-                push.then(|| Body::Location(Default::default()))
-            );
+            let (mut camera, writer) = connect("camera");
+            assert_eq!(writer.is_some(), geo.pushes());
             geo.sample(fix.clone(), &core);
-            geo.sample(
-                Fix {
-                    time: time - 1.,
-                    latitude: 0.,
-                    ..fix.clone()
-                },
-                &core,
-            );
-            assert!(!geo.busy());
-            assert_eq!(reply("other"), None);
-            if push {
-                let Some(Body::Location(bytes)) = reply("camera") else {
-                    panic!()
-                };
-                assert_eq!(bytes.len(), 71);
-                assert!(bytes.starts_with(b"4530.000000,S 09015.000000,E "));
-            } else {
-                assert_eq!(reply("camera"), None);
-            }
             assert_eq!(
                 core.closest(time).is_some(),
                 matches!(mode, GeoMode::Record | GeoMode::Both)
             );
-            geo.permission(false, &core);
-            assert_eq!(reply("camera"), None);
+            assert!(!geo.busy());
+            if geo.pushes() {
+                let Some(Body::Location(bytes)) = read(&mut camera, FIRST_PUSH) else {
+                    panic!()
+                };
+                assert!(bytes.starts_with(b"4530.000000,S 09015.000000,E "));
+                geo.sample(
+                    Fix {
+                        time: time - 1.,
+                        latitude: 0.,
+                        ..fix.clone()
+                    },
+                    &core,
+                );
+                geo.sample(
+                    Fix {
+                        time: time + 1.,
+                        latitude: 46.,
+                        ..fix.clone()
+                    },
+                    &core,
+                );
+                let Some(Body::Location(bytes)) = read(&mut camera, FIRST_PUSH + 1) else {
+                    panic!()
+                };
+                assert!(bytes.starts_with(b"4600.000000,N "));
+                geo.permission(false, &core);
+                assert_eq!(read(&mut camera, FIRST_PUSH + 2), None);
+            } else {
+                assert_eq!(read(&mut camera, FIRST_PUSH), None);
+            }
+            assert_eq!(camera.read(&mut [0]).unwrap(), 0);
         }
     }
 
@@ -1222,6 +1294,7 @@ mod tests {
             key: &[7; 32],
             folder: &folder,
             trace: None,
+            push: Default::default(),
         };
         let address = listener.socket.local_addr().unwrap();
         let mut image = vec![0x5a; CHUNK * 2 + 13];
