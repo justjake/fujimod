@@ -18,6 +18,23 @@ pub(super) struct Source<'a> {
 }
 
 impl Source<'_> {
+    pub(super) async fn metadata<S: AsyncRead + AsyncWrite + Unpin>(
+        &mut self,
+        session: &mut Connection<S>,
+        handle: u32,
+    ) -> Result<fujimod_ptp::ObjectInfo> {
+        if let Some(info) = self.originals.get(&handle) {
+            return Ok(info.clone());
+        }
+        let profile = self.gallery.profile;
+        let info =
+            gallery::prepare_download(session, profile, handle, gallery::TransferSize::Original)
+                .await?;
+        gallery::finish_download(session, profile).await?;
+        self.originals.insert(handle, info.clone());
+        Ok(info)
+    }
+
     // D227 before ObjectInfo gives the original's size, even when the
     // camera normally resizes wireless transfers. Only inspect the header.
     pub async fn row<S: AsyncRead + AsyncWrite + Unpin>(

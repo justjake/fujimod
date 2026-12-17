@@ -28,9 +28,10 @@ pub(super) type Actions = mpsc::Receiver<Action>;
 #[repr(C)]
 pub enum GalleryAction {
     Toggle { handle: u32 },
-    Choose { keys: Vec<String>, download: bool },
+    SelectAll { saved: Option<bool> },
+    DownloadOne { key: String },
     ClearSelection,
-    Mark { key: String, edit: ReviewEdit },
+    Rate { key: String, stars: u8 },
     Next,
     Previous,
     Download,
@@ -38,48 +39,27 @@ pub enum GalleryAction {
     ImportAll { offer: u64 },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, facet::Facet)]
-#[repr(C)]
-pub enum ReviewEdit {
-    Rate(u8),
-    Flag,
-    Reject,
-}
-
 // These marks belong to Companion. Never write a PTP property or a
 // transfer receipt in response to a curation action.
 #[derive(Default, Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub(crate) struct Marks {
     pub rating: Option<u8>,
-    pub flagged: bool,
-    pub rejected: bool,
 }
 impl Marks {
-    fn apply(&mut self, edit: ReviewEdit, camera_rating: Option<u8>) {
-        match edit {
-            ReviewEdit::Rate(n) if n <= 5 => {
-                self.rating = Some(if Some(n) == self.rating.or(camera_rating) {
-                    0
-                } else {
-                    n
-                })
-            }
-            ReviewEdit::Rate(_) => (),
-            ReviewEdit::Flag => {
-                self.flagged = !self.flagged;
-                self.rejected = false;
-            }
-            ReviewEdit::Reject => {
-                self.rejected = !self.rejected;
-                self.flagged = false;
-            }
+    fn rate(&mut self, stars: u8, camera_rating: Option<u8>) {
+        if stars <= 5 {
+            self.rating = Some(if Some(stars) == self.rating.or(camera_rating) {
+                0
+            } else {
+                stars
+            });
         }
     }
     fn load(folder: &std::path::Path, key: &str) -> Self {
         fs::read(folder.join(format!("{key}.marks")))
             .ok()
             .and_then(|data| serde_json::from_slice::<Self>(&data).ok())
-            .filter(|m| m.rating.unwrap_or_default() <= 5 && !(m.flagged && m.rejected))
+            .filter(|m| m.rating.unwrap_or_default() <= 5)
             .unwrap_or_default()
     }
     fn store(&self, folder: &std::path::Path, key: &str) -> std::io::Result<()> {
@@ -103,13 +83,30 @@ pub(super) struct Item {
     pub(crate) marks: Marks,
     pub(crate) shooting: Option<Box<crate::shooting::Shooting>>,
 }
+#[derive(Clone, Serialize)]
+pub(crate) struct Selection {
+    photo: Photo,
+    pub saved: bool,
+    pub protected: bool,
+}
+impl From<&Item> for Selection {
+    fn from(i: &Item) -> Self {
+        Self {
+            photo: i.photo.clone(),
+            saved: i.saved,
+            protected: i.protected,
+        }
+    }
+}
+
 #[derive(Default, Clone, Serialize)]
 pub(super) struct Gallery {
     pub(crate) count: u32,
     pub(crate) page: u32,
     pub(crate) pages: u32,
     pub(crate) items: Vec<Item>,
-    pub(crate) selected: BTreeMap<u32, Photo>,
+    pub(crate) selected: BTreeMap<u32, Selection>,
+    pub(crate) scanning: Option<u32>,
     pub(crate) loading: bool,
     #[serde(skip)]
     pub(crate) done: bool,
@@ -122,6 +119,7 @@ pub(super) enum Event {
     Marked(String, Marks),
     Add(Item),
     Ready,
+    Scanning(u32),
     Input(Action),
 }
 pub(super) fn update(view: &mut View, event: Event) {
@@ -155,6 +153,7 @@ pub(super) fn update(view: &mut View, event: Event) {
                     }
                 }
                 Event::Add(item) => g.items.push(item),
+                Event::Scanning(n) => g.scanning = Some(n),
                 Event::Ready => g.loading = false,
                 Event::Input(Action::Done) => {
                     g.selected.clear();
@@ -162,30 +161,21 @@ pub(super) fn update(view: &mut View, event: Event) {
                 }
                 Event::Input(action) if !g.loading => match action {
                     Action::Toggle { handle } => {
-                        if let Some(item) = g.items.iter().find(|i| i.handle == handle && !i.saved)
+                        if let Some(item) = g.items.iter().find(|i| i.handle == handle)
                             && g.selected.remove(&handle).is_none()
                         {
-                            g.selected.insert(handle, item.photo.clone());
+                            g.selected.insert(handle, item.into());
                         }
                     }
                     Action::ClearSelection => g.selected.clear(),
-                    Action::Choose { keys, download } => {
-                        // A bulk action is scoped to the displayed page. An
-                        // obsolete request must never import an earlier selection.
-                        if !keys.is_empty()
-                            && keys
-                                .iter()
-                                .all(|key| g.items.iter().any(|i| !i.saved && i.id == *key))
-                        {
-                            for item in &g.items {
-                                if keys.contains(&item.id) {
-                                    g.selected.insert(item.handle, item.photo.clone());
-                                }
-                            }
-                            g.done = download;
+                    Action::DownloadOne { key } => {
+                        if let Some(item) = g.items.iter().find(|i| i.id == key && !i.saved) {
+                            g.selected.clear();
+                            g.selected.insert(item.handle, item.into());
+                            g.done = true;
                         }
                     }
-                    Action::Download if !g.selected.is_empty() => g.done = true,
+                    Action::Download if g.import_count() != 0 => g.done = true,
                     Action::Next if g.page + 1 < g.pages => g.change_page(g.page + 1),
                     Action::Previous if g.page > 0 => g.change_page(g.page - 1),
                     _ => {}
@@ -196,6 +186,16 @@ pub(super) fn update(view: &mut View, event: Event) {
     }
 }
 impl Gallery {
+    pub(crate) fn import_count(&self) -> u32 {
+        self.selected.values().filter(|s| !s.saved).count() as u32
+    }
+    fn take_imports(&mut self) -> BTreeMap<u32, Photo> {
+        std::mem::take(&mut self.selected)
+            .into_iter()
+            .filter_map(|(h, s)| (!s.saved).then_some((h, s.photo)))
+            .collect()
+    }
+
     fn change_page(&mut self, page: u32) {
         self.page = page;
         self.items.clear();
@@ -253,11 +253,11 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
             .ok_or_else(|| Error::Protocol("Gallery ended".into()))?;
         if g.done {
             let Some(source) = remote.as_deref_mut().filter(|_| !g.selected.is_empty()) else {
-                return Ok(g.selected);
+                return Ok(g.take_imports());
             };
             // Closing Camera Remote also turns off the access point. Preserve
             // the page, its previews and the approved session until Done.
-            let selected = std::mem::take(&mut g.selected);
+            let selected = g.take_imports();
             source.completed += remote::download(session, source, inbox, shell, selected).await?;
             for item in &mut g.items {
                 if !item.saved && inbox.saved(camera, &item.photo) {
@@ -353,10 +353,70 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
             continue;
         }
         match actions.recv_timeout(Duration::from_millis(350)) {
-            Ok(Action::Mark { key, edit }) => {
+            Ok(Action::SelectAll { saved }) => {
+                // A page is a preview cache, never the boundary of a selection.
+                // Read only metadata for offscreen photos. Publish atomically so
+                // canceling a scan cannot leave a partial selection behind.
+                let mut selected = BTreeMap::new();
+                dispatch(shell, Event::Scanning(0));
+                for index in 0..count {
+                    if shell.stopped()
+                        || !shell.core.reviewing(camera)
+                        || remote
+                            .as_ref()
+                            .is_some_and(|r| !shell.core.current_remote(r.request))
+                    {
+                        return Err(Error::Canceled);
+                    }
+                    match actions.try_recv() {
+                        Ok(Action::ClearSelection) => {
+                            selected.clear();
+                            break;
+                        }
+                        Ok(Action::Done) => return Ok(BTreeMap::new()),
+                        _ => {}
+                    }
+                    let handle = remote
+                        .as_ref()
+                        .map_or(index + 1, |r| r.gallery.handles[index as usize]);
+                    let entry = if let Some(i) = g.items.iter().find(|i| i.handle == handle) {
+                        Selection::from(i)
+                    } else {
+                        let info = wifi::remote_session::bounded(
+                            Duration::from_secs(15),
+                            std::future::pending(),
+                            async {
+                                if let Some(source) = remote.as_deref_mut() {
+                                    source.metadata(session, handle).await
+                                } else {
+                                    wifi::object_info(session, handle).await
+                                }
+                            },
+                        )
+                        .await?;
+                        let photo = Photo::from(&info);
+                        Selection {
+                            saved: inbox.review_receipt(camera, &photo).is_some(),
+                            protected: info.protection != 0,
+                            photo,
+                        }
+                    };
+                    if saved.is_none_or(|filter| filter == entry.saved) {
+                        selected.insert(handle, entry);
+                    }
+                    if index % 8 == 7 {
+                        dispatch(shell, Event::Scanning(index + 1));
+                    }
+                }
+                g.selected = selected;
+                g.scanning = None;
+                dispatch(shell, Event::Resume(g));
+                last_input = Instant::now();
+            }
+            Ok(Action::Rate { key, stars }) => {
                 if let Some(item) = g.items.iter_mut().find(|i| i.id == key) {
                     item.marks
-                        .apply(edit, item.shooting.as_ref().and_then(|s| s.rating));
+                        .rate(stars, item.shooting.as_ref().and_then(|s| s.rating));
                     item.marks.store(inbox.folder, &item.id).map_err(|e| {
                         Error::Destination(format!("Could not save photo marks: {e}"))
                     })?;
@@ -526,14 +586,11 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("review-marks-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let mut m = Marks::default();
-        m.apply(ReviewEdit::Flag, Some(4));
         assert_eq!(m.rating, None);
-        m.apply(ReviewEdit::Rate(4), Some(4));
+        m.rate(4, Some(4));
         assert_eq!(m.rating, Some(0));
-        m.apply(ReviewEdit::Rate(5), Some(4));
-        m.apply(ReviewEdit::Reject, Some(4));
+        m.rate(5, Some(4));
         assert_eq!(m.rating, Some(5));
-        assert!(m.rejected && !m.flagged);
         m.store(&folder, "a").unwrap();
         assert_eq!(Marks::load(&folder, "a"), m);
         assert_eq!(Marks::load(&folder, "b"), Marks::default());
@@ -542,7 +599,7 @@ mod tests {
     }
 
     #[test]
-    fn selection_is_limited_to_unsaved_items_and_expires_with_the_offer() {
+    fn selection_includes_saved_items_but_import_skips_them_across_pages() {
         let core = Transfers::default();
         let send = |event| {
             core.observe(AppEvent::Browse(event));
@@ -558,14 +615,22 @@ mod tests {
         let second = core.receiver().gallery.unwrap();
         assert_eq!(second.page, 1);
         assert!(second.items.is_empty());
-        assert_eq!(second.selected.keys().copied().collect::<Vec<_>>(), [24]);
+        assert_eq!(
+            second.selected.keys().copied().collect::<Vec<_>>(),
+            [24, 25]
+        );
         send(Event::Add(item(1, false)));
         send(Event::Ready);
         send(Event::Input(Action::Toggle { handle: 1 }));
         send(Event::Input(Action::Download));
-        let chosen = core.receiver().gallery.unwrap();
+        let mut chosen = core.receiver().gallery.unwrap();
         assert!(chosen.done);
-        assert_eq!(chosen.selected.len(), 2);
+        assert_eq!(chosen.selected.len(), 3);
+        assert_eq!(chosen.import_count(), 2);
+        assert_eq!(
+            chosen.take_imports().into_keys().collect::<Vec<_>>(),
+            [1, 24]
+        );
         core.observe(AppEvent::Finished(Progress::default()));
         assert!(core.receiver().gallery.is_none());
     }
