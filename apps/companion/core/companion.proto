@@ -2,9 +2,9 @@ syntax = "proto3";
 package fujimod.sync.rec;
 
 // One connection per photo, benchmark or location request. TCP to the hotspot gateway on port 55743.
-// The camera writes a fresh random 32-byte nonce immediately followed by
-// one untagged, delimited Frame.advisory. This unverified diagnostic is
-// outside the record sequence. The phone answers with its own 32-byte
+// The camera writes a fresh random 32-byte nonce. Only photo and benchmark
+// connections append an untagged, delimited Frame.advisory outside the
+// record sequence. The phone answers with its own 32-byte
 // nonce and proof. Each record is a standard varint-
 // length-delimited Frame (maximum 131136 bytes excluding the delimiter).
 // ONLY records 0, 1, 2 and 4294967295 carry a trailing 16-byte
@@ -17,8 +17,8 @@ package fujimod.sync.rec;
 // number and Frame bytes, concatenated without separators.
 //
 // 0 phone -> camera proof (empty Frame)
-// 1 camera -> phone offer
-// 2 phone -> camera decision (WANT or STORED)
+// 1 camera -> phone offer, benchmark or location request
+// 2 phone -> camera decision (WANT or STORED) or location response
 // 3,4,... camera -> phone JPEG chunks or advisories, in stream order.
 // 4294967295 phone -> camera STORED once the photo has been committed.
 // A duplicate offer gets STORED immediately. Otherwise send exactly the
