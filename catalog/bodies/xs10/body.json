@@ -33,9 +33,9 @@
         ]
       },
       "gpio_input": {
-        "basis": "Declared catalog input, not measured. Port 0 bits 0 and 1 (shutter S1/S2) and bit 13 (Q), and port 8 bits 5 (DRIVE/delete) and 6 (playback), rest high: their scanner rows read them active low, so a low resting level would read as held keys. The X-T30 declares the same port 8 bits high.",
+        "basis": "Declared catalog input, not measured. Port 0 bits 0 and 1 (shutter S1/S2) and bit 13 (Q), and port 8 bits 5 (DRIVE/delete) and 6 (playback), rest high: their scanner rows read them active low, so a low resting level would read as held keys. The X-T30 declares the same port 8 bits high. Port 0 bit 11 is the lens-detect pad the X-S10 lens driver (0x01216000..0x0121f000, X-T4 lens pins) reads active low: it rests high, no lens mounted, because the board models no lens and a mounted lens that never answers posts ERR_LENS_TERMINAL_ERROR (0x9039). Port 10 bit 2 is shutter sensor 0x23 (see shutter), high at power-on, which the first shutter check expects.",
         "levels": [
-          8195,
+          10243,
           0,
           0,
           0,
@@ -45,7 +45,7 @@
           0,
           96,
           0,
-          0,
+          4,
           0,
           0,
           0,
@@ -118,9 +118,59 @@
         },
         "jedec_id": 2145056
       },
+      "shutter": {
+        "basis": "X-S10 3.11 GPIO source table at 0x0172d7e4 maps shutter sensors 0x22 and 0x23 to bank 0 bit 3 and bank 10 bit 2, input 0x24 to bank 10 bit 8, and motor outputs 0x1d and 0x1e to bank 1 pins 0 and 1, as the X-T30 2.01 table does. The end-of-sequence check 0x0246a404 (adjustment 0x1e45a reads 1 in the emulator) wants 0x22 and 0x23 high and 0x24 low. Mode latch [1, 3], interrupt line 3, positions [(0,1), (1,1), (0,0)] and the 48000/1440000 tick timings are the X-T30 declaration's (borrowed from the X-T2), not measured on an X-S10. Without a shutter the strict boot posts ERR_FOCAL_PLANE_SHUTTER_ERROR (0x9032) from 0x0247db38 and REC shows TURN OFF THE CAMERA AND TURN ON AGAIN; with these inputs no shutter error is posted through the strict boot to the shooting screen (checked to 1.2 billion instructions).",
+        "line": 3,
+        "mode": [
+          1,
+          3
+        ],
+        "motor": [
+          0,
+          1
+        ],
+        "poll_ticks": 48000,
+        "positions": [
+          [
+            false,
+            true
+          ],
+          [
+            true,
+            true
+          ],
+          [
+            false,
+            false
+          ]
+        ],
+        "sensors": [
+          [
+            0,
+            3
+          ],
+          [
+            10,
+            2
+          ]
+        ],
+        "step_ticks": 1440000
+      },
       "gpio_interrupts": {
-        "basis": "Emulated X-S10 3.11 enables GIC 167 and 168 on CPU 0. GPIO 0.0 and 0.1 are released high at reset. With the two active-low routes, stock scanner rows 4 (S1) and 5 (S2) follow half press, full press, and release. Verified in stock REC with virtual SDHC.",
+        "basis": "Emulated X-S10 3.11 enables GIC 167 and 168 on CPU 0. GPIO 0.0 and 0.1 are released high at reset. With the two active-low routes, stock scanner rows 4 (S1) and 5 (S2) follow half press, full press, and release. Verified in stock REC with virtual SDHC. Stabilizer ready pad 0.4 on two level-sensitive interrupt inputs, as on the X-T4: GIC 171 is asserted while the pad is low (the controller has booted after its reset release) and GIC 155 while it is high (the controller has answered the first frame of its link).",
         "routes": [
+          {
+            "port": 0,
+            "pin": 4,
+            "line": 171,
+            "active_high": false
+          },
+          {
+            "port": 0,
+            "pin": 4,
+            "line": 155,
+            "active_high": true
+          },
           {
             "port": 0,
             "pin": 0,
@@ -661,7 +711,34 @@
         },
         "2": {
           "basis": "Declared catalog input.",
-          "level": "low"
+          "level": "low",
+          "stabilizer_link": {
+            "basis": "In-body stabilizer controller on SPI2, wired as on the X-T4: the X-S10 3.11 power-on routine 0x0122a710 drives the same pins (power outputs 0.12 and 1.14, reset 12.6, select 12.3 active low) and waits on ready pad 0.4. Link behaviour, frame format and the data-0 replies are the X-T4 declaration's, not measured on an X-S10. The boot delay is 5 ms at 54 MHz (declared, not measured) rather than the X-T4's 10 ms: the X-S10 sends its first frame about 505000 ticks after it releases reset, so a controller that is still booting then misses it (540000 refused the link; 270000 holds it through the shooting screen, and the stabilizer stays polled after the lens power cycle).",
+            "boot_ticks": 270000,
+            "power": [
+              {
+                "pin": 12,
+                "port": 0
+              },
+              {
+                "pin": 14,
+                "port": 1
+              }
+            ],
+            "ready": {
+              "pin": 4,
+              "port": 0
+            },
+            "reset": {
+              "pin": 6,
+              "port": 12
+            },
+            "select": {
+              "active_high": false,
+              "pin": 3,
+              "port": 12
+            }
+          }
         },
         "3": {
           "basis": "Declared catalog input.",
