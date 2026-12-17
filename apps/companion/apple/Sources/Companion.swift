@@ -212,6 +212,7 @@ private struct CameraHome: View {
       .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 4)
       .listRowBackground(Color.clear)
     }
+    GeolocationSection(geo: v.geo, send: session.connect)
     WiFiSection(network: network)
     if sync != nil || !v.paired {
       Section {
@@ -260,7 +261,6 @@ private struct CameraHome: View {
       if let issue = v.issue { Text(issue).foregroundStyle(.orange) }
       ConnectionLink()
     }
-    GeolocationSection(geo: v.geo, send: session.connect)
     Section {
       Toggle("Remote Diagnostics", isOn: $remote)
         .disabled(!Diagnostics.configured)
