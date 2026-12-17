@@ -1,5 +1,6 @@
 //! Native shells exchange generated Crux events, views and requests.
 mod application;
+mod delivery;
 pub use application::Companion;
 
 mod browse;

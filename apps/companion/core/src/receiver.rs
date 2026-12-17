@@ -26,6 +26,9 @@ pub(super) struct Options {
     pub guid: [u8; 16],
     pub live_key: Option<[u8; 32]>,
     pub live_only: bool,
+    pub loopback_port: Option<u16>,
+    pub direct: Option<String>,
+    pub trace: bool,
 }
 
 fn header(stream: &mut impl Read, last: &[u8]) -> Result<Vec<u8>> {
@@ -114,14 +117,22 @@ fn resume_listening(shell: &Shell, error: &(dyn std::error::Error + 'static)) {
     shell.event(Event::Listen(false));
 }
 
-pub(super) fn run(opts: Options, shell: &Shell, actions: &Actions) -> Result<()> {
+pub(super) fn run(
+    opts: Options,
+    shell: &Shell,
+    actions: &Actions,
+    #[cfg(unix)] wake: Option<&std::os::unix::net::UnixStream>,
+) -> Result<()> {
     let live = live::Listener::bind(&opts)?;
     if opts.live_only {
         let listener = live.ok_or("Missing transfer pairing")?;
         shell.event(Event::Listen(false));
         while !shell.stopped() {
-            if let Err(error) = listener.wait_and_accept(shell)
-                && !shell.stopped()
+            if let Err(error) = listener.wait_and_accept(
+                shell,
+                #[cfg(unix)]
+                wake,
+            ) && !shell.stopped()
             {
                 resume_listening(shell, error.as_ref());
             }
@@ -142,6 +153,53 @@ pub(super) fn run(opts: Options, shell: &Shell, actions: &Actions) -> Result<()>
             .all(|b| b.is_ascii_alphanumeric() || b == b'-')
     {
         return Err("Invalid destination name".into());
+    }
+    if let Some(address) = opts.direct.as_deref() {
+        let ip: Ipv4Addr = address
+            .parse()
+            .map_err(|_| "Check the camera IPv4 address.")?;
+        if !(ip.is_private()
+            || ip.is_link_local()
+            || cfg!(debug_assertions) && ip.is_loopback()
+            || cfg!(test) && ip.is_loopback())
+        {
+            return Err("Use a local camera address.".into());
+        }
+        let mut listener = discovery::listener::Listener::bind(purpose, &opts.name)?;
+        shell.event(Event::Listen(registering));
+        let request = listener
+            .contact(
+                ip,
+                Duration::from_secs(180),
+                |_, req| {
+                    req.camera_name.as_ref().is_some_and(|name| {
+                        !name.is_empty()
+                            && opts.camera.as_ref().is_none_or(|expected| expected == name)
+                    })
+                },
+                || {
+                    if !registering {
+                        browse::waiting(shell, actions);
+                    }
+                    shell.stopped()
+                },
+            )
+            .map_err(|e| match e.kind() {
+                io::ErrorKind::TimedOut => {
+                    "Camera timed out. Check its IP and PC AUTO SAVE menu.".to_string()
+                }
+                io::ErrorKind::PermissionDenied => {
+                    "Check Local Network access and the registered camera.".to_string()
+                }
+                _ => format!("PC AUTO SAVE: {e}"),
+            })?;
+        let name = request.camera_name.ok_or("Missing camera name")?;
+        if registering {
+            shell.event(Event::Registered(name));
+            return Ok(());
+        }
+        browse::waiting(shell, actions);
+        return receive_from(ip, name, &opts, shell, actions);
     }
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, purpose.port()))?;
     socket.set_read_timeout(Some(if live.is_some() {
@@ -206,8 +264,18 @@ pub(super) fn run(opts: Options, shell: &Shell, actions: &Actions) -> Result<()>
 
 fn receive_offer(offer: &Discover, opts: &Options, shell: &Shell, actions: &Actions) -> Result<()> {
     let name = handshake(offer, opts, shell)?;
+    receive_from(offer.camera, name, opts, shell, actions)
+}
+fn receive_from(
+    ip: Ipv4Addr,
+    name: String,
+    opts: &Options,
+    shell: &Shell,
+    actions: &Actions,
+) -> Result<()> {
+    shell.core.monitor().stop();
     shell.event(Event::Connecting(name.clone()));
-    let stream = open(offer.camera, PTP_PORT)?;
+    let stream = open(ip, PTP_PORT)?;
     let mut inbox = Inbox::new(&opts.folder, shell)?;
     let client = Client {
         name: opts.name.clone(),
@@ -219,7 +287,7 @@ fn receive_offer(offer: &Discover, opts: &Options, shell: &Shell, actions: &Acti
             return browse::receive(session, &name, &mut inbox, shell, actions).await;
         }
         import::receive(session, &name, &mut inbox, |p| {
-            shell.event(Event::Transfer(p));
+            shell.stock_progress(p);
             !shell.stopped()
         })
         .await

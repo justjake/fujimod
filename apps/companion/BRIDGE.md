@@ -51,12 +51,27 @@ recreation keeps the selected camera and outstanding requests alive.
 
 ## Transfer services
 
-The receiver has a separate lifetime. It reports observations to a
-[transfer store](core/src/transfer.rs) and wakes the Apple shell. The main
-actor sends a refresh event. The worker never drives a second Crux app or
+The receiver has a separate lifetime. Rust handles camera Protobuf in
+[live_protocol.rs](core/src/receiver/live_protocol.rs). The generated bridge
+carries bincode views and effects to both native shells. Neither shell needs
+a camera protocol decoder.
+
+The receiver writes observations to the [transfer store](core/src/transfer.rs).
+Swift and Kotlin dispatch a refresh through their existing Crux instance. The worker never drives a second Crux app or
 calls the bridge concurrently. The [connection model](core/src/connection.rs)
 decides when to ask for Photos access, begin a session, stop or recover.
 A permission response must still match the pending attempt.
+
+[DeliveryScreen](core/src/delivery.rs) projects current photo bytes, rates,
+time remaining, queue progress, the last authenticated peer, last contact,
+errors and the last 32 connection events. Depth counts the current photo.
+Total includes completed photos as well. A pause resets the rate sample and
+a lost receipt can be retried without counting that photo twice. PC AUTO SAVE
+uses the same projection with the selected file count. Only a verified offer
+can set the remembered peer. Early camera reports appear as unverified history.
+
+The SwiftUI Review tab shows PC AUTO SAVE selection and import history.
+The full gallery and rating controls belong to Design Studio.
 
 The blocking publication callback uses a generated CaptureFile and a
 borrowed publication handle. PhotoKit reserves the asset identifier before

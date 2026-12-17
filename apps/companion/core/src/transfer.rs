@@ -137,16 +137,27 @@ pub struct Archive {
 }
 #[derive(Default)]
 pub struct Transfers {
+    pub(crate) monitor: Mutex<crate::delivery::Monitor>,
     pub track: Mutex<std::collections::VecDeque<crate::connection::Fix>>,
     pub journal: Mutex<()>,
     pub archive: Mutex<Archive>,
     status: Mutex<View>,
 }
 impl Transfers {
+    pub(crate) fn monitor(&self) -> std::sync::MutexGuard<'_, crate::delivery::Monitor> {
+        self.monitor.lock().unwrap()
+    }
     pub(crate) fn receiver(&self) -> View {
         self.status.lock().unwrap().clone()
     }
     pub(crate) fn observe(&self, event: Event) {
+        if let Event::Failed(message) = &event {
+            let mut monitor = self.monitor();
+            monitor.interrupted();
+            if monitor.view.issue.is_none() {
+                monitor.failure("Transfer failed", message);
+            }
+        }
         self.status.lock().unwrap().receive(event)
     }
 }
@@ -175,8 +186,17 @@ impl Shell<'_> {
         };
         (self.callback)(self.context, bytes.as_ptr(), bytes.len(), out)
     }
+    pub fn stock_progress(&self, progress: Progress) {
+        self.core
+            .monitor()
+            .stock(&progress, std::time::Instant::now());
+        self.event(Event::Transfer(progress));
+    }
     pub fn event(&self, event: Event) {
         self.core.observe(event);
+        self.refresh();
+    }
+    pub fn refresh(&self) {
         (self.callback)(self.context, std::ptr::null(), 0, std::ptr::null_mut());
     }
     pub fn stopped(&self) -> bool {

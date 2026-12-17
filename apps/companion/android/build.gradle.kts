@@ -13,7 +13,8 @@ plugins {
 val generateBindings = tasks.register<Exec>("generateBindings") {
     workingDir("../core")
     commandLine("mise", "exec", "--", "cargo", "run", "--locked", "--features", "facet_typegen", "--bin", "generate", "--", "kotlin")
-    inputs.files(fileTree("../core/src"), file("../core/Cargo.lock"), file("../core/Cargo.toml"))
+    inputs.files(fileTree("../core/src"), file("../core/Cargo.lock"), file("../core/Cargo.toml"),
+        file("../core/build.rs"), file("../core/companion.proto"))
     outputs.dir(layout.buildDirectory.dir("generated/crux"))
 }
 tasks.named("preBuild") { dependsOn(generateBindings) }

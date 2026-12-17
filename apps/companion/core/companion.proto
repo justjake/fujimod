@@ -1,0 +1,61 @@
+syntax = "proto3";
+package fujimod.sync.rec;
+
+// One connection per photo. TCP to the hotspot gateway on port 55743.
+// The camera writes a fresh random 32-byte nonce immediately followed by
+// one untagged, delimited Frame.advisory. This unverified diagnostic is
+// outside the record sequence. The phone answers with its own 32-byte
+// nonce and proof. Each record is a standard varint-
+// length-delimited Frame (maximum 131136 bytes excluding the delimiter).
+// ONLY proof, offer and the two decision records carry a trailing 16-byte
+// tag, outside the length. Authenticate those exact Frame bytes before
+// decoding (never reserialize). Proof and decisions use minimal encoding.
+// JPEG and advisory frames have no tag. The plaintext image stream has
+// TCP error detection only and no protection against active modification.
+// Tag = first 16 bytes of HMAC-SHA256 with the 32-byte invitation key over
+// ASCII "Fujimod REC", camera nonce, phone nonce, big-endian uint32 record
+// number and Frame bytes, concatenated without separators.
+//
+// 0 phone -> camera proof (empty Frame)
+// 1 camera -> phone offer
+// 2 phone -> camera decision (WANT or STORED)
+// 3,4,... camera -> phone JPEG chunks or advisories, in stream order.
+// 4294967295 phone -> camera STORED once the photo has been committed.
+// A duplicate offer gets STORED immediately. Otherwise send exactly the
+// offered size, then wait for STORED. Retry on a fresh connection.
+// Unknown fields are ignored. Unknown advisories never add image bytes.
+// No capability handshake, manifest, RPC runtime or release version.
+message Frame {
+  oneof body {
+    bytes jpeg = 1;       // 1..131072 original bytes. No compression or escaping.
+    Advisory advisory = 2;
+    Offer offer = 3;
+    Decision decision = 4;
+    // Alternative authenticated record 1. A WANT reply authorizes exactly
+    // this many raw bytes (1..67108864), no framing and no Photos import.
+    // Final authenticated decision 4294967295 must be BENCHMARK_DONE.
+    uint32 benchmark_bytes = 5;
+  }
+}
+message Offer {
+  string filename = 1;     // 12 ASCII bytes, e.g. DSCF0001.JPG
+  string capture_date = 2; // YYYYMMDDThhmmss from Exif
+  uint32 size = 3;         // 4..67108864
+  uint32 depth = 4;        // 1..64, including this photo
+}
+message Advisory {
+  // Extend with optional fields. Omitted fields leave state unchanged.
+  optional uint32 depth = 1;
+  optional bool paused = 2;
+  // Initial advisory only. Session totals and the most recent failure.
+  optional uint32 retries = 3;
+  optional uint32 last_failure = 4; // 0 if none. See FM_RecFailure in link.h.
+  optional uint32 wifi_joins = 5;
+  optional uint32 attempt = 6;
+}
+enum Decision {
+  UNSPECIFIED = 0;
+  WANT = 1;
+  STORED = 2;
+  BENCHMARK_DONE = 3;
+}

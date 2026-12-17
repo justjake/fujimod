@@ -42,9 +42,13 @@ pub enum Connect {
     Retry(String),
     Check,
     Expired(u64),
+    SelectStock(bool),
+    RestorePeer(String),
+    EditAddress(String),
 }
 #[derive(Clone, Debug, Serialize, Deserialize, Facet)]
 pub struct Receive {
+    pub address: Option<String>,
     pub camera: Option<String>,
     pub paired: bool,
 }
@@ -66,6 +70,7 @@ pub enum Device {
     BeginTransfer(u64),
     EndTransfer(u64),
     Gallery(GalleryAction),
+    RememberPeer(String),
 }
 impl Operation for Device {
     type Output = ();
@@ -121,6 +126,9 @@ pub struct CameraControl {
 }
 #[derive(Serialize, Facet)]
 pub struct ConnectionScreen {
+    delivery: crate::delivery::DeliveryScreen,
+    can_select_stock: bool,
+    stock_selected: bool,
     camera: Option<String>,
     paired: bool,
     pairing: bool,
@@ -154,6 +162,7 @@ pub struct Connection {
     generation: u64,
     paired: Option<String>,
     stock: Option<String>,
+    suspended: Option<String>,
     pairing: bool,
     code: bool,
     location: bool,
@@ -161,10 +170,21 @@ pub struct Connection {
     issue: Option<String>,
     status: View,
     launched: bool,
+    peer: Option<String>,
+    address: String,
 }
 impl Connection {
     pub fn camera(&self) -> Option<String> {
         self.paired.clone().or_else(|| self.stock.clone())
+    }
+    fn target(&self) -> Option<String> {
+        if self.paired.is_some() {
+            None
+        } else if self.address.trim().is_empty() {
+            self.peer.clone()
+        } else {
+            Some(self.address.trim().into())
+        }
     }
     fn idle(&self) -> bool {
         self.run == Run::Idle && !self.pairing
@@ -182,6 +202,7 @@ impl Connection {
         vec![
             Device::Resume(true),
             Device::Receive(Receive {
+                address: self.target(),
                 camera: self.camera(),
                 paired: self.paired.is_some(),
             }),
@@ -202,8 +223,27 @@ impl Connection {
                     return (tasks, auth);
                 }
             }
+            RestorePeer(value) if self.peer.is_none() => {
+                if let Ok(ip) = value.parse::<std::net::Ipv4Addr>() {
+                    self.peer = Some(ip.to_string());
+                }
+            }
+            EditAddress(value) if self.idle() && self.paired.is_none() => {
+                self.address = value.chars().take(64).collect();
+            }
+            SelectStock(stock) if self.idle() => {
+                if stock && self.paired.is_some() {
+                    self.suspended = self.paired.take();
+                } else if !stock && self.suspended.is_some() {
+                    self.paired = self.suspended.take();
+                }
+                self.issue = None;
+                self.status = View::default();
+                service.monitor().view.issue = None;
+            }
             Start if self.idle() && self.camera().is_some() => {
                 self.issue = None;
+                service.monitor().view.issue = None;
                 self.attempt += 1;
                 self.run = Run::Permission;
                 return (
@@ -215,8 +255,10 @@ impl Connection {
             }
             Register if self.idle() && self.paired.is_none() => {
                 self.issue = None;
+                service.monitor().view.issue = None;
                 self.run = Run::Running;
                 tasks.push(Device::Receive(Receive {
+                    address: self.target(),
                     camera: None,
                     paired: false,
                 }));
@@ -230,7 +272,7 @@ impl Connection {
                     self.run = Run::Idle
                 }
             }
-            Pair if self.idle() && self.paired.is_none() => {
+            Pair if self.idle() && self.paired.is_none() && self.suspended.is_none() => {
                 self.pairing = true;
                 self.issue = None
             }
@@ -261,12 +303,27 @@ impl Connection {
             }
             Forget if self.idle() && self.paired.is_some() => tasks.push(Device::Forget),
             Forgotten => {
+                *service.monitor() = Default::default();
+                self.peer = None;
+                self.address.clear();
+                tasks.push(Device::RememberPeer(String::new()));
                 self.paired = None;
                 tasks.push(Device::Resume(false))
             }
             Failure(s) => self.issue = Some(s),
             Refresh | Ended => {
                 self.status = service.receiver();
+                let mut monitor = service.monitor();
+                if let Some(ip) = &monitor.view.peer
+                    && self.peer.as_ref() != Some(ip)
+                {
+                    self.peer = Some(ip.clone());
+                    tasks.push(Device::RememberPeer(ip.clone()));
+                }
+                if matches!(event, Ended) {
+                    monitor.stop();
+                }
+                drop(monitor);
                 if self.status.phase == Phase::Registered && self.run == Run::Running {
                     self.stock = Some(self.status.camera.clone());
                     tasks.push(Device::Remember(self.status.camera.clone()));
@@ -372,7 +429,7 @@ impl Connection {
                     camera: if r.item.camera.len() == 32
                         && r.item.camera.bytes().all(|b| b.is_ascii_hexdigit())
                     {
-                        r.model.clone().unwrap_or_else(|| "FujiMod".into())
+                        r.model.clone().unwrap_or_else(|| "Fujimod".into())
                     } else {
                         r.item.camera.clone()
                     },
@@ -406,16 +463,18 @@ impl Connection {
             .rev()
             .filter(|r| Some(&r.item.camera) == camera.as_ref())
             .find_map(|r| r.model.clone());
-        let illustration = model
-            .clone()
-            .filter(|name| matches!(name.as_str(), "X70" | "X100T"));
         let display_name = model.unwrap_or_else(|| {
             if self.paired.is_some() {
-                "FujiMod".into()
+                "Fujimod".into()
             } else {
                 self.stock.clone().unwrap_or_else(|| "Add a camera".into())
             }
         });
+        let illustration = match display_name.trim().to_ascii_uppercase().as_str() {
+            "X70" | "FUJIFILM X70" => Some("X70".into()),
+            "X100T" | "FUJIFILM X100T" => Some("X100T".into()),
+            _ => None,
+        };
         let mut setup = Vec::new();
         if self.paired.is_some() {
             setup.push(CameraControl {
@@ -424,11 +483,13 @@ impl Connection {
                 destructive: true,
             });
         } else {
-            setup.push(CameraControl {
-                title: "Pair with QR Code".into(),
-                event: Connect::Pair,
-                destructive: false,
-            });
+            if self.suspended.is_none() {
+                setup.push(CameraControl {
+                    title: "Pair with QR Code".into(),
+                    event: Connect::Pair,
+                    destructive: false,
+                });
+            }
             if self.stock.is_some() {
                 setup.push(CameraControl {
                     title: "Register Another Camera".into(),
@@ -437,7 +498,16 @@ impl Connection {
                 });
             }
         }
+        let mut delivery = service.monitor().view.clone();
+        delivery.peer = delivery.peer.or_else(|| self.peer.clone());
+        delivery.address = self.address.clone();
+        if delivery.issue.is_some() && s.phase == Phase::Failed {
+            delivery.issue = None;
+        }
         ConnectionScreen {
+            delivery,
+            can_select_stock: self.idle() && (self.suspended.is_some() || self.paired.is_some()),
+            stock_selected: self.suspended.is_some(),
             setup,
             display_name,
             illustration,
@@ -489,5 +559,45 @@ impl Connection {
                 })
                 .collect(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn stock_target_is_editable_only_at_rest_and_never_replaces_pairing() {
+        let service = Transfers::default();
+        let mut c = Connection::default();
+        c.update(
+            Connect::Launch(Launch {
+                paired: Some("key-id".into()),
+                camera: Some("X70".into()),
+                resume: false,
+            }),
+            &service,
+        );
+        service.monitor().authenticated([192, 168, 1, 4].into());
+        let (tasks, _) = c.update(Connect::Refresh, &service);
+        assert!(matches!(&tasks[..],[Device::RememberPeer(ip)] if ip=="192.168.1.4"));
+        assert!(c.target().is_none());
+        c.update(Connect::SelectStock(true), &service);
+        assert_eq!(c.target().as_deref(), Some("192.168.1.4"));
+        assert_eq!(c.view(&service, None).illustration.as_deref(), Some("X70"));
+        c.update(Connect::EditAddress("192.168.1.7".into()), &service);
+        let (_, access) = c.update(Connect::Start, &service);
+        c.update(Connect::SelectStock(false), &service);
+        c.update(Connect::EditAddress("invalid".into()), &service);
+        let tasks = c.grant(access.unwrap().attempt, true);
+        assert!(
+            matches!(&tasks[1],Device::Receive(r) if !r.paired && r.address.as_deref()==Some("192.168.1.7"))
+        );
+        c.update(Connect::Ended, &service);
+        c.update(Connect::SelectStock(false), &service);
+        assert_eq!(c.camera().as_deref(), Some("key-id"));
+        assert!(c.target().is_none());
+        c.update(Connect::Forgotten, &service);
+        assert!(c.target().is_none());
+        assert!(c.view(&service, None).delivery.peer.is_none());
     }
 }
