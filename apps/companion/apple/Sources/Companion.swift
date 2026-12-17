@@ -109,12 +109,67 @@ struct CameraPicker: View {
   }
 }
 
+struct ConnectionHeader: View {
+  let title: String
+  let kind: PairingKind
+  let name: String?
+  let forget: () -> Void
+  @EnvironmentObject private var session: Session
+  @State private var confirming = false
+
+  private func available(_ camera: CameraProfile, in view: ConnectionScreen) -> Bool {
+    switch kind {
+    case .sync: camera.sync == nil
+    case .playback: camera.playback == nil
+    case .remote: view.book?.slots.first { $0.profile == camera.id }?.remoteName == nil
+    }
+  }
+
+  var body: some View {
+    let view = session.view.connection
+    HStack {
+      Text(title).font(.headline).foregroundStyle(.primary)
+      if let name, let from = view.camera {
+        Spacer()
+        Menu {
+          Menu("Move to Camera", systemImage: "arrow.right.square") {
+            ForEach(view.cameras.filter { $0.id != from }, id: \.id) { camera in
+              Button {
+                session.connect(.movePairing(kind: kind, from: from, to: camera.id, create: false))
+              } label: {
+                Label(camera.name, systemImage: "camera")
+              }.disabled(!available(camera, in: view))
+            }
+            if view.cameras.count > 1 { Divider() }
+            Button("New Camera", systemImage: "plus") {
+              session.connect(.movePairing(kind: kind, from: from, to: UUID().uuidString, create: true))
+            }
+          }
+          Divider()
+          Button("Forget Pairing", systemImage: "trash", role: .destructive) { confirming = true }
+        } label: {
+          Image(systemName: "ellipsis.circle").font(.title3)
+            .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .menuIndicator(.hidden).buttonStyle(.borderless)
+        .padding(.trailing, -11).padding(.vertical, -10)
+        .accessibilityLabel(title + " Options")
+        .disabled(!view.canReconfigure || !view.canSelectCamera || view.reviewing)
+        .confirmationDialog("Forget " + name + " in " + title + "?", isPresented: $confirming,
+                            titleVisibility: .visible) {
+          Button("Forget", role: .destructive, action: forget)
+          Button("Cancel", role: .cancel) {}
+        }
+      }
+    }.textCase(nil)
+  }
+}
+
 private struct CameraHome: View {
   @ObservedObject private var log = ConnectionLog.shared
   #if DEBUG && targetEnvironment(simulator)
   @State private var reviewHistory = UserDefaults.standard.bool(forKey: "ShowHistory")
   #endif
-  @State private var forgetting: ReceiverCamera?
   @ObservedObject var network: CameraNetwork
   @State private var pickingBody = false
   @State private var editingName = false
@@ -130,14 +185,6 @@ private struct CameraHome: View {
       .listSectionSpacing(16)
       .sheet(isPresented: $pickingBody, onDismiss: { session.connect(.searchBodies(nil)) }) {
         CameraBodyPicker()
-      }
-      .confirmationDialog(
-        forgetting.map { "Forget " + $0.name + " in " + ($0.sync ? "Fujimod Sync" : "PC Auto Save") + "?" } ?? "",
-        isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
-        titleVisibility: .visible, presenting: forgetting
-      ) { camera in
-        Button("Forget", role: .destructive) { session.connect(.forget(camera.id)) }
-        Button("Cancel", role: .cancel) {}
       }
       .scrollDismissesKeyboard(.immediately)
       .toolbar {
@@ -157,11 +204,6 @@ private struct CameraHome: View {
       ) {
         PairCamera(entry: session.entry)
       }
-  }
-
-  private func forget(_ camera: ReceiverCamera, in view: ConnectionScreen) -> some View {
-    Button("Forget", role: .destructive) { forgetting = camera }
-      .disabled(!view.canReconfigure)
   }
 
   @ViewBuilder private func controls(_ v: ConnectionScreen) -> some View {
@@ -246,7 +288,7 @@ private struct CameraHome: View {
           }
         }.fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
         DisclosureGroup("How to Pair Again") {
-          Text("1. Tap Forget in Fujimod Sync, then Show Pairing QR Code.")
+          Text("1. Choose Forget Pairing from the Fujimod Sync menu, then tap Show Pairing QR Code.")
           Text("2. On the camera, open Companion App Setup → Scan QR Code. Scan the code and choose Pair.")
           Text("3. Tap Save Pairing on this iPhone.")
           Text("Pairing again clears the transfer queue. The photos stay on the SD card.")
@@ -254,9 +296,10 @@ private struct CameraHome: View {
         }.font(.subheadline)
       }
       TransferDetails(camera: sync)
-      if let sync { forget(sync, in: v) }
     } header: {
-      Text("Fujimod Sync").font(.headline).foregroundStyle(.primary).textCase(nil)
+      ConnectionHeader(title: "Fujimod Sync", kind: .sync, name: sync?.name) {
+        if let sync { session.connect(.forget(sync.id)) }
+      }
     } footer: {
       Text("Continuously sync photos as you shoot. Works with Personal Hotspot. Requires custom firmware.")
     }
@@ -266,13 +309,14 @@ private struct CameraHome: View {
         .onChange(of: automaticImport) { _, enabled in session.connect(.confirmImports(!enabled)) }
       PCImportPanel(destination: session.destination, camera: playback)
       TransferDetails(camera: playback)
-      if let playback { forget(playback, in: v) }
     } header: {
-      Text("PC Auto Save").font(.headline).foregroundStyle(.primary).textCase(nil)
+      ConnectionHeader(title: "PC Auto Save", kind: .playback, name: playback?.name) {
+        if let playback { session.connect(.forget(playback.id)) }
+      }
     } footer: {
       Text("Start PC Auto Save from the camera’s playback menu.")
     }
-    CameraRemoteSection(network: network, profile: v.camera).id(v.camera)
+    CameraRemoteSection(network: network, slot: v.book?.slots.first { $0.profile == v.camera }).id(v.camera)
     Section {
       if let issue = v.issue { Text(issue).foregroundStyle(.orange) }
       ConnectionLink()

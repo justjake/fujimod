@@ -19,8 +19,27 @@ import SwiftUI
   }
 
   private var pairing: TransferPairing {
-    guard let book = view.connection.directory, let first = book.entries.first else { return primaryPairing }
-    return keyStore(for: book.selected, primary: first.id)
+    guard let book = view.connection.book, let first = book.directory.entries.first,
+          let slot = book.slots.first(where: { $0.profile == book.directory.selected }) else {
+      return primaryPairing
+    }
+    return keyStore(for: slot.sync, primary: first.id)
+  }
+
+  private func savedBook() throws -> CameraBook? {
+    if let data = defaults.dictionary(forKey: directoryKey)?["book"] as? Data {
+      return try CameraBook.bincodeDeserialize(input: Array(data))
+    }
+    // Upgrade existing installations in place without copying credentials.
+    guard let data = defaults.data(forKey: directoryKey) else { return nil }
+    let directory = try CameraDirectory.bincodeDeserialize(input: Array(data))
+    let slots = directory.entries.map { entry in
+      let key = "CameraRemote.profile." + entry.id
+      let name = defaults.string(forKey: key + ".name") ?? ""
+      return CameraSlot(profile: entry.id, sync: entry.id, remote: entry.id,
+                        remoteName: name.isEmpty ? nil : name, contact: defaults.double(forKey: key + ".contact"))
+    }
+    return CameraBook(directory: directory, slots: slots)
   }
   let entry = PairingEntry()
   let assets = PhotoAdapter()
@@ -93,18 +112,18 @@ import SwiftUI
         }
       #endif
       let profile = try primaryPairing.exists() ? primaryPairing.identity() : nil
-      var directory: CameraDirectory?
-      if let data = defaults.data(forKey: directoryKey) {
-        var saved = try CameraDirectory.bincodeDeserialize(input: Array(data))
-        if let first = saved.entries.first {
-          for i in saved.entries.indices {
-            let store = keyStore(for: saved.entries[i].id, primary: first.id)
-            saved.entries[i].sync = try store.exists() ? store.identity() : nil
+      var book = try savedBook()
+      if var saved = book, let first = saved.directory.entries.first {
+        for i in saved.directory.entries.indices {
+          guard let slot = saved.slots.first(where: { $0.profile == saved.directory.entries[i].id }) else {
+            throw CocoaError(.fileReadCorruptFile)
           }
-          directory = saved
+          let store = keyStore(for: slot.sync, primary: first.id)
+          saved.directory.entries[i].sync = try store.exists() ? store.identity() : nil
         }
+        book = saved
       }
-      let hasPairing = directory?.entries.contains { $0.sync != nil } ?? (profile != nil)
+      let hasPairing = book?.directory.entries.contains { $0.sync != nil } ?? (profile != nil)
       var resume = hasPairing ? state.receive : savedPreference("receive")
       Diagnostics.shared.record("pairingRestore", ["paired": hasPairing ? 1 : 0,
         "restored": local == nil ? 1 : 0, "enabled": resume == false ? 0 : 1])
@@ -114,8 +133,8 @@ import SwiftUI
       for (id, name) in defaults.dictionary(forKey: "CameraNicknames") as? [String: String] ?? [:] {
         connect(.renameCamera(id: id, name: name))
       }
-      if let directory {
-        connect(.restoreDirectory(directory))
+      if let book {
+        connect(.restoreDirectory(book))
       } else {
         if let names = defaults.stringArray(forKey: "registeredCameras") {
           connect(.restoreCameras(names))
@@ -176,11 +195,11 @@ import SwiftUI
   }
   private func consume(_ requests: [Request]) throws {
     if requests.contains(where: { if case .render = $0.effect { true } else { false } }) {
-      let prior = view.connection.directory
+      let prior = view.connection.book
       view = try core.view()
       let next = view.connection
-      if let directory = next.directory, directory != prior {
-        defaults.set(Data(try directory.bincodeSerialize()), forKey: directoryKey)
+      if let book = next.book, book != prior {
+        defaults.set(["book": Data(try book.bincodeSerialize())], forKey: directoryKey)
       }
       if let name = view.diagnosticEvent { Diagnostics.shared.record(name) }
       if let name = view.pcEvent { Diagnostics.shared.record(name) }

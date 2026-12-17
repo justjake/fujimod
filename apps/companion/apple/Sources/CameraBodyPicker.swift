@@ -24,7 +24,7 @@ struct CameraBodyPicker: View {
 
   var body: some View {
     let view = session.view.connection
-    let manual = view.directory?.entries.first(where: { $0.id == view.camera })?.manual == true
+    let manual = view.book?.directory.entries.first(where: { $0.id == view.camera })?.manual == true
     NavigationStack {
       List {
         if query.isEmpty {
