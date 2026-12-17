@@ -5,16 +5,12 @@ import SwiftUI
 private enum PhotoFilter: String, CaseIterable {
   case all = "All"
   case unsaved = "Unsaved"
-  case flagged = "Flagged"
-  case rejects = "Rejects"
   case saved = "Saved"
 
   func matches(_ row: ImageRow) -> Bool {
     switch self {
     case .all: true
     case .unsaved: !row.saved
-    case .flagged: row.flagged
-    case .rejects: row.rejected
     case .saved: row.saved
     }
   }
@@ -52,11 +48,10 @@ struct CameraReview: View {
   @EnvironmentObject private var session: Session
   @State private var filter = PhotoFilter.all
   @State private var selecting = false
-  @State private var expanded = false
+  @State private var showingDeleteUnavailable = false
   @State private var inspected: String?
   private var view: ConnectionScreen { session.view.connection }
   private var visible: [ImageRow] { view.gallery.filter(filter.matches) }
-  private var available: [ImageRow] { visible.filter { !$0.saved } }
 
   private var days: [DayGroup] {
     var groups: [DayGroup] = []
@@ -99,7 +94,7 @@ struct CameraReview: View {
                     ReviewTile(row: row, selecting: selecting)
                   }
                   .buttonStyle(.plain)
-                  .disabled(selecting && row.saved)
+                  .accessibilityAddTraits(row.selected ? .isSelected : [])
                   .accessibilityLabel(row.filename)
                   .accessibilityValue(row.saved ? "Saved" : row.selected ? "Selected" : "")
                   .accessibilityIdentifier(row.filename)
@@ -114,10 +109,7 @@ struct CameraReview: View {
           }
           .padding(.bottom, 96)
         }.id(view.galleryPage)
-        if expanded {
-          Color.black.opacity(0.54).ignoresSafeArea()
-            .onTapGesture { expanded = false }
-        }
+          .disabled(view.scanning != nil)
         dock.padding(.horizontal, 16).padding(.bottom, 8)
       }
     }
@@ -136,8 +128,8 @@ struct CameraReview: View {
       if !selecting {
         ToolbarItemGroup(placement: .primaryAction) {
           ReviewHistoryButton()
+          Button("Done") { send(.done) }
           Button("Select") {
-            expanded = false
             selecting = true
           }
           .accessibilityIdentifier("selectPhotos")
@@ -147,6 +139,11 @@ struct CameraReview: View {
     #if os(iOS)
       .toolbar(selecting ? .hidden : .automatic, for: .tabBar)
     #endif
+    .alert("Camera deletion unavailable", isPresented: $showingDeleteUnavailable) {
+      Button("OK", role: .cancel) {}
+    } message: {
+      Text("Use the camera’s playback menu to delete photos from its SD card.")
+    }
     .navigationDestination(
       isPresented: Binding(
         get: { inspected != nil }, set: { if !$0 { inspected = nil } }
@@ -164,6 +161,8 @@ struct CameraReview: View {
         ForEach(PhotoFilter.allCases, id: \.self) { option in
           let active = filter == option
           Button {
+            guard !active else { return }
+            if selecting { send(.clearSelection) }
             filter = option
           } label: {
             Text(option.rawValue).font(.subheadline.weight(.medium))
@@ -173,7 +172,7 @@ struct CameraReview: View {
               .frame(minHeight: 44)
           }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
         }
-      }.padding(.horizontal, 16)
+      }.padding(.horizontal, 16).disabled(view.scanning != nil)
     }
   }
 
@@ -187,76 +186,48 @@ struct CameraReview: View {
     }.font(.subheadline).padding(.horizontal, 16).disabled(view.galleryLoading)
   }
 
-  @ViewBuilder private func choose(_ name: String, _ icon: String, _ rows: [ImageRow]) -> some View
-  {
-    Button {
-      send(.choose(keys: rows.map(\.key), download: false))
-      expanded = false
-      selecting = true
-    } label: {
-      HStack {
-        Label(name, systemImage: icon)
-        Spacer()
-        Text("\(rows.count)").foregroundStyle(.secondary)
-      }.frame(minHeight: 48).contentShape(Rectangle())
-    }.disabled(rows.isEmpty || view.galleryLoading)
-  }
-
   private var dock: some View {
-    VStack(spacing: 0) {
-      if expanded {
-        Capsule().fill(.secondary).frame(width: 38, height: 5).padding(.top, 8)
-        VStack(spacing: 0) {
-          choose("Select Rejects", "xmark.circle", available.filter(\.rejected))
-          Divider()
-          choose("Select Flagged", "flag", available.filter(\.flagged))
-          Divider()
-          choose(
-            view.galleryPages > 1 ? "Select Page" : "Select All", "checkmark.circle", available)
-          Divider()
-          Button {
-            send(.done)
-          } label: {
-            Label("Done", systemImage: "checkmark")
-              .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
-              .contentShape(Rectangle())
-          }.accessibilityHint("End camera browsing")
-          Divider()
-        }.padding(.horizontal, 18)
-      }
-      HStack(spacing: 10) {
-        if selecting {
-          Button {
-            send(.download)
-          } label: {
-            Label("Import \(view.selected)", systemImage: "square.and.arrow.down")
-              .font(.headline).frame(maxWidth: .infinity, minHeight: 46)
-              .background(.white, in: Capsule()).foregroundStyle(.black)
-          }.disabled(view.selected == 0 || view.galleryLoading)
-        } else {
-          Button {
-            send(.choose(keys: available.map(\.key), download: true))
-          } label: {
-            HStack {
-              Label(
-                view.galleryPages > 1 ? "Import Page" : "Import Unsaved",
-                systemImage: "square.and.arrow.down"
-              ).font(.headline)
-              Text("\(available.count)").foregroundStyle(.secondary)
-              Spacer(minLength: 0)
-            }.frame(minHeight: 46).contentShape(Rectangle())
-          }.disabled(available.isEmpty || view.galleryLoading).padding(.leading, 10)
-          Button {
-            withAnimation(.snappy) { expanded.toggle() }
-          } label: {
-            Image(systemName: expanded ? "chevron.down" : "chevron.up").font(.headline)
-              .frame(width: 42, height: 42).background(.white.opacity(0.12), in: Circle())
-          }.accessibilityLabel(expanded ? "Collapse" : "More actions")
+    HStack(spacing: 8) {
+      if let completed = view.scanning {
+        VStack(alignment: .leading, spacing: 6) {
+          Text("Checking \(completed) of \(view.galleryCount)").font(.subheadline.monospacedDigit())
+          ProgressView(value: Double(completed), total: Double(max(1, view.galleryCount)))
+        }.padding(.horizontal, 12).frame(minHeight: 46)
+      } else {
+        Button {
+          selecting = true
+          send(.selectAll(saved: filter == .all ? nil : filter == .saved))
+        } label: {
+          Text("Select All").font(.body.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
+            .frame(maxWidth: .infinity, minHeight: 46).contentShape(Rectangle())
+        }.disabled(view.galleryLoading)
+        Button {
+          selecting = false
+          send(.download)
+        } label: {
+          Label(
+            view.importCount > 0 ? "Import \(view.importCount)" : "Import",
+            systemImage: "square.and.arrow.down"
+          )
+          .font(.headline).lineLimit(1).minimumScaleFactor(0.7)
+          .frame(maxWidth: .infinity, minHeight: 46)
+          .foregroundStyle(view.importCount > 0 ? Color.black : .white.opacity(0.55))
+          .background(view.importCount > 0 ? Color.white : .white.opacity(0.12), in: Capsule())
         }
-      }.padding(8)
+        .disabled(view.importCount == 0 || view.galleryLoading)
+        Button {
+          showingDeleteUnavailable = true
+        } label: {
+          Image(systemName: "trash").font(.title3)
+            .foregroundStyle(Color.secondary)
+            .frame(width: 46, height: 46).contentShape(Circle())
+        }
+        .accessibilityLabel("Delete from camera")
+        .accessibilityHint("Camera deletion unavailable")
+        .disabled(view.selected == 0 || view.galleryLoading)
+      }
     }
-    .buttonStyle(.plain).frame(maxWidth: 560)
-    .reviewGlass()
+    .padding(8).buttonStyle(.plain).frame(maxWidth: 560).reviewGlass()
   }
 }
 
@@ -306,9 +277,7 @@ private struct ReviewTile: View {
             }
             Spacer()
             if row.protected { Image(systemName: "lock.fill") }
-            if row.flagged { Image(systemName: "flag.fill") }
-            if row.rejected { Image(systemName: "xmark.circle.fill") }
-            if selecting && !row.saved {
+            if selecting {
               Image(systemName: row.selected ? "checkmark.circle.fill" : "circle")
                 .font(.title3).foregroundStyle(.white, .blue)
             }
@@ -389,7 +358,7 @@ private struct CameraFrame: View {
       .safeAreaInset(edge: .bottom) {
         Button {
           dismiss()
-          session.connect(.browse(.choose(keys: [row.key], download: true)))
+          session.connect(.browse(.downloadOne(key: row.key)))
         } label: {
           Label(
             row.saved ? "Saved" : "Import",
@@ -456,28 +425,18 @@ private struct CameraFrame: View {
   }
 
   private func marks(_ row: ImageRow) -> some View {
-    HStack(spacing: 0) {
-      mark(row, .reject, "Reject", "xmark.circle", row.rejected, .red)
-      Spacer(minLength: 0)
+    HStack(spacing: 2) {
       ForEach(1...5, id: \.self) { star in
-        mark(row, .rate(UInt8(star)), "\(star) stars", "star", star <= Int(row.rating), .yellow)
+        let active = star <= Int(row.rating)
+        Button {
+          session.connect(.browse(.rate(key: row.key, stars: UInt8(star))))
+        } label: {
+          Image(systemName: active ? "star.fill" : "star").font(.title2)
+            .foregroundStyle(active ? Color.yellow : .gray)
+            .frame(width: 46, height: 52).contentShape(Rectangle())
+        }.accessibilityLabel("\(star) stars").accessibilityAddTraits(active ? .isSelected : [])
       }
-      Spacer(minLength: 0)
-      mark(row, .flag, "Flag", "flag", row.flagged, .blue)
-    }.buttonStyle(.plain).frame(maxWidth: 480).padding(.horizontal, 6)
-  }
-
-  private func mark(
-    _ row: ImageRow, _ edit: ReviewEdit, _ label: String, _ icon: String,
-    _ active: Bool, _ color: Color
-  ) -> some View {
-    Button {
-      session.connect(.browse(.mark(key: row.key, edit: edit)))
-    } label: {
-      Image(systemName: active ? icon + ".fill" : icon).font(.title2)
-        .foregroundStyle(active ? color : icon == "star" ? Color.gray : .white)
-        .frame(maxWidth: .infinity, minHeight: 52).contentShape(Rectangle())
-    }.accessibilityLabel(label).accessibilityAddTraits(active ? .isSelected : [])
+    }.buttonStyle(.plain)
   }
 }
 
