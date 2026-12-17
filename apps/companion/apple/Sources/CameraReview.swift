@@ -451,7 +451,7 @@ private struct CameraFrame: View {
           }
         }
       }
-      .background(.black.ignoresSafeArea())
+      .background(Color.black)
       .navigationTitle(
         row.date.map { "\(row.day) · \($0.formatted(date: .omitted, time: .shortened))" }
           ?? row.name
