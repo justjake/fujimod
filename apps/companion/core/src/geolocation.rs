@@ -1,5 +1,5 @@
-//! Session-scoped location consent. Camera Remote uses its own Wi-Fi network
-//! and a fresh connection per update, independent of the receive worker and import track.
+//! Paired cameras request a fresh fix on the Sync listener. Unpaired cameras
+//! use Camera Remote. Neither transport reads the private import track.
 use crate::{
     Transfers,
     connection::{Connect, Device, Fix},
@@ -56,6 +56,17 @@ pub struct GeoScreen {
     power: Vec<GeoChoice>,
     pub(crate) tracking: bool,
     status: Option<String>,
+}
+
+pub(crate) struct SyncLocation {
+    pub(crate) camera: String,
+    fix: Option<Fix>,
+}
+
+impl SyncLocation {
+    pub(crate) fn current(&self) -> Option<LegacyLocation> {
+        encode(self.fix.as_ref()?, OffsetDateTime::now_utc())
+    }
 }
 
 #[derive(Default)]
@@ -136,7 +147,13 @@ impl Geolocation {
     fn sampling(&self) -> Device {
         Device::Track(self.authorized.then(|| self.settings()))
     }
-    pub fn select(&mut self, mode: GeoMode, service: &Transfers) -> Device {
+    pub fn select(&mut self, mode: GeoMode, service: &Transfers, camera: Option<&str>) -> Device {
+        *service.sync_location.lock().unwrap() = camera
+            .filter(|_| matches!(mode, GeoMode::Push | GeoMode::Both))
+            .map(|camera| SyncLocation {
+                camera: camera.to_owned(),
+                fix: None,
+            });
         self.pending = None;
         self.acknowledged = None;
         self.attempted = None;
@@ -162,7 +179,7 @@ impl Geolocation {
             return None;
         }
         if !granted {
-            let stop = self.select(GeoMode::Off, service);
+            let stop = self.select(GeoMode::Off, service, None);
             self.status = Some("Location access denied");
             return Some(stop);
         }
@@ -176,10 +193,18 @@ impl Geolocation {
         if self.records() {
             service.record(fix.clone());
         }
-        if self.pushes()
-            && self.pending.as_ref().is_none_or(|f| f.time < fix.time)
+        if !self.pushes() || !fresh(&fix, OffsetDateTime::now_utc()) {
+            return;
+        }
+        if let Some(sync) = service.sync_location.lock().unwrap().as_mut() {
+            if sync.fix.as_ref().is_none_or(|last| last.time < fix.time) {
+                sync.fix = Some(fix);
+                self.status = None;
+            }
+            return;
+        }
+        if self.pending.as_ref().is_none_or(|f| f.time < fix.time)
             && self.attempted.is_none_or(|(_, t)| t < fix.time)
-            && fresh(&fix, OffsetDateTime::now_utc())
         {
             self.pending = Some(fix);
         }
@@ -368,7 +393,7 @@ mod tests {
         ] {
             let mut geo = Geolocation::default();
             let service = Transfers::default();
-            let request = geo.select(mode, &service);
+            let request = geo.select(mode, &service, None);
             assert_eq!(matches!(request, Device::RequestLocation), mode != Off);
             let action = geo.permission(true, &service);
             assert_eq!(
@@ -393,7 +418,7 @@ mod tests {
                 },
                 &service,
             );
-            geo.select(Off, &service);
+            geo.select(Off, &service, None);
             assert!(!geo.busy());
             assert!(service.closest(fix.time).is_none());
             assert!(geo.permission(true, &service).is_none());
@@ -404,7 +429,7 @@ mod tests {
     fn movement_coalesces_and_record_only_cancels_pending_pushes() {
         let mut geo = Geolocation::default();
         let service = Transfers::default();
-        geo.select(GeoMode::Both, &service);
+        geo.select(GeoMode::Both, &service, None);
         geo.permission(true, &service);
         let utc = OffsetDateTime::now_utc();
         let start = Instant::now();
@@ -437,13 +462,13 @@ mod tests {
         );
         assert!(geo.next_update(later, utc).is_none());
         assert!(geo.busy());
-        geo.select(GeoMode::Record, &service);
+        geo.select(GeoMode::Record, &service, None);
         assert!(
             geo.next_update(later + Duration::from_secs(12), utc)
                 .is_none()
         );
         assert!(service.closest(t).is_some());
-        geo.select(GeoMode::Push, &service);
+        geo.select(GeoMode::Push, &service, None);
         assert!(service.closest(t).is_none());
         assert!(matches!(
             geo.power(GeoPower::Saver),

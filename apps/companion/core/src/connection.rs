@@ -294,7 +294,10 @@ impl Connection {
             return;
         }
         if self.geo.pushes() {
-            tasks.push(self.geo.select(crate::geolocation::GeoMode::Off, service));
+            tasks.push(
+                self.geo
+                    .select(crate::geolocation::GeoMode::Off, service, None),
+            );
         }
         let old_target = self.target();
         let had_key = self.directory.current().sync.is_some();
@@ -518,6 +521,12 @@ impl Connection {
             }
             SavePairing if self.code => tasks.push(Device::SaveKey),
             Paired(id) if self.code => {
+                if self.geo.pushes() {
+                    tasks.push(
+                        self.geo
+                            .select(crate::geolocation::GeoMode::Off, service, None),
+                    );
+                }
                 self.directory.current_mut().sync = Some(id);
                 self.pairing = false;
                 self.code = false;
@@ -554,7 +563,11 @@ impl Connection {
                     tasks.push(Device::Stop);
                 } else {
                     if self.geo.pushes() {
-                        tasks.push(self.geo.select(crate::geolocation::GeoMode::Off, service));
+                        tasks.push(self.geo.select(
+                            crate::geolocation::GeoMode::Off,
+                            service,
+                            None,
+                        ));
                     }
                     if self.directory.current().sync.as_ref() == Some(&id) {
                         tasks.push(Device::Forget);
@@ -678,7 +691,11 @@ impl Connection {
                 self.run = Run::Stopping;
                 tasks.push(Device::Stop);
             }
-            Geotag(mode) => tasks.push(self.geo.select(mode, service)),
+            Geotag(mode) => tasks.push(self.geo.select(
+                mode,
+                service,
+                self.directory.current().sync.as_deref(),
+            )),
             GeoPower(power) => tasks.push(self.geo.power(power)),
             LocationPermission(granted) => tasks.extend(self.geo.permission(granted, service)),
             Sample(f) => {

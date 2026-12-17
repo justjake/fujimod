@@ -1,13 +1,13 @@
 syntax = "proto3";
 package fujimod.sync.rec;
 
-// One connection per photo. TCP to the hotspot gateway on port 55743.
+// One connection per photo, benchmark or location request. TCP to the hotspot gateway on port 55743.
 // The camera writes a fresh random 32-byte nonce immediately followed by
 // one untagged, delimited Frame.advisory. This unverified diagnostic is
 // outside the record sequence. The phone answers with its own 32-byte
 // nonce and proof. Each record is a standard varint-
 // length-delimited Frame (maximum 131136 bytes excluding the delimiter).
-// ONLY proof, offer and the two decision records carry a trailing 16-byte
+// ONLY records 0, 1, 2 and 4294967295 carry a trailing 16-byte
 // tag, outside the length. Authenticate those exact Frame bytes before
 // decoding (never reserialize). Proof and decisions use minimal encoding.
 // JPEG and advisory frames have no tag. The plaintext image stream has
@@ -35,6 +35,11 @@ message Frame {
     // this many raw bytes (1..67108864), no framing and no Photos import.
     // Final authenticated decision 4294967295 must be BENCHMARK_DONE.
     uint32 benchmark_bytes = 5;
+    // Independent signed exchange. Record 1 is an empty location request.
+    // Record 2 is 71 ASCII bytes in Camera Remote GPS format (UTC), empty
+    // location if awaiting a fresh sample, or an empty Frame if disabled.
+    // No image, receipt or final decision. Use only on a trusted hotspot.
+    bytes location = 6;
   }
 }
 message Offer {
