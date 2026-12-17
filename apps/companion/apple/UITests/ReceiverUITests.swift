@@ -14,8 +14,10 @@ import XCTest
     app.launch()
     let modes = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Geolocation'")).firstMatch
     XCTAssertTrue(app.navigationBars["Camera"].waitForExistence(timeout: 10))
-    if !modes.isHittable { app.swipeUp() }
     XCTAssertTrue(modes.wait(for: \.isHittable, toEqual: true, timeout: 4))
+    let wifi = app.buttons["Open Personal Hotspot Settings"]
+    XCTAssertTrue(wifi.exists)
+    XCTAssertLessThan(modes.frame.maxY, wifi.frame.minY)
     let backgroundNote = app.staticTexts.matching(
       NSPredicate(format: "label CONTAINS 'Fujimod listen for photos' AND label CONTAINS 'background' AND label CONTAINS 'screen is locked'")
     ).firstMatch
@@ -29,7 +31,6 @@ import XCTest
     let permission = XCUIApplication(bundleIdentifier: "com.apple.springboard")
       .buttons["Allow While Using App"]
     if permission.waitForExistence(timeout: 3) { permission.tap() }
-    app.swipeUp()
     let accuracy = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Location Accuracy'")).firstMatch
     XCTAssertTrue(accuracy.waitForExistence(timeout: 4))
     XCTAssertFalse(app.buttons["Send Location to X70"].exists)
@@ -40,7 +41,6 @@ import XCTest
     capture("GeolocationAccuracy")
     app.buttons["Battery Saver"].tap()
     XCTAssertTrue(app.buttons["High Accuracy"].waitForNonExistence(timeout: 4))
-    if !modes.isHittable { app.swipeDown() }
     XCTAssertTrue(modes.wait(for: \.isHittable, toEqual: true, timeout: 4))
     modes.tap()
     XCTAssertTrue(app.buttons["Off"].waitForExistence(timeout: 4))
