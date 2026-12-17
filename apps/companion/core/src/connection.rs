@@ -739,7 +739,12 @@ impl Connection {
             issue: self
                 .issue
                 .clone()
-                .or_else(|| (!s.error.is_empty()).then(|| s.error.clone())),
+                .or_else(|| (!s.error.is_empty()).then(|| s.error.clone()))
+                .or_else(|| {
+                    (self.run == Run::Running)
+                        .then(|| service.listener_issue.lock().unwrap().clone())
+                        .flatten()
+                }),
             tracking: self.location,
             progress: if active && visible { s.fraction } else { 0. },
             reviewing: g.is_some(),

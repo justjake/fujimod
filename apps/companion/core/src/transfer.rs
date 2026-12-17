@@ -132,6 +132,7 @@ pub struct Transfers {
     pub journal: Mutex<()>,
     pub archive: Mutex<Archive>,
     status: Mutex<View>,
+    pub(crate) listener_issue: Mutex<Option<String>>,
     review: Mutex<Option<String>>,
 }
 impl Transfers {

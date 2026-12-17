@@ -58,6 +58,10 @@ import SwiftUI
     location.send = { [weak self] in self?.connect($0) }
   }
 
+  private func savedPreference(_ key: String) -> Bool? {
+    defaults.object(forKey: key).map { _ in defaults.bool(forKey: key) }
+  }
+
   func start() {
     guard !started else { return }
     started = true
@@ -67,7 +71,7 @@ import SwiftUI
     #endif
     do {
       let local = defaults.string(forKey: "guid").flatMap(UUID.init(uuidString:))
-      let state = try PairingAnchor().resolve(local: local, receive: defaults.object(forKey: "pairedReceive") as? Bool)
+      let state = try PairingAnchor().resolve(local: local, receive: savedPreference("pairedReceive"))
       guid = state.guid
       pairing = TransferPairing(account: "hotspot-" + guid.uuidString)
       defaults.set(guid.uuidString, forKey: "guid")
@@ -78,11 +82,11 @@ import SwiftUI
         }
       #endif
       let profile = try pairing.exists() ? pairing.identity() : nil
-      var resume = profile == nil ? defaults.object(forKey: "receive") as? Bool : state.receive
+      var resume = profile == nil ? savedPreference("receive") : state.receive
       Diagnostics.shared.record("pairingRestore", ["paired": profile == nil ? 0 : 1,
         "restored": local == nil ? 1 : 0, "enabled": resume == false ? 0 : 1])
       #if DEBUG && targetEnvironment(simulator)
-        if defaults.bool(forKey: "LiveTestPeer") { resume = defaults.object(forKey: "receive") as? Bool }
+        if defaults.bool(forKey: "LiveTestPeer") { resume = savedPreference("receive") }
       #endif
       if let names = defaults.stringArray(forKey: "registeredCameras") {
         connect(.restoreCameras(names))
