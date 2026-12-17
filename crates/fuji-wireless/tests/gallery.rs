@@ -196,6 +196,25 @@ fn legacy_resize_is_rejected_before_io() {
     });
 }
 #[test]
+fn empty_sd_card_slot_means_single_slot_but_malformed_values_fail() {
+    block_on(async {
+        let mut s = Session::attached(
+            Script::new(vec![
+                get(SD_CARD_SLOT, vec![]),
+                get(SD_CARD_SLOT, vec![1, 0, 2]),
+            ]),
+            1,
+        );
+        assert_eq!(
+            current_sd_card_slot(&mut s).await.unwrap(),
+            SdCardSlot::Single
+        );
+        assert!(current_sd_card_slot(&mut s).await.is_err());
+        s.into_inner().done();
+    });
+}
+
+#[test]
 fn sd_card_switch_commits_slot_but_invalidates_old_list_on_error() {
     block_on(async {
         // Missing preview response fails after the camera accepts the new slot.
