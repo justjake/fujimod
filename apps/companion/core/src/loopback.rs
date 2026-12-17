@@ -183,13 +183,15 @@ fn registration_session(paired: bool, port: u16, manual: bool) {
     assert_eq!(receive(), "confirm FUJIFILM-X70-TEST");
     assert_eq!(receive(), "registered");
     let ptp = TcpListener::bind((ip, PTP_PORT)).unwrap();
+    // The peer serves the same bytes as the thumbnail and the original.
+    let thumbnail = b"\xff\xd8\xff\xfe\x00\x04cb\xff\xd9";
     for attempt in 0..2 {
         offer(ip, "ABCDEFGHIJKLMNOPQRSTUVWXYZ").unwrap();
         assert_eq!(receive(), "connecting");
         let original = vec![55; 1_048_601];
         let mut images = vec![original.as_slice()];
         if attempt == 0 {
-            images.push(&[255, 216, 99, 98]);
+            images.push(thumbnail);
         }
         serve(accept(&ptp, ip).unwrap(), &images, "20261212T090000").unwrap();
         if manual {
@@ -201,6 +203,16 @@ fn registration_session(paired: bool, port: u16, manual: bool) {
         assert_eq!(receive(), "complete");
     }
     receiver.join().unwrap();
+    let cache = path.join("thumbnails");
+    let cached = fs::read_dir(&cache)
+        .unwrap()
+        .collect::<io::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(cached.len(), 1);
+    let preview = cached[0].path();
+    assert_eq!(fs::read(&preview).unwrap(), thumbnail);
+    fs::remove_file(preview).unwrap();
+    fs::remove_dir(cache).unwrap();
     let entries = fs::read_dir(&path)
         .unwrap()
         .collect::<io::Result<Vec<_>>>()
