@@ -13,7 +13,9 @@ import XCTest
     app.launchArguments = ["-receive", "NO", "-RemoteDiagnostics", "NO", "-camera", "X70"]
     app.launch()
     let modes = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Geolocation'")).firstMatch
-    XCTAssertTrue(modes.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.navigationBars["Camera"].waitForExistence(timeout: 10))
+    if !modes.isHittable { app.swipeUp() }
+    XCTAssertTrue(modes.wait(for: \.isHittable, toEqual: true, timeout: 4))
     let backgroundNote = app.staticTexts.matching(
       NSPredicate(format: "label CONTAINS 'Fujimod listen for photos' AND label CONTAINS 'background' AND label CONTAINS 'screen is locked'")
     ).firstMatch
