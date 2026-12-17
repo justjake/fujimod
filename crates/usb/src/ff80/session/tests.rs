@@ -11,9 +11,16 @@ enum Step {
     Write(Vec<u8>),
     Read(usize, Result<Vec<u8>>),
     PendingRead,
+    Release(Result<()>),
 }
 struct MockIo(Rc<RefCell<VecDeque<Step>>>);
 impl Io for MockIo {
+    async fn release(&mut self) -> Result<()> {
+        match self.0.borrow_mut().pop_front().expect("unexpected release") {
+            Step::Release(result) => result,
+            _ => panic!("expected a different exchange"),
+        }
+    }
     async fn control(&mut self, _: RequestKind, bytes: [u8; 12]) -> Result<()> {
         match self.0.borrow_mut().pop_front().expect("unexpected control") {
             Step::Control(expected) => assert_eq!(bytes, expected),
@@ -40,6 +47,46 @@ impl Io for MockIo {
         }
     }
 }
+#[test]
+fn refused_open_releases_only_the_transport_claim() {
+    for released in [true, false] {
+        let steps = Rc::new(RefCell::new(VecDeque::from([
+            Step::Control(envelope(RequestKind::Open, 8, 0)),
+            Step::Read(8, Ok(vec![0, 0, 0, 0, 0, 0, 1, 0])),
+            Step::Release(if released {
+                Ok(())
+            } else {
+                Err(Error::CompletionUnknown)
+            }),
+        ])));
+        let result = block_on(Core::open(MockIo(steps.clone()), 1024));
+        if released {
+            assert!(matches!(result, Err(Error::SessionAlreadyOpen)));
+        } else {
+            assert!(matches!(result, Err(Error::CompletionUnknown)));
+        }
+        assert!(steps.borrow().is_empty());
+    }
+}
+
+#[test]
+fn uncertain_open_does_not_release_the_transport_claim() {
+    for reply in [
+        Ok(vec![0, 0, 0, 0, 0, 0, 2, 0]),
+        Ok(vec![0; 7]),
+        Err(Error::Timeout(TransferStage::BulkIn)),
+    ] {
+        let steps = Rc::new(RefCell::new(VecDeque::from([
+            Step::Control(envelope(RequestKind::Open, 8, 0)),
+            Step::Read(8, reply),
+        ])));
+        let result = block_on(Core::open(MockIo(steps.clone()), 1024));
+        assert!(result.is_err());
+        assert!(!matches!(result, Err(Error::SessionAlreadyOpen)));
+        assert!(steps.borrow().is_empty());
+    }
+}
+
 fn nz(n: u32) -> NonZeroU32 {
     NonZeroU32::new(n).unwrap()
 }

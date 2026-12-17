@@ -481,11 +481,14 @@ impl<I: Io> Core<I> {
         let packet = NonZeroU32::new(u32::from_be_bytes(bytes[4..8].try_into().unwrap()))
             .ok_or(ProtocolError::ZeroPacketLimit)?;
         if bytes[..2] == [0, 0] {
-            return Err(if packet.get() == 256 {
-                Error::SessionAlreadyOpen
-            } else {
-                ProtocolError::ExpectationMismatch.into()
-            });
+            if packet.get() != 256 {
+                return Err(ProtocolError::ExpectationMismatch.into());
+            }
+            // The camera explicitly refused this open. Release only our transport
+            // claim so the next owner can reclaim the existing camera session.
+            // No FF80 close belongs to us, and uncertain replies stay fenced.
+            io.release().await?;
+            return Err(Error::SessionAlreadyOpen);
         }
         Ok(Self {
             io,
