@@ -124,6 +124,8 @@ pub struct ImageRow {
     height: u32,
     protected: bool,
     rating: u8,
+    camera_rating: Option<u8>,
+    exposure: Vec<String>,
     flagged: bool,
     rejected: bool,
 }
@@ -1041,7 +1043,29 @@ impl Connection {
                             width: i.width,
                             height: i.height,
                             protected: i.protected,
-                            rating: i.marks.rating,
+                            rating: i
+                                .marks
+                                .rating
+                                .or_else(|| i.shooting.as_ref()?.rating)
+                                .unwrap_or_default(),
+                            camera_rating: i.shooting.as_ref().and_then(|s| s.rating),
+                            exposure: i
+                                .shooting
+                                .as_ref()
+                                .map(|s| {
+                                    s.lens
+                                        .iter()
+                                        .cloned()
+                                        .chain(s.exposure().into_iter().map(|r| {
+                                            if r.title == "ISO" {
+                                                format!("ISO {}", r.value)
+                                            } else {
+                                                r.value
+                                            }
+                                        }))
+                                        .collect()
+                                })
+                                .unwrap_or_default(),
                             flagged: i.marks.flagged,
                             rejected: i.marks.rejected,
                         })

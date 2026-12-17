@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct Shooting {
     pub lens: Option<String>,
+    pub rating: Option<u8>,
     pub film: Option<String>,
     pub dimensions: Option<[u32; 2]>,
     focal_mm: Option<f64>,
@@ -90,6 +91,11 @@ impl Reader<'_> {
         };
         Shooting {
             film,
+            // Stock X70 playback writes the rating into the Fujifilm MakerNote.
+            rating: m
+                .recipe_integer(0x1431)
+                .filter(|n| (0..=5).contains(n))
+                .map(|n| n as u8),
             lens: m
                 .exif
                 .get(&0xa434)
@@ -207,11 +213,13 @@ mod tests {
                 ]),
                 gps: BTreeMap::new(),
                 recipe: BTreeMap::from([
+                    field(0x1431, 4, 4u32.to_le_bytes().into()),
                     field(0x1401, 3, 0x600u16.to_le_bytes().into()),
                     field(0x1003, 3, 0x300u16.to_le_bytes().into()),
                 ]),
             };
             let shot = Reader(&m).shooting();
+            assert_eq!(shot.rating, Some(4));
             assert_eq!(shot.dimensions, Some([4896, 3264]));
             assert_eq!(shot.lens.as_deref(), Some("Test lens"));
             assert_eq!(shot.film.as_deref(), Some("Monochrome"));
