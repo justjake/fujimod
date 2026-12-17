@@ -91,19 +91,70 @@ private struct CameraHome: View {
       }
   }
 
+  // These PNGs are rendered by the build phase outside the asset catalog.
+  private static let artwork: [String: Image] = {
+    var images: [String: Image] = [:]
+    for name in ["X70", "X100T"] {
+      guard let url = Bundle.main.url(forResource: name, withExtension: "png") else { continue }
+      #if os(macOS)
+        if let image = NSImage(contentsOf: url) { images[name] = Image(nsImage: image) }
+      #else
+        if let image = UIImage(contentsOfFile: url.path) { images[name] = Image(uiImage: image) }
+      #endif
+    }
+    return images
+  }()
+
   @ViewBuilder private func controls(_ v: ConnectionScreen) -> some View {
     Section {
       VStack(alignment: .leading, spacing: 8) {
-        if let image = v.illustration {
-          Image(image).resizable().scaledToFit().frame(maxHeight: 160)
+        if let name = v.illustration, let image = Self.artwork[name] {
+          image.renderingMode(.original).resizable().scaledToFit()
+            .frame(height: 108).frame(maxWidth: .infinity).accessibilityHidden(true)
         }
-        Text(v.displayName).font(.title2.bold())
-        Text(v.status).foregroundStyle(.secondary)
-        if v.progress > 0 && v.progress < 1 { ProgressView(value: v.progress) }
+        Text(v.displayName).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+        if let transfer = v.delivery.current {
+          TransferProgress(transfer: transfer)
+        } else {
+          Text(v.status).foregroundStyle(.secondary)
+          if v.progress > 0 && v.progress < 1 { ProgressView(value: v.progress) }
+        }
       }.padding(.vertical, 8)
       if let issue = v.issue { Text(issue).foregroundStyle(.orange) }
+      if let issue = v.delivery.issue, issue != v.issue {
+        Text(issue).foregroundStyle(.orange)
+      }
+      if let contact = v.delivery.lastContactMs {
+        LabeledContent("Last contact", value: timestamp(contact))
+      }
+      if let peer = v.delivery.peer {
+        LabeledContent("Authenticated peer", value: peer)
+      }
     }
-    Section(v.paired ? "FujiMod · Wi-Fi" : "PC AUTO SAVE") {
+    Section {
+      if v.paired || v.stockSelected {
+        Picker(
+          "Connection",
+          selection: Binding(
+            get: { v.stockSelected }, set: { session.connect(.selectStock($0)) })
+        ) {
+          Text("Fujimod · Wi-Fi").tag(false)
+          Text("PC AUTO SAVE").tag(true)
+        }.pickerStyle(.segmented).disabled(!v.canSelectStock)
+      }
+      if !v.paired {
+        LabeledContent("Camera address") {
+          TextField(
+            v.delivery.peer ?? "Automatic",
+            text: Binding(
+              get: { v.delivery.address }, set: { session.connect(.editAddress($0)) })
+          ).multilineTextAlignment(.trailing).autocorrectionDisabled()
+            .disabled(!v.canSetup)
+            #if os(iOS)
+              .textInputAutocapitalization(.never)
+            #endif
+        }
+      }
       Button(v.primary) { session.connect(v.action) }.disabled(!v.enabled)
       if v.canChoose {
         Toggle(
@@ -121,6 +172,8 @@ private struct CameraHome: View {
           }
         }.disabled(!v.canSetup)
       }
+    } header: {
+      if !v.paired && !v.stockSelected { Text("PC AUTO SAVE") }
     }
     Section {
       Toggle(
@@ -135,6 +188,57 @@ private struct CameraHome: View {
         }
       }
     }
+    if !v.delivery.history.isEmpty {
+      Section("Connection History") {
+        ForEach(v.delivery.history.indices, id: \.self) { index in
+          let entry = v.delivery.history[index]
+          VStack(alignment: .leading, spacing: 4) {
+            Text(entry.title).font(.headline)
+            if !entry.detail.isEmpty { Text(entry.detail).font(.subheadline) }
+            Text(timestamp(entry.timeMs)).font(.caption).foregroundStyle(.secondary)
+          }.padding(.vertical, 2)
+        }
+      }
+    }
+  }
+
+  private func timestamp(_ milliseconds: UInt64) -> String {
+    Date(timeIntervalSince1970: Double(milliseconds) / 1000)
+      .formatted(date: .abbreviated, time: .standard)
+  }
+}
+
+private struct TransferProgress: View {
+  let transfer: PhotoTransfer
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(transfer.status).font(.headline)
+      ProgressView(value: transfer.photoProgress) {
+        Text("Photo")
+      } currentValueLabel: {
+        Text("\(bytes(transfer.received)) of \(bytes(transfer.size))")
+      }
+      HStack {
+        if let rate = transfer.kilobytesPerSecond {
+          Text("\(rate.formatted()) KB/s")
+        }
+        Spacer()
+        if let seconds = transfer.remainingSeconds {
+          let duration = Duration.seconds(Int64(seconds))
+          Text("\(duration.formatted(.units(allowed: [.hours, .minutes, .seconds]))) remaining")
+        }
+      }.font(.caption).foregroundStyle(.secondary)
+      ProgressView(value: transfer.queueProgress) {
+        Text("Queue")
+      } currentValueLabel: {
+        Text("\(transfer.completed) of \(transfer.total) complete")
+      }
+    }.monospacedDigit()
+  }
+
+  private func bytes(_ count: UInt32) -> String {
+    ByteCountFormatter.string(fromByteCount: Int64(count), countStyle: .file)
   }
 }
 

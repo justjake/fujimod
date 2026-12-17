@@ -16,7 +16,40 @@ pub(super) struct Inbox<'a> {
     shell: &'a Shell<'a>,
     active: Option<File>,
     offset: u32,
-    prefix: Vec<u8>,
+    header: Header,
+}
+
+enum Header {
+    Pending { limit: usize, prefix: Vec<u8> },
+    Parsed(Option<String>, Option<Box<crate::shooting::Shooting>>),
+}
+
+impl Header {
+    fn new(size: u32) -> Self {
+        Self::Pending {
+            limit: (size as usize).min(128 * 1024),
+            prefix: Vec::new(),
+        }
+    }
+
+    fn accept(&mut self, bytes: &[u8]) {
+        let Self::Pending { limit, prefix } = self else {
+            return;
+        };
+        // Borrow a complete header window directly from the network frame.
+        // Only split APP1 segments require an accumulation buffer.
+        let window = if prefix.is_empty() && bytes.len() >= *limit {
+            &bytes[..*limit]
+        } else {
+            prefix.extend_from_slice(&bytes[..bytes.len().min(*limit - prefix.len())]);
+            if prefix.len() < *limit {
+                return;
+            }
+            prefix.as_slice()
+        };
+        let (model, shooting) = crate::shooting::read(window);
+        *self = Self::Parsed(model, shooting);
+    }
 }
 
 fn fail(e: impl std::fmt::Display) -> Error {
@@ -104,7 +137,7 @@ impl<'a> Inbox<'a> {
             shell,
             active: None,
             offset: 0,
-            prefix: Vec::new(),
+            header: Header::new(0),
         })
     }
 }
@@ -126,7 +159,7 @@ impl Destination for Inbox<'_> {
         // A disconnected camera can reuse handles. Restart only the unfinished file.
         self.active = Some(File::create(self.folder.join("incoming.part")).map_err(fail)?);
         self.offset = 0;
-        self.prefix.clear();
+        self.header = Header::new(photo.size);
         Ok(0)
     }
     async fn write(&mut self, offset: u32, bytes: &[u8]) -> Result<()> {
@@ -138,15 +171,27 @@ impl Destination for Inbox<'_> {
             .ok_or_else(|| fail("No file open"))?
             .write_all(bytes)
             .map_err(fail)?;
-        // An APP1 segment may span many network records. Bound the header
-        // copy and parse it only once, after the entire file has arrived.
-        let remaining = (128 * 1024usize).saturating_sub(self.prefix.len());
-        self.prefix
-            .extend_from_slice(&bytes[..bytes.len().min(remaining)]);
+        self.header.accept(bytes);
         self.offset += bytes.len() as u32;
         Ok(())
     }
     async fn complete(&mut self, camera: &str, photo: &Photo) -> Result<()> {
+        self.finish(camera, photo, |_| {})
+    }
+}
+
+pub(super) enum Finish {
+    Photos,
+    MissingPreparation,
+    Published,
+}
+impl Inbox<'_> {
+    pub(super) fn finish(
+        &mut self,
+        camera: &str,
+        photo: &Photo,
+        mut observe: impl FnMut(Finish),
+    ) -> Result<()> {
         if self.offset != photo.size {
             return Err(fail("Incomplete photo"));
         }
@@ -175,7 +220,10 @@ impl Destination for Inbox<'_> {
             .map_err(fail)?
             .as_secs_f64()
             - 978_307_200.0;
-        let (model, shooting) = crate::shooting::read(&self.prefix);
+        let Header::Parsed(model, shooting) = std::mem::replace(&mut self.header, Header::new(0))
+        else {
+            return Err(fail("Incomplete photo header"));
+        };
         let receipt = Receipt {
             model,
             shooting,
@@ -185,11 +233,14 @@ impl Destination for Inbox<'_> {
             asset_id: None,
         };
         let mut publication = Publication::new(self.folder, receipt).map_err(fail)?;
-        if !self
+        observe(Finish::Photos);
+        let saved = self
             .shell
-            .emit(publication.receipt.item.clone(), &mut publication)
-            || !publication.prepared
-        {
+            .emit(publication.receipt.item.clone(), &mut publication);
+        if !saved || !publication.prepared {
+            if saved {
+                observe(Finish::MissingPreparation);
+            }
             // The platform explicitly reported a failed transaction. If the
             // process instead died during the callback, its journal survives.
             if publication.prepared {
@@ -197,6 +248,7 @@ impl Destination for Inbox<'_> {
             }
             return Err(fail("Could not save to Photos"));
         }
+        observe(Finish::Published);
         if let Err(error) = fs::rename(&publication.pending, saved_path) {
             restore_locked(self.shell.core, self.folder, None, |_| false);
             return Err(fail(error));
@@ -338,6 +390,12 @@ mod tests {
         jpeg[4..6].copy_from_slice(&length.to_be_bytes());
         assert_eq!(crate::shooting::read(&jpeg).0.as_deref(), Some("X100T"));
         assert!(crate::shooting::read(&jpeg[..24]).0.is_none());
+        let mut header = Header::new(200_000);
+        let mut frame = jpeg.clone();
+        frame.resize(128 * 1024, 0);
+        header.accept(&frame);
+        header.accept(&[0; 256]);
+        assert!(matches!(header, Header::Parsed(Some(model), _) if model == "X100T"));
         jpeg[50] = b'Z';
         assert!(crate::shooting::read(&jpeg).0.is_none());
     }

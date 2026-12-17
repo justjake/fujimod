@@ -16,6 +16,7 @@ studio = []
 facet_typegen = ["crux_core/facet_typegen"]
 
 [dependencies]
+prost = "=0.14.4"
 jni = { version = "0.21.1", optional = true }
 base64 = "0.22"
 qrcodegen = "1.8"
@@ -40,3 +41,6 @@ libc = "0.2"
 name = "generate"
 path = "src/generate.rs"
 required-features = ["facet_typegen"]
+
+[build-dependencies]
+prost-build = "=0.14.4"

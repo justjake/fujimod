@@ -3,7 +3,7 @@
 The iPhone, iPad and Mac app listens for PC AUTO SAVE on the same Wi-Fi network as
 the camera. The initial targets are X70 1.10 and X100T 1.11. Stock cameras
 start each import from playback. Paired iPhones can also receive
-authenticated plaintext JPEGs directly from a paired sender. Pairing on a physical device and
+plaintext JPEGs over a connection authenticated with the pairing key. Pairing on a physical device and
 shooting-mode transfers on a camera still need qualification.
 
 The instructions below describe the current build. For the next design, see
@@ -532,12 +532,16 @@ See the [architecture decision](SPEC.md#crux-application-architecture).
 A paired session listens on TCP 55743 and never falls back to PC AUTO SAVE.
 Use a trusted network. Anyone who can observe the stream can read the
 JPEG, including Exif, the filename and the capture time.
-Each record carries its plaintext followed by the first 16 bytes of
-HMAC-SHA256 under the pairing key. The authenticated input is the ASCII
-label `FujiMod REC plain v1`, the sender and receiver challenges (32 bytes
-each), the big-endian 32-bit record number and the plaintext. The phone
-proves possession of the key with empty record 0 before the sender offers metadata.
+The [camera protocol](core/companion.proto) uses length-delimited Protobuf
+frames. The phone proves possession of the pairing key before accepting
+an offer. The proof, offer and decisions carry HMAC tags. JPEG bytes and
+advisories are unauthenticated. Use a trusted network for these transfers.
 The receiver requests a JPEG only when it has no valid matching receipt.
+
+Stop receiving to switch between Fujimod and PC AUTO SAVE. The selection
+preserves the pairing key. PC AUTO SAVE can contact the last authenticated
+camera address or a manually entered local IPv4 address. With neither
+address available it waits for discovery.
 
 Crux requests additional execution time during a transfer. The Apple shell
 releases the system task when the transfer ends or time expires. Waiting for
@@ -551,7 +555,10 @@ Photos, location, secure storage and system sharing use native adapters.
 The Rust worker uses
 [fuji-wireless](../../crates/fuji-wireless/README.md) for discovery and transfers.
 Android renders camera selection and the custom settings workflow in Compose.
-Camera networking, MediaStore and location adapters remain open.
+The Kotlin library can run the shared receiver through JNI, publish through a
+host callback, restore receipts and read the same Crux transfer view as Swift.
+The Studio app still uses simulated cameras. A production Android host needs
+network permission, pairing storage, MediaStore, location and lifecycle adapters.
 
 Each completed file requires a PhotoKit commit and a receipt keyed by camera
 name, filename, capture date and size. A failed file starts from byte zero
@@ -619,6 +626,10 @@ xcrun simctl launch --terminate-running-process "$UDID" "$app" -LiveTestPeer YES
 data=$(xcrun simctl get_app_container "$UDID" "$app" data)
 peer="$data/Library/Caches/Peer/RECEIVE.BIN"
 ```
+
+Use `-LiveTestPort 55744` with `127.0.0.1:55744` in the commands below
+to run an isolated loopback test alongside another receiver. The optional
+last argument after the filename sets queue depth, including this photo.
 
 With the receiver running and the app open, send the same photo twice.
 

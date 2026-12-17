@@ -53,6 +53,24 @@ import XCTest
     }
   }
 
+  func testStockImportKeepsThePairedCamera() throws {
+    let app = AppCore()
+    _ = try app.update(.connection(.launch(Launch(camera: "X70", paired: "paired", resume: false))))
+    _ = try app.update(.connection(.restorePeer("192.168.1.5")))
+    _ = try app.update(.connection(.selectStock(true)))
+    let stock = try app.view().connection
+    XCTAssertTrue(stock.stockSelected)
+    XCTAssertEqual(stock.delivery.peer, "192.168.1.5")
+    XCTAssertEqual(stock.camera, "X70")
+    _ = try app.update(.connection(.editAddress("192.168.1.6")))
+    XCTAssertEqual(try app.view().connection.delivery.address, "192.168.1.6")
+    _ = try app.update(.connection(.selectStock(false)))
+    let paired = try app.view().connection
+    XCTAssertTrue(paired.paired)
+    XCTAssertEqual(paired.camera, "paired")
+    XCTAssertTrue(paired.delivery.history.isEmpty)
+  }
+
   func testStopBeforePermission() throws {
     let app = AppCore()
     _ = try app.update(.connection(.launch(Launch(camera: "X100T 📷", paired: nil, resume: false))))

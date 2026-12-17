@@ -1,12 +1,39 @@
+use prost::{Message, bytes::Bytes};
+include!(concat!(env!("OUT_DIR"), "/fujimod.sync.rec.rs"));
+pub use frame::Body;
+
+const MAX_FRAME: usize = 131_136;
+pub const CHUNK: usize = 131_072;
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 use std::io::{Read, Write};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+#[derive(Debug)]
+pub enum WireError {
+    Oversized,
+    BadLength,
+    BadTag,
+}
+impl std::fmt::Display for WireError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Oversized => "Oversized REC frame",
+            Self::BadLength => "Invalid REC length",
+            Self::BadTag => "Invalid transfer record",
+        })
+    }
+}
+impl std::error::Error for WireError {}
+
 type HmacSha256 = Hmac<Sha256>;
 
-const LABEL: &[u8] = b"FujiMod REC plain v1";
+const LABEL: &[u8] = b"Fujimod REC";
 const TAG_SIZE: usize = 16;
+
+fn tagged(record: u32) -> bool {
+    matches!(record, 0..=2 | u32::MAX)
+}
 
 pub struct Session {
     key: [u8; 32],
@@ -32,23 +59,67 @@ impl Session {
         mac
     }
 
-    pub fn send(&self, stream: &mut impl Write, record: u32, data: &[u8]) -> Result<()> {
-        let digest = self.mac(record, data).finalize().into_bytes();
-        stream.write_all(data)?;
-        stream.write_all(&digest[..TAG_SIZE])?;
+    pub fn send(&self, stream: &mut impl Write, record: u32, body: Option<Body>) -> Result<()> {
+        let frame = Frame { body };
+        let size = frame.encoded_len();
+        if size > MAX_FRAME {
+            return Err(WireError::Oversized.into());
+        }
+        let mut wire = Vec::with_capacity(size + 3 + if tagged(record) { TAG_SIZE } else { 0 });
+        frame.encode_length_delimited(&mut wire)?;
+        if tagged(record) {
+            let digest = self
+                .mac(record, &wire[wire.len() - size..])
+                .finalize()
+                .into_bytes();
+            wire.extend_from_slice(&digest[..TAG_SIZE]);
+        }
+        stream.write_all(&wire)?;
         Ok(())
     }
 
-    pub fn read(&self, stream: &mut impl Read, record: u32, size: usize) -> Result<Vec<u8>> {
-        let mut bytes = vec![0; size + TAG_SIZE];
-        stream.read_exact(&mut bytes)?;
-        let (data, tag) = bytes.split_at(size);
-        self.mac(record, data)
-            .verify_truncated_left(tag)
-            .map_err(|_| "Invalid transfer record")?;
-        bytes.truncate(size);
-        Ok(bytes)
+    pub fn read(&self, stream: &mut impl Read, record: u32) -> Result<Option<Body>> {
+        let wire = read_frame(stream)?;
+        if tagged(record) {
+            self.verify(stream, record, &wire)?;
+        }
+        Ok(Frame::decode(wire)?.body)
     }
+
+    pub fn verify(&self, stream: &mut impl Read, record: u32, wire: &[u8]) -> Result<()> {
+        let mut tag = [0; TAG_SIZE];
+        stream.read_exact(&mut tag)?;
+        self.mac(record, wire)
+            .verify_truncated_left(&tag)
+            .map_err(|_| WireError::BadTag)?;
+        Ok(())
+    }
+}
+
+// Keep the exact delimited payload for authentication. Prost shares the
+// allocation for JPEG fields.
+pub fn read_frame(stream: &mut impl Read) -> Result<Bytes> {
+    let mut prefix = [0; 3];
+    for i in 0..prefix.len() {
+        stream.read_exact(&mut prefix[i..=i])?;
+        if prefix[i] < 128 {
+            let size = prost::decode_length_delimiter(&prefix[..=i])?;
+            if size > MAX_FRAME {
+                return Err(WireError::Oversized.into());
+            }
+            let mut wire = vec![0; size];
+            stream.read_exact(&mut wire)?;
+            return Ok(wire.into());
+        }
+    }
+    Err(WireError::BadLength.into())
+}
+
+#[cfg(test)]
+pub fn send_unknown_advisory(stream: &mut impl Write) -> Result<()> {
+    // Frame.advisory containing only an unrecognized field 99.
+    stream.write_all(&[5, 0x12, 3, 0x98, 6, 1])?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -56,38 +127,112 @@ mod tests {
     use super::*;
 
     #[test]
-    fn plaintext_is_visible_and_tampering_is_rejected() {
+    fn jpeg_decode_shares_the_frame_allocation() {
+        let wire = Bytes::from(vec![10, 4, 0xff, 0xd8, 0xff, 0xd9]);
+        let Some(Body::Jpeg(jpeg)) = Frame::decode(wire.clone()).unwrap().body else {
+            panic!("Expected JPEG");
+        };
+        assert_eq!(jpeg.as_ptr(), wire[2..].as_ptr());
+    }
+
+    #[test]
+    fn control_records_match_independent_hmac_vectors() {
         let key = std::array::from_fn(|index| index as u8);
         let challenges = std::array::from_fn(|index| index as u8 + 32);
         let session = Session::new(&key, &challenges);
-        let plaintext = b"\xff\xd8\xffplain JPEG bytes";
-        let expected_tag = [
-            0x65, 0xea, 0x1c, 0xf7, 0x4d, 0xc4, 0x50, 0x70, 0x82, 0x0e, 0xb6, 0x16, 0x90, 0xdb,
-            0x6b, 0x2d,
-        ];
-        let mut wire = vec![];
-        session.send(&mut wire, 7, plaintext).unwrap();
-        let mut expected = plaintext.to_vec();
-        expected.extend(expected_tag);
-        assert_eq!(wire, expected);
+        for (record, body, tag) in [
+            (
+                0,
+                None,
+                [
+                    22, 79, 186, 178, 180, 172, 152, 9, 210, 190, 135, 137, 120, 10, 237, 230,
+                ],
+            ),
+            (
+                1,
+                Some(Body::Offer(Offer::default())),
+                [
+                    154, 75, 252, 143, 207, 35, 234, 34, 164, 3, 206, 178, 25, 154, 244, 14,
+                ],
+            ),
+            (
+                2,
+                Some(Body::Decision(Decision::Want as i32)),
+                [
+                    168, 146, 132, 90, 148, 213, 35, 5, 80, 198, 77, 98, 27, 45, 197, 124,
+                ],
+            ),
+            (
+                u32::MAX,
+                Some(Body::Decision(Decision::Stored as i32)),
+                [
+                    232, 230, 151, 16, 86, 109, 146, 44, 90, 65, 21, 173, 225, 114, 83, 235,
+                ],
+            ),
+        ] {
+            let mut wire = Vec::new();
+            session.send(&mut wire, record, body.clone()).unwrap();
+            assert_eq!(&wire[1 + wire[0] as usize..], &tag);
+            assert_eq!(session.read(&mut &wire[..], record).unwrap(), body);
+            wire[1] ^= 1;
+            assert_eq!(
+                session
+                    .read(&mut &wire[..], record)
+                    .unwrap_err()
+                    .to_string(),
+                "Invalid transfer record"
+            );
+        }
+    }
 
+    #[test]
+    fn stream_is_only_delimited_protobuf() {
+        let session = Session::new(&[7; 32], &[4; 64]);
+        let mut wire = Vec::new();
+        session
+            .send(&mut wire, 3, Some(Body::Jpeg(Bytes::from_static(b"abc"))))
+            .unwrap();
+        session
+            .send(
+                &mut wire,
+                u32::MAX - 1,
+                Some(Body::Advisory(Advisory {
+                    depth: Some(1),
+                    paused: None,
+                    ..Default::default()
+                })),
+            )
+            .unwrap();
+        assert_eq!(wire, [5, 10, 3, 97, 98, 99, 4, 18, 2, 8, 1]);
+        let mut input = wire.as_slice();
+        assert!(matches!(
+            session.read(&mut input, 3).unwrap(),
+            Some(Body::Jpeg(_))
+        ));
+        assert!(matches!(
+            session.read(&mut input, u32::MAX - 1).unwrap(),
+            Some(Body::Advisory(_))
+        ));
+        assert!(input.is_empty());
+    }
+
+    #[test]
+    fn bounded_delimiter_and_unknown_advisory() {
+        let session = Session::new(&[7; 32], &[4; 64]);
+        for (prefix, error) in [
+            ([0xc1, 0x80, 8], "Oversized REC frame"),
+            ([0x80; 3], "Invalid REC length"),
+        ] {
+            assert_eq!(
+                session.read(&mut &prefix[..], 3).unwrap_err().to_string(),
+                error
+            );
+        }
+        let mut wire = vec![];
+        send_unknown_advisory(&mut wire).unwrap();
         assert_eq!(
-            session.read(&mut &wire[..], 7, plaintext.len()).unwrap(),
-            plaintext
-        );
-        let mut altered_plaintext = wire.clone();
-        altered_plaintext[3] ^= 1;
-        assert!(
-            session
-                .read(&mut &altered_plaintext[..], 7, plaintext.len())
-                .is_err()
-        );
-        let mut altered_tag = wire;
-        *altered_tag.last_mut().unwrap() ^= 1;
-        assert!(
-            session
-                .read(&mut &altered_tag[..], 7, plaintext.len())
-                .is_err()
+            session.read(&mut &wire[..], 3).unwrap(),
+            Some(Body::Advisory(Advisory::default()))
         );
     }
 }

@@ -31,7 +31,11 @@ final class AppCore: @unchecked Sendable {
 }
 
 final class Worker: @unchecked Sendable {
-  let token = fm_receiver_new()!
+  #if DEBUG && targetEnvironment(simulator)
+    let token = fm_receiver_new(UInt16(exactly: UserDefaults.standard.integer(forKey: "LiveTestPort")) ?? 0)!
+  #else
+    let token = fm_receiver_new(0)!
+  #endif
   let core: AppCore
   let send: (Connect) -> Void
   init(core: AppCore, send: @escaping (Connect) -> Void) {
@@ -40,12 +44,12 @@ final class Worker: @unchecked Sendable {
   }
   deinit { fm_receiver_free(token) }
 
-  func run(camera: String?, guid: UUID, key: [UInt8]?) {
+  func run(camera: String?, guid: UUID, key: [UInt8]?, address: String?) {
     let name = "FUJI-" + guid.uuidString.prefix(6)
     let bytes = withUnsafeBytes(of: guid.uuid) { Array($0) }
     precondition(key == nil || key?.count == 32)
     fm_receive(
-      core.pointer, token, Library.folder.path, String(name), camera, bytes, key,
+      core.pointer, token, Library.folder.path, String(name), camera, bytes, key, address, false,
       Unmanaged.passUnretained(self).toOpaque()
     ) { ptr, data, length, publication in
       guard let ptr else { return false }

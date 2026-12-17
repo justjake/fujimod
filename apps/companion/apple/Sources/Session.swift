@@ -80,6 +80,9 @@ import SwiftUI
           Launch(
             camera: defaults.string(forKey: "camera"), paired: profile,
             resume: resume)))
+      if let peer = defaults.string(forKey: "authenticatedPeer") {
+        connect(.restorePeer(peer))
+      }
     } catch { connect(.failure(error.localizedDescription)) }
     #if DEBUG
       if defaults.object(forKey: "ShowTab") != nil,
@@ -181,8 +184,9 @@ import SwiftUI
         }
         worker = receiver
         let camera = request.camera
+        let address = request.address
         DispatchQueue.global(qos: .utility).async { [guid] in
-          receiver.run(camera: camera, guid: guid, key: key)
+          receiver.run(camera: camera, guid: guid, key: key, address: address)
         }
         #if DEBUG
           if defaults.bool(forKey: "BrowseNext") { connect(.browse(.choose(enabled: true))) }
@@ -201,6 +205,12 @@ import SwiftUI
         return connect(.failure("Camera is busy."))
       }
     case .remember(let name): defaults.set(name, forKey: "camera")
+    case .rememberPeer(let peer):
+      if peer.isEmpty {
+        defaults.removeObject(forKey: "authenticatedPeer")
+      } else {
+        defaults.set(peer, forKey: "authenticatedPeer")
+      }
     case .resume(let enabled):
       #if DEBUG && targetEnvironment(simulator)
         if defaults.bool(forKey: "LiveTestPeer") { return }
