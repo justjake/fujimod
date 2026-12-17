@@ -6,9 +6,10 @@ use fujimod_emulator_parts_wifi::sdhci::SdioHost;
 use fujimod_fuji_wireless::{
     Client, PTP_PORT,
     client::{Access, CameraSession, Purpose},
-    connect_camera_remote,
+    connect_camera_remote, gallery,
     remote::{EVENT_PORT, VIDEO_PORT},
     remote_session::Entry,
+    storage::Disk,
 };
 use futures_lite::{future::block_on, io::AssertAsync};
 use std::{
@@ -54,12 +55,138 @@ fn phone(camera: &Camera) -> Value {
         .expect("SDIO phone")
 }
 
+// Baseline 4:2:2 JPEG of a uniform gray field. Each 16x8 MCU has four
+// blocks. A single zero bit codes DC difference zero and another codes
+// end-of-block, so each MCU takes exactly one byte.
+fn gray_jpeg(width: u16, height: u16, thumbnail: Option<&[u8]>) -> Vec<u8> {
+    let mut jpeg = vec![0xff, 0xd8];
+    if let Some(thumb) = thumbnail {
+        // Little-endian TIFF: empty IFD0 followed by IFD1 at offset 14.
+        let mut exif = b"Exif\0\0II*\0\x08\0\0\0\0\0\x0e\0\0\0\x03\0".to_vec();
+        for (tag, kind, value) in [
+            (0x103u16, 3u16, 6u32), // Compression: JPEG
+            (0x201, 4, 56),         // JPEGInterchangeFormat, relative to TIFF
+            (0x202, 4, thumb.len() as u32),
+        ] {
+            exif.extend(tag.to_le_bytes());
+            exif.extend(kind.to_le_bytes());
+            exif.extend(1u32.to_le_bytes());
+            exif.extend(value.to_le_bytes());
+        }
+        exif.extend(0u32.to_le_bytes());
+        exif.extend(thumb);
+        jpeg.extend([0xff, 0xe1]);
+        jpeg.extend((exif.len() as u16 + 2).to_be_bytes());
+        jpeg.extend(exif);
+    }
+    jpeg.extend([0xff, 0xdb, 0, 67, 0]);
+    jpeg.extend([1; 64]);
+    jpeg.extend([0xff, 0xc0, 0, 17, 8]);
+    jpeg.extend(height.to_be_bytes());
+    jpeg.extend(width.to_be_bytes());
+    jpeg.extend([3, 1, 0x21, 0, 2, 0x11, 0, 3, 0x11, 0]);
+    for table in [0, 0x10] {
+        jpeg.extend([0xff, 0xc4, 0, 20, table, 1]);
+        jpeg.extend([0; 16]);
+    }
+    jpeg.extend([0xff, 0xda, 0, 12, 3, 1, 0, 2, 0, 3, 0, 0, 63, 0]);
+    jpeg.resize(
+        jpeg.len() + usize::from(width / 16) * usize::from(height / 8),
+        0,
+    );
+    jpeg.extend([0xff, 0xd9]);
+    jpeg
+}
+
+struct Browse {
+    root: PathBuf,
+    original: Vec<u8>,
+    thumbnail: Vec<u8>,
+}
+
+impl Browse {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!("x70-browse-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let thumbnail = gray_jpeg(160, 120, None);
+        let original = gray_jpeg(640, 480, Some(&thumbnail));
+        let photos = root.join("sd-card/DCIM/100_FUJI");
+        std::fs::create_dir_all(&photos).unwrap();
+        std::fs::write(photos.join("DSCF0001.JPG"), &original).unwrap();
+        Self {
+            root,
+            original,
+            thumbnail,
+        }
+    }
+
+    async fn verify(
+        &self,
+        control: &mut CameraSession<AssertAsync<TcpStream>>,
+        name: &str,
+        access: Access,
+        timeout: Duration,
+    ) {
+        control
+            .open_gallery(access, 10, timeout, std::future::pending())
+            .await
+            .expect("open stock X70 gallery");
+        let (command, view) = control.gallery().unwrap();
+        let profile = view.gallery.profile;
+        let handles = &view.gallery.handles;
+        eprintln!("X70 gallery {profile:?}: {handles:?}");
+        let &[handle] = handles.as_slice() else {
+            panic!("expected one JPEG")
+        };
+        let thumb = gallery::thumbnail(command, profile, handle)
+            .await
+            .expect("thumbnail");
+        assert_eq!(thumb.len(), self.thumbnail.len());
+        assert_eq!(thumb, self.thumbnail);
+        let mut output = None;
+        let mut disk = Disk::open(self.root.join("downloads"))
+            .unwrap()
+            .on_published(|item, _| {
+                assert_eq!(item.photo.filename, "DSCF0001.JPG");
+                output = Some(item.path.clone());
+            });
+        gallery::download_original(command, profile, handle, name, &mut disk, |_| true)
+            .await
+            .expect("original");
+        drop(disk);
+        let bytes = std::fs::read(output.expect("published original")).unwrap();
+        assert_eq!(bytes.len(), self.original.len());
+        assert_eq!(bytes, self.original);
+        eprintln!(
+            "Verified {} thumbnail and {} original bytes",
+            thumb.len(),
+            bytes.len()
+        );
+    }
+}
+
+impl Drop for Browse {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn x70_stock_camera_remote_browse() {
+    run_camera_remote(Purpose::Browse);
+}
+
 #[test]
 fn x70_stock_camera_remote() {
+    run_camera_remote(Purpose::Remote);
+}
+
+fn run_camera_remote(purpose: Purpose) {
     if !Library::from_env().is_ok_and(|lib| lib.firmwares().iter().any(|row| row.id == "x70-110")) {
         eprintln!("skipped: the library holds no openable x70-110");
         return;
     }
+    let browse = (purpose == Purpose::Browse).then(Browse::new).map(Arc::new);
     let ports =
         [PTP_PORT, EVENT_PORT, VIDEO_PORT].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
     let [port, events, video] = ports.map(|listener| listener.local_addr().unwrap().port());
@@ -75,6 +202,7 @@ fn x70_stock_camera_remote() {
     let request = OpenRequest {
         camera: serde_json::from_value(json!({
             "body": "x70", "firmware": "1.10", "boot_cache": false, "access_point": nearby,
+            "sd_card": browse.as_ref().map(|b| json!({"directory": b.root.join("sd-card")})),
             "phone": {
                 "address": [2, 0, 0, 0, 0, 9],
                 "bridge": [
@@ -108,8 +236,9 @@ fn x70_stock_camera_remote() {
     camera.run_for(0.5).unwrap();
     // Connect and close once just as Companion discovery does. The user's
     // subsequent remote session needs explicit approval on the X70.
-    for live in [false, true] {
+    for approved in [false, true] {
         let (ready, request) = std::sync::mpsc::channel();
+        let browse = browse.clone();
         let peer = std::thread::spawn(move || {
             block_on(async move {
                 let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -121,34 +250,40 @@ fn x70_stock_camera_remote() {
                     .await
                     .unwrap();
                 assert!(camera.name.contains("X70"), "{}", camera.name);
-                let mut control = CameraSession::new(session, Purpose::Remote);
-                if live {
+                let mut control = CameraSession::new(session, purpose);
+                if approved {
                     ready.send(()).unwrap();
                     let access = Access {
                         polls: 100,
                         interval: Duration::from_millis(50),
                     };
                     let timeout = Duration::from_secs(10);
-                    control
-                        .start_remote(
-                            &mut StreamPorts([events, video]),
-                            Entry::LegacyDirect,
-                            access,
-                            4 << 20,
-                            timeout,
-                            std::future::pending(),
-                        )
-                        .await
-                        .unwrap();
-                    let remote = control.remote().unwrap();
-                    let frame = remote
-                        .streams
-                        .frame(timeout, std::future::pending())
-                        .await
-                        .unwrap();
-                    assert!(frame.payload.starts_with(&[0xff, 0xd8]));
-                    assert!(frame.payload.ends_with(&[0xff, 0xd9]));
-                    eprintln!("Live view: {} bytes", frame.payload.len());
+                    if let Some(browse) = browse {
+                        browse
+                            .verify(&mut control, &camera.name, access, timeout)
+                            .await;
+                    } else {
+                        control
+                            .start_remote(
+                                &mut StreamPorts([events, video]),
+                                Entry::LegacyDirect,
+                                access,
+                                4 << 20,
+                                timeout,
+                                std::future::pending(),
+                            )
+                            .await
+                            .unwrap();
+                        let remote = control.remote().unwrap();
+                        let frame = remote
+                            .streams
+                            .frame(timeout, std::future::pending())
+                            .await
+                            .unwrap();
+                        assert!(frame.payload.starts_with(&[0xff, 0xd8]));
+                        assert!(frame.payload.ends_with(&[0xff, 0xd9]));
+                        eprintln!("Live view: {} bytes", frame.payload.len());
+                    }
                 }
                 control.close(Duration::from_secs(3)).await.unwrap();
             })
@@ -167,7 +302,7 @@ fn x70_stock_camera_remote() {
         }
         assert!(peer.is_finished(), "{}", phone(&camera));
         peer.join().unwrap();
-        if !live {
+        if !approved {
             // Discovery must leave the AP usable while the user picks an action.
             camera.run_for(10.0).unwrap();
             assert_eq!(phone(&camera)["dhcp"]["Bound"], *lease);
