@@ -24,7 +24,17 @@ The camera-specific [X70 1.10 PC AUTO SAVE tests](../mcp-camera/src/camera/pc_au
 register a PC through the camera menus, import a synthetic JPEG through the
 wireless SDK and assert camera-side completion. A second case covers an already
 saved photo. These tests require an openable X70 firmware library and skip when
-it is unavailable. Camera-hosted phone coverage in the
+it is unavailable.
+
+The [stock X70 Camera Remote test](../mcp-camera/src/camera/camera_remote.rs)
+presses the Wi-Fi button, joins the camera's network, verifies the DHCP lease,
+opens and closes the discovery session and waits ten virtual seconds. It then
+reconnects, presses MENU/OK at the stock prompt and receives a live JPEG over
+the video socket. It requires an openable X70 1.10 library. Run it with
+`cargo test --release -p fujimod-mcp-camera --features dynarmic --lib x70_stock_camera_remote -- --nocapture`
+and check the output for the lease and frame size.
+
+Camera-hosted phone coverage in the
 [MT5931 tests](src/mt5931.rs) uses synthetic frames in `phone_joins_the_hosted_network`,
 `phone_takes_a_dhcp_lease_from_the_host_and_answers_arp`,
 `phone_connects_sends_and_keeps_what_the_host_answers`, and
