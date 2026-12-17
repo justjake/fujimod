@@ -1,7 +1,35 @@
+import UIKit
 import XCTest
 @testable import FujiMod
 
 @MainActor final class CameraNetworkTests: XCTestCase {
+  func testHotspotStopsAtFirstAcceptedLinkOrFallsBackToAppSettings() async {
+    let links = [
+      "settings-navigation://com.apple.Settings.PersonalHotspot",
+      "prefs:root=INTERNET_TETHERING",
+      "App-Prefs:root=INTERNET_TETHERING",
+      UIApplication.openSettingsURLString,
+    ]
+    for accepted in links + ["none"] {
+      var attempts = [String]()
+      await NetworkSettings.hotspot.open { url in
+        attempts.append(url.absoluteString)
+        return url.absoluteString == accepted
+      }
+      let count = links.firstIndex(of: accepted).map { $0 + 1 } ?? links.count
+      XCTAssertEqual(attempts, Array(links.prefix(count)))
+    }
+  }
+
+  func testWiFiSkipsHotspotLinks() async {
+    var attempts = [String]()
+    await NetworkSettings.wifi.open { url in
+      attempts.append(url.absoluteString)
+      return false
+    }
+    XCTAssertEqual(attempts, ["App-Prefs:root=WIFI", UIApplication.openSettingsURLString])
+  }
+
   func testNetworkTypeRequiresEvidence() {
     let home = PhoneWiFi(address: "192.168.0.3", connected: true)
     XCTAssertEqual(home.label(verified: false), "Wi-Fi Network")

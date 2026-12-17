@@ -6,13 +6,29 @@ enum NetworkSettings {
   case hotspot, wifi
 
   @MainActor func open() {
-    // iOS may open the Settings root or reject these undocumented destinations.
-    let page = self == .hotspot ? "INTERNET_TETHERING" : "WIFI"
-    UIApplication.shared.open(URL(string: "App-Prefs:root=" + page)!) { opened in
-      if !opened {
-        UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!)
-      }
+    Task {
+      await open { await UIApplication.shared.open($0) }
     }
+  }
+
+  @MainActor func open(using attempt: (URL) async -> Bool) async {
+    // iOS reports URL acceptance, not which pane appeared. App-Prefs can
+    // land on Apps, so give the other hotspot links a chance first.
+    let links: [String]
+    switch self {
+    case .hotspot:
+      links = [
+        "settings-navigation://com.apple.Settings.PersonalHotspot",
+        "prefs:root=INTERNET_TETHERING",
+        "App-Prefs:root=INTERNET_TETHERING",
+      ]
+    case .wifi:
+      links = ["App-Prefs:root=WIFI"]
+    }
+    for link in links {
+      if await attempt(URL(string: link)!) { return }
+    }
+    _ = await attempt(URL(string: UIApplication.openSettingsURLString)!)
   }
 }
 
