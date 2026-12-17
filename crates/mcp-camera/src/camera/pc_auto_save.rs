@@ -268,6 +268,14 @@ fn check_remote_entry(camera: &mut Camera, port: u16, trial: Trial, streams: [u1
             camera.run_for(0.05).unwrap();
         }
         let net = network(camera);
+        for (label, addr) in [
+            ("command peer", 0x0193a01c),
+            ("station peer", 0x01900370),
+            ("video accept", 0x01902f70),
+            ("event accept", 0x019036dc),
+        ] {
+            eprintln!("{label} {:02x?}", camera.read_memory(addr, 32).unwrap());
+        }
         eprintln!("bridges {}", net["pc"]["bridged"]);
         for (kind, base, stride) in [("video", 0x01902fb8, 72), ("event", 0x01903318, 96)] {
             for i in 0..10 {
@@ -276,7 +284,7 @@ fn check_remote_entry(camera: &mut Camera, port: u16, trial: Trial, streams: [u1
                     .chunks_exact(4)
                     .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
                     .collect::<Vec<_>>();
-                if values[1] != u32::MAX || values[0] != u32::MAX {
+                if i == 0 || values[1] != u32::MAX || values[0] != u32::MAX {
                     eprintln!("{kind}[{i}] {values:x?}");
                 }
             }
