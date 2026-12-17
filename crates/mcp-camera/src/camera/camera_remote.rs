@@ -138,9 +138,18 @@ impl Browse {
         let &[handle] = handles.as_slice() else {
             panic!("expected one JPEG")
         };
-        let thumb = gallery::thumbnail(command, profile, handle)
+        // Inspect at original size, then bind the later selection to that identity.
+        let expected =
+            gallery::prepare_download(command, profile, handle, gallery::TransferSize::Original)
+                .await
+                .expect("inspect original");
+        let thumb = gallery::thumbnail(command, profile, handle).await;
+        gallery::finish_download(command, profile)
             .await
-            .expect("thumbnail");
+            .expect("finish inspection");
+        assert_eq!(expected.filename, "DSCF0001.JPG");
+        assert_eq!(expected.size as usize, self.original.len());
+        let thumb = thumb.expect("thumbnail");
         assert_eq!(thumb.len(), self.thumbnail.len());
         assert_eq!(thumb, self.thumbnail);
         let mut output = None;
@@ -150,9 +159,27 @@ impl Browse {
                 assert_eq!(item.photo.filename, "DSCF0001.JPG");
                 output = Some(item.path.clone());
             });
-        gallery::download_original(command, profile, handle, name, &mut disk, |_| true)
-            .await
-            .expect("original");
+        let progress = gallery::download_batch(
+            command,
+            gallery::BatchSelection {
+                gallery: &view.gallery,
+                items: &[gallery::BatchItem { handle, expected }],
+                camera: name,
+            },
+            &mut disk,
+            gallery::BatchLimits {
+                max_items: 1,
+                max_object_bytes: self.original.len() as u32,
+                max_total_bytes: self.original.len() as u64,
+                item_timeout: timeout,
+                cleanup_timeout: timeout,
+            },
+            |_| true,
+        )
+        .await
+        .expect("download inspected original");
+        assert_eq!(progress.saved, 1);
+        assert_eq!(progress.bytes, self.original.len() as u64);
         drop(disk);
         let bytes = std::fs::read(output.expect("published original")).unwrap();
         assert_eq!(bytes.len(), self.original.len());
