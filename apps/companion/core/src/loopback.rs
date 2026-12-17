@@ -88,11 +88,13 @@ extern "C" fn callback(
 fn register_import_and_repeat() {
     // Exercise discovery and playback both before and after QR pairing.
     for paired in [false, true] {
-        registration_session(paired);
+        registration_session(paired, 0);
     }
+    let occupied = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    registration_session(true, occupied.local_addr().unwrap().port());
 }
 
-fn registration_session(paired: bool) {
+fn registration_session(paired: bool, port: u16) {
     let (send, events) = mpsc::channel();
     let receive = || events.recv_timeout(TIMEOUT).unwrap();
     let path = env::temp_dir().join(format!("companion-peer-{}", std::process::id()));
@@ -101,8 +103,8 @@ fn registration_session(paired: bool) {
         let app = fm_new(false);
         let token = fm_receiver_new(0);
         // SAFETY: only this thread owns the newly allocated receiver. Request
-        // an ephemeral loopback port, never the device's paired TCP port.
-        unsafe { (*token).loopback_port = Some(0) };
+        // a loopback port, never the device's paired TCP port.
+        unsafe { (*token).loopback_port = Some(port) };
         let key = [7u8; 32];
         let mut sink = Sink {
             folder,
@@ -130,8 +132,10 @@ fn registration_session(paired: bool) {
                 )
             }
         }
+        let service = &unsafe { &*app }.transfers;
+        assert_eq!(service.listener_issue.lock().unwrap().is_some(), port != 0);
         assert_eq!(
-            unsafe { &*app }.transfers.registrations.known(),
+            service.registrations.known(),
             ["SECOND", "FUJIFILM-X70-TEST"]
         );
         unsafe {

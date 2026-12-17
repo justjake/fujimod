@@ -57,7 +57,14 @@ pub(super) fn run(
     actions: &Actions,
     #[cfg(unix)] wake: Option<&std::os::unix::net::UnixStream>,
 ) -> Result<()> {
-    let live = live::Listener::bind(&opts, Some(shell.core))?;
+    // Keep the other service available if one port is occupied. A listener
+    // failure lasts for the whole run, even across successful transfers.
+    let live = live::Listener::bind(&opts, Some(shell.core));
+    *shell.core.listener_issue.lock().unwrap() = live
+        .as_ref()
+        .err()
+        .map(|error| format!("Fujimod unavailable · {error}"));
+    let live = live.unwrap_or(None);
     let pc = || -> Result<()> {
         if opts.name.is_empty()
             || opts.name.len() > 25
@@ -78,7 +85,9 @@ pub(super) fn run(
     match (pc(), live.as_ref()) {
         (Err(error), Some(listener)) if !shell.stopped() => {
             // A bad address or unavailable discovery socket must not disable paired delivery.
-            resume_listening(shell, error.as_ref());
+            *shell.core.listener_issue.lock().unwrap() =
+                Some(format!("PC AUTO SAVE unavailable · {error}"));
+            shell.event(Event::Listen);
             while !shell.stopped() {
                 if let Err(error) = listener.wait_and_accept(
                     shell,
