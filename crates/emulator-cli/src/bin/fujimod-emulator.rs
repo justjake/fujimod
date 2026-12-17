@@ -991,7 +991,11 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
             .clone()
             .map(serde_json::Value::Object),
         capability_reply: None,
-        phone: None,
+        phone: boot_options
+            .camera
+            .phone
+            .clone()
+            .map(serde_json::Value::Object),
         sd_card_transfer_ticks: first.transfer_ticks,
         lens: None,
         card_layout: first.layout.clone(),
@@ -1571,6 +1575,7 @@ fn run_window(mut options: Boot) -> Result<Outcome, String> {
             .access_point
             .clone()
             .map(serde_json::Value::Object),
+        phone: options.camera.phone.clone().map(serde_json::Value::Object),
         lens: None,
     };
     let selection = options.resolved.reference.clone();
