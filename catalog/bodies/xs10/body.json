@@ -32,6 +32,13 @@
           11
         ]
       },
+      "execution_clock": {
+        "basis": "Estimated, not measured, as on the X-T3 and X-E4: a Cortex-A7 at roughly 1.2 GHz against the 54 MHz device tick gives about 22 instructions per tick at one instruction per cycle, and those bodies run 6. At the default one instruction per tick the X-S10 3.11 live-view tasks leave cores 0, 1 and 3 about 10% idle, and the priority-11 usb task, bound to core 0, waits ready for over 200M instructions inside its DWC3 interrupt enable (0x02149820 path), so USB control transfers NAK; at 6 those cores are about 27% idle and USB enumerates and answers ff80 requests.",
+        "instructions_per_tick": [
+          6,
+          1
+        ]
+      },
       "gpio_input": {
         "basis": "Declared catalog input, not measured. Port 0 bits 0 and 1 (shutter S1/S2) and bit 13 (Q), and port 8 bits 5 (DRIVE/delete) and 6 (playback), rest high: their scanner rows read them active low, so a low resting level would read as held keys. The X-T30 declares the same port 8 bits high. Port 0 bit 11 is the lens-detect pad the X-S10 lens driver (0x01216000..0x0121f000, X-T4 lens pins) reads active low: it rests high, no lens mounted, because the board models no lens and a mounted lens that never answers posts ERR_LENS_TERMINAL_ERROR (0x9039). Port 10 bit 2 is shutter sensor 0x23 (see shutter), high at power-on, which the first shutter check expects.",
         "levels": [
@@ -641,7 +648,7 @@
           "basis": "Declared catalog input.",
           "level": "low",
           "power_checksum_registers": {
-            "basis": "Four-byte checksum transport; synthetic status inputs and a staged RTC that starts unset. Registers 2 and 14 read 0x0000 and 0x0011, physical service-mode samples stable over five seconds (register 14 with the headphone field clear); writes to register 2 refuse. One physical X-S10 3.11 SD startup with USB attached (2026-12-01), read passively at the stock callers without added transactions, supplied these values: register 25 read 0x0018 at the initializer and the status waiter, registers 37 and 38 read zero, and the status poller read register 3 as 0x01be and register 4 as 0x02c6. Each value was seen in that one startup and is declared as a constant input for the whole run; how they change over time is not modeled. Register 25 keeps its USB-attached value while the virtual USB cable input is low: the firmware tests its bits 0x30 for USB power status, as on the X-E4, and bit 0x08 is unexplained. The same startup read 0xffff from staging registers 29 and 30 at the initializer, declared as their initial value with staging readback, and the stock writes the retained control value again while the clock already holds it latched, which the clock accepts without a reload. Stored words initially read zero. Clock loads preserve retained validity. Control reads retain the load strobe through the declared set window, refuse the unresolved interval, then clear it. After fresh writes to every retained word, the declared validity update latches without a clock reload or persistence effect. Independent control operations and alarm enables refuse. Registers 42–45 hold the eight-byte profile header the stock loader reads; they initialize to zero as virtual inputs, as on the X-E4, and a generated user profile writes them.",
+            "basis": "Four-byte checksum transport; synthetic status inputs and a staged RTC that starts unset. Registers 2 and 14 read 0x0000 and 0x0011, physical service-mode samples stable over five seconds (register 14 with the headphone field clear); writes to register 2 refuse. One physical X-S10 3.11 SD startup with USB attached (2026-12-01), read passively at the stock callers without added transactions, supplied these values: register 25 read 0x0018 at the initializer and the status waiter, registers 37 and 38 read zero, and the status poller read register 3 as 0x01be and register 4 as 0x02c6. Each value was seen in that one startup and is declared as a constant input for the whole run; how they change over time is not modeled. Register 25 keeps its USB-attached value while the virtual USB cable input is low: the firmware tests its bits 0x30 for USB power status, as on the X-E4, and bit 0x08 is unexplained. The same startup read 0xffff from staging registers 29 and 30 at the initializer, declared as their initial value with staging readback, and the stock writes the retained control value again while the clock already holds it latched, which the clock accepts without a reload. Stored words initially read zero. Clock loads preserve retained validity. Control reads retain the load strobe through the declared set window and read it clear after it. The window is declared, not measured: it ends right after the set interval because the stock reads it again at a time that scales with the execution clock (no read between 9720 and 5940000 ticks at one instruction per tick, one at 4663127 ticks at the declared 6). After fresh writes to every retained word, the declared validity update latches without a clock reload or persistence effect. Independent control operations and alarm enables refuse. Registers 42–45 hold the eight-byte profile header the stock loader reads; they initialize to zero as virtual inputs, as on the X-E4, and a generated user profile writes them.",
             "chip_select": {
               "active_high": true,
               "pin": 5,
@@ -689,7 +696,7 @@
               "stage_low": 29,
               "initial_staged_word": 65535,
               "strobe": {
-                "clear_from_ticks": 5940000,
+                "clear_from_ticks": 9721,
                 "mask": 512,
                 "set_through_ticks": 9720
               },
@@ -713,8 +720,8 @@
           "basis": "Declared catalog input.",
           "level": "low",
           "stabilizer_link": {
-            "basis": "In-body stabilizer controller on SPI2, wired as on the X-T4: the X-S10 3.11 power-on routine 0x0122a710 drives the same pins (power outputs 0.12 and 1.14, reset 12.6, select 12.3 active low) and waits on ready pad 0.4. Link behaviour, frame format and the data-0 replies are the X-T4 declaration's, not measured on an X-S10. The boot delay is 5 ms at 54 MHz (declared, not measured) rather than the X-T4's 10 ms: the X-S10 sends its first frame about 505000 ticks after it releases reset, so a controller that is still booting then misses it (540000 refused the link; 270000 holds it through the shooting screen, and the stabilizer stays polled after the lens power cycle).",
-            "boot_ticks": 270000,
+            "basis": "In-body stabilizer controller on SPI2, wired as on the X-T4: the X-S10 3.11 power-on routine 0x0122a710 drives the same pins (power outputs 0.12 and 1.14, reset 12.6, select 12.3 active low) and waits on ready pad 0.4. Link behaviour, frame format and the data-0 replies are the X-T4 declaration's, not measured on an X-S10. The boot delay is about 0.74 ms at 54 MHz (declared, not measured) rather than the X-T4's 10 ms: at one instruction per tick the X-S10 sends its first frame about 505000 ticks after it releases reset (540000 refused the link; 270000 held it), and at the declared 6 instructions per tick that becomes about 84000 ticks, so a controller still booting then misses the frame. 40000 keeps the same margin; it holds the link through the shooting screen and the menu, and the stabilizer stays polled after the lens power cycle.",
+            "boot_ticks": 40000,
             "power": [
               {
                 "pin": 12,
