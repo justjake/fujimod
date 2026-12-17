@@ -88,6 +88,7 @@ pub(super) fn run(
                 Some(format!("PC AUTO SAVE unavailable · {error}"));
             shell.event(Event::Listen);
             while !shell.stopped() {
+                browse::remote::serve(&opts.folder, shell, actions);
                 if let Err(error) = listener.wait_and_accept(
                     shell,
                     #[cfg(unix)]
@@ -162,6 +163,10 @@ impl Ports {
             shell.stopped()
         };
         while !service() {
+            if shell.core.remote_pending() {
+                browse::remote::serve(&opts.folder, shell, actions);
+                continue;
+            }
             let offer = match pending.take() {
                 Some(next) => Some(next),
                 None => self.discover(shell.core.registrations.has_cameras())?,
@@ -219,7 +224,7 @@ impl Ports {
                     Duration::from_secs(180),
                     &mut approve,
                     || {
-                        if service() {
+                        if service() || shell.core.remote_pending() {
                             return true;
                         }
                         match self.discover(shell.core.registrations.has_cameras()) {
@@ -233,7 +238,7 @@ impl Ports {
                 if let Some(e) = discovery_error {
                     return Err(e.into());
                 }
-                if pending.is_some() {
+                if pending.is_some() || shell.core.remote_pending() {
                     continue;
                 }
                 result
