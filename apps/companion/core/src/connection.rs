@@ -59,6 +59,7 @@ pub enum Connect {
     RestoreAddress(String),
     Route(bool),
     ConfirmImports(bool),
+    RemoteWifi(Option<u32>),
 }
 #[derive(Clone, Debug, Serialize, Deserialize, Facet)]
 pub struct Receive {
@@ -204,6 +205,7 @@ pub struct ConnectionScreen {
 #[derive(Default)]
 pub struct Connection {
     run: Run,
+    pub(crate) remote_wifi: Option<std::net::Ipv4Addr>,
     attempt: u64,
     background: Option<u64>,
     generation: u64,
@@ -328,7 +330,12 @@ impl Connection {
                 ))
     }
     pub fn review_camera(&self) -> Option<String> {
-        self.playback().filter(|_| self.run == Run::Running)
+        if self.run != Run::Running {
+            return None;
+        }
+        self.remote_wifi
+            .map(|_| format!("remote:{}", self.directory.selected))
+            .or_else(|| self.playback())
     }
     pub fn grant(&mut self, id: u64, allowed: bool) -> Vec<Device> {
         if self.run != Run::Permission || self.attempt != id {
@@ -354,6 +361,11 @@ impl Connection {
         let mut tasks = vec![];
         self.signals.clear();
         match event {
+            RemoteWifi(address) => {
+                self.remote_wifi = address
+                    .map(std::net::Ipv4Addr::from)
+                    .filter(|local| fujimod_fuji_wireless::camera_remote_local(*local));
+            }
             ConfirmImports(confirm) => service
                 .confirm_imports
                 .store(confirm, std::sync::atomic::Ordering::Release),
@@ -745,10 +757,12 @@ impl Connection {
         let pending_offer = s
             .offer
             .filter(|_| self.run == Run::Running && playback.as_ref() == Some(&s.camera));
+        let review = self.review_camera();
+        let remote = self.remote_wifi.is_some() && review.as_ref() == Some(&s.camera);
         let g = s
             .gallery
             .as_ref()
-            .filter(|_| active && playback.as_ref() == Some(&s.camera));
+            .filter(|_| active && review.as_ref() == Some(&s.camera));
         let mut history = vec![];
         let archive = service.archive.lock().unwrap();
         if let Some(page) = history_page {
@@ -840,7 +854,7 @@ impl Connection {
                 enabled: self.idle(),
             });
         }
-        let current = if playback.as_ref() == Some(&monitors.active) {
+        let current = if remote || playback.as_ref() == Some(&monitors.active) {
             monitors.active.as_str()
         } else {
             slot.source().map(String::as_str).unwrap_or_default()
@@ -877,7 +891,7 @@ impl Connection {
         if delivery.issue.is_some() && s.phase == Phase::Failed {
             delivery.issue = None;
         }
-        let (review_title, review_detail) = match (&self.run, self.review_camera()) {
+        let (review_title, review_detail) = match (&self.run, review) {
             (Run::Idle, _) => (
                 "Receiving paused".into(),
                 self.issue
@@ -885,6 +899,25 @@ impl Connection {
                     .or_else(|| (!s.error.is_empty()).then(|| s.error.clone())),
             ),
             (Run::Stopping | Run::Permission, _) => (status.into(), None),
+            (_, Some(_)) if self.remote_wifi.is_some() => {
+                if !remote || service.remote_pending() {
+                    ("Connecting to camera".into(), None)
+                } else {
+                    match s.phase {
+                        Phase::Connecting => (
+                            "Camera Remote".into(),
+                            Some("Confirm the connection on the camera.".into()),
+                        ),
+                        Phase::Failed => ("Camera Remote".into(), Some(s.error.clone())),
+                        Phase::Complete if s.saved > 0 => ("Import complete".into(), None),
+                        Phase::Complete if s.total == 0 && s.saved == 0 => {
+                            ("Browsing finished".into(), None)
+                        }
+                        Phase::Importing => ("Importing photos".into(), None),
+                        _ => ("Loading photos".into(), None),
+                    }
+                }
+            }
             (_, Some(_)) if pending_offer.is_some() || g.is_some() => {
                 ("Loading photos".into(), None)
             }
@@ -964,7 +997,10 @@ impl Connection {
                 }),
             geo: self.geo.view(),
             progress: if active && visible { s.fraction } else { 0. },
-            reviewing: pending_offer.is_some() || g.is_some(),
+            reviewing: pending_offer.is_some()
+                || g.is_some()
+                || service.remote_pending()
+                || (remote && s.phase == Phase::Connecting),
             pending_offer,
             review_title,
             review_detail,

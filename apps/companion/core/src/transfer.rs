@@ -126,8 +126,24 @@ pub struct Archive {
     pub items: Vec<Receipt>,
     pub interrupted: Vec<Interrupted>,
 }
+/// One request per visit to Review on a verified camera Wi-Fi network.
+/// A late result from an earlier visit must not repopulate the current grid.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RemoteRequest {
+    pub camera: String,
+    pub local: std::net::Ipv4Addr,
+    pub visit: u64,
+}
+
+#[derive(Default)]
+struct RemoteReview {
+    target: Option<RemoteRequest>,
+    pending: bool,
+}
+
 #[derive(Default)]
 pub struct Transfers {
+    remote: Mutex<RemoteReview>,
     pub(crate) registrations: crate::registration::Registrations,
     pub(crate) monitor: Mutex<crate::delivery::Monitors>,
     pub(crate) sync_location: std::sync::Arc<Mutex<Option<crate::geolocation::SyncLocation>>>,
@@ -141,6 +157,34 @@ pub struct Transfers {
     offer_sequence: std::sync::atomic::AtomicU64,
 }
 impl Transfers {
+    pub(crate) fn remote_review(&self, target: Option<(String, std::net::Ipv4Addr)>) {
+        let mut state = self.remote.lock().unwrap();
+        if state.target.as_ref().map(|t| (&t.camera, t.local))
+            == target.as_ref().map(|(c, ip)| (c, *ip))
+        {
+            return;
+        }
+        state.pending = target.is_some();
+        state.target = target.map(|(camera, local)| RemoteRequest {
+            camera,
+            local,
+            visit: self.next_offer(),
+        });
+    }
+    pub(crate) fn remote_pending(&self) -> bool {
+        self.remote.lock().unwrap().pending
+    }
+    pub(crate) fn take_remote(&self) -> Option<RemoteRequest> {
+        let mut state = self.remote.lock().unwrap();
+        if std::mem::take(&mut state.pending) {
+            state.target.clone()
+        } else {
+            None
+        }
+    }
+    pub(crate) fn current_remote(&self, request: &RemoteRequest) -> bool {
+        self.remote.lock().unwrap().target.as_ref() == Some(request)
+    }
     pub(crate) fn next_offer(&self) -> u64 {
         self.offer_sequence.fetch_add(1, Ordering::Relaxed)
     }

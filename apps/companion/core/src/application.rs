@@ -288,6 +288,8 @@ impl Companion {
         } else {
             None
         };
+        self.transfers
+            .remote_review(camera.clone().zip(m.connection.remote_wifi));
         self.transfers.review(camera);
     }
 }
