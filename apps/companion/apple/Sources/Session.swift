@@ -84,6 +84,9 @@ import SwiftUI
       #if DEBUG && targetEnvironment(simulator)
         if defaults.bool(forKey: "LiveTestPeer") { resume = defaults.bool(forKey: "receive") }
       #endif
+      if let names = defaults.stringArray(forKey: "registeredCameras") {
+        connect(.restoreCameras(names))
+      }
       if let address = defaults.string(forKey: "PCAddress") { connect(.restoreAddress(address)) }
       if let peer = defaults.string(forKey: "LastPeer") { connect(.restorePeer(peer)) }
       connect(
@@ -103,7 +106,6 @@ import SwiftUI
       }
       if defaults.bool(forKey: "ShowPairing") { connect(.pair) }
       if defaults.bool(forKey: "Geotag") { connect(.geotag) }
-      if defaults.bool(forKey: "Register") { connect(.register) }
     #endif
   }
   func recipe(_ input: LibraryEvent) { send(.library(input)) }
@@ -138,7 +140,7 @@ import SwiftUI
       for sample in next.signals {
         Diagnostics.shared.record(sample.event, sample.fields.mapValues(Int.init), at: sample.timeMs)
       }
-      TransferStatus.shared.render(next.activity)
+      TransferStatus.shared.render(next)
       reportScreen()
       if view.ticking && clock == nil {
         clock = Task { [weak self] in
@@ -216,9 +218,7 @@ import SwiftUI
     switch device {
     case .receive(let request):
       requestLocalNetworkAccess()
-      if request.paired {
-        TransferStatus.shared.enable { [weak self] wifi in self?.connect(.route(wifi)) }
-      }
+      TransferStatus.shared.enable { [weak self] wifi in self?.connect(.route(wifi)) }
       do {
         let key = request.paired ? try pairing.key() : nil
         let receiver = Worker(core: core) { [weak self] input in
@@ -226,7 +226,7 @@ import SwiftUI
             guard let self else { return }
             if case .ended = input {
               self.worker = nil
-              if request.paired { TransferStatus.shared.stop() }
+              TransferStatus.shared.stop()
             }
             self.connect(input)
           }
@@ -234,9 +234,7 @@ import SwiftUI
         worker = receiver
         let camera = request.camera
         let address = request.address
-        if camera != nil || !request.paired {
-          Diagnostics.shared.record("pc.listen", ["registering": camera == nil ? 1 : 0])
-        }
+        Diagnostics.shared.record("pc.listen", ["cameras": view.connection.cameras.count])
         DispatchQueue.global(qos: .utility).async { [guid] in
           receiver.run(camera: camera, guid: guid, key: key, address: address)
         }
@@ -244,7 +242,6 @@ import SwiftUI
           if defaults.bool(forKey: "BrowseNext") { connect(.browse(.choose(enabled: true))) }
         #endif
       } catch {
-        if request.paired { TransferStatus.shared.stop() }
         TransferStatus.shared.stop()
         Diagnostics.shared.record("receiveError", ["code": (error as NSError).code])
         connect(.failure(error.localizedDescription))
@@ -262,7 +259,9 @@ import SwiftUI
     case .rememberAddress(let address): defaults.set(address, forKey: "PCAddress")
     case .rememberPeer(let ip):
       defaults.set(ip.isEmpty ? nil : ip, forKey: "LastPeer")
-    case .remember(let name): defaults.set(name, forKey: "camera")
+    case .remember(let names):
+      defaults.set(names, forKey: "registeredCameras")
+      defaults.removeObject(forKey: "camera")
     case .resume(let enabled):
       #if DEBUG && targetEnvironment(simulator)
         if defaults.bool(forKey: "LiveTestPeer") { return }
