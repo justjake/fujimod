@@ -194,6 +194,11 @@ impl Browse {
         let bytes = std::fs::read(output.expect("published original")).unwrap();
         assert_eq!(bytes.len(), self.original.len());
         assert_eq!(bytes, self.original);
+        // The only object belongs to this test's disposable virtual SD card.
+        let deleted = command.delete_object(handle).await;
+        eprintln!("DeleteObject response {deleted:?}");
+        let remaining = gallery::list_handles(command, profile, 10).await.unwrap();
+        assert!(deleted.is_ok() && remaining.is_empty());
         eprintln!(
             "Verified {} thumbnail and {} original bytes",
             thumb.len(),
