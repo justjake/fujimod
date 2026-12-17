@@ -24,7 +24,11 @@ fn phone(camera: &Camera) -> Value {
                 .session
                 .board
                 .inspect_device::<SdioHost, _>(id, |host| {
-                    Ok(host.fingerprint()?["module"]["endpoint"]["phone"].take())
+                    let mut endpoint = host.fingerprint()?["module"]["endpoint"].take();
+                    let mut state = endpoint["phone"].take();
+                    state["networks"] = endpoint["networks"].take();
+                    state["commands"] = endpoint["commands"].take();
+                    Ok(state)
                 })
                 .ok()
         })
@@ -55,6 +59,12 @@ fn x70_stock_camera_remote() {
     camera
         .press("wifi_button", crate::PressAction::Press, None, 5000)
         .unwrap();
+    for _ in 0..15 {
+        if !phone(&camera)["dhcp"]["Bound"].is_null() {
+            break;
+        }
+        camera.run_for(1.0).unwrap();
+    }
     if let Some(png) = camera.latest_png() {
         let screen = std::env::temp_dir().join(format!("x70-remote-{}.png", std::process::id()));
         std::fs::write(&screen, png).unwrap();
