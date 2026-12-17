@@ -34,13 +34,7 @@ struct Root: View {
         case DeliveryActivity.cameraURL:
           session.send(.navigate(.camera))
         case DeliveryActivity.hotspotURL:
-          // Settings may reject this undocumented route or open its top level.
-          let hotspot = URL(string: "App-Prefs:root=INTERNET_TETHERING")!
-          UIApplication.shared.open(hotspot) { opened in
-            if !opened {
-              UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!)
-            }
-          }
+          NetworkSettings.hotspot.open()
         default:
           break
         }
@@ -104,6 +98,10 @@ private struct CameraHome: View {
   @State private var reviewHistory = UserDefaults.standard.bool(forKey: "ShowHistory")
   #endif
   @State private var forgetting: ReceiverCamera?
+  @StateObject private var network = CameraNetwork()
+  @Environment(\.scenePhase) private var scenePhase
+  @State private var editingName = false
+  @State private var nickname = ""
   @AppStorage("RemoteDiagnostics") private var remote = Diagnostics.configured
   @AppStorage("TraceDelivery") private var tracing = false
   @AppStorage("LastDelivery") private var lastDelivery = 0.0
@@ -112,6 +110,16 @@ private struct CameraHome: View {
     let v = session.view.connection
     List { controls(v) }
       .listSectionSpacing(16)
+      .task(id: scenePhase) {
+        guard scenePhase == .active else { return }
+        network.start()
+        defer { network.stop() }
+        while !Task.isCancelled {
+          try? await Task.sleep(for: .seconds(4))
+          if !Task.isCancelled { network.refresh() }
+        }
+      }
+      .onChange(of: v.camera) { network.reset() }
       .confirmationDialog(
         forgetting.map { "Forget " + $0.name + " in " + ($0.sync ? "Fujimod Sync" : "PC Auto Save") + "?" } ?? "",
         isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
@@ -171,7 +179,24 @@ private struct CameraHome: View {
             .shadow(color: .black.opacity(0.18), radius: 8, y: 5)
             .padding(.bottom, 4).accessibilityHidden(true)
         }
-        Text(v.displayName).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+        HStack(spacing: 8) {
+          Text(v.displayName).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+          if let selected {
+            Button {
+              nickname = selected.name
+              editingName = true
+            } label: {
+              Image(systemName: "pencil").frame(width: 32, height: 32)
+            }
+            .buttonStyle(.borderless).accessibilityLabel("Edit Camera Name")
+            .alert("Camera Name", isPresented: $editingName) {
+              TextField("Name", text: $nickname).autocorrectionDisabled()
+              Button("Save") { session.renameCamera(selected.id, to: nickname) }
+              Button("Use Default Name") { session.renameCamera(selected.id, to: "") }
+              Button("Cancel", role: .cancel) {}
+            }
+          }
+        }
         HStack(spacing: 8) {
           if failure != nil && v.showingPaired {
             Label("Pairing Failed", systemImage: "exclamationmark.triangle.fill")
@@ -187,6 +212,7 @@ private struct CameraHome: View {
       .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 4)
       .listRowBackground(Color.clear)
     }
+    WiFiSection(network: network)
     if sync != nil || !v.paired {
       Section {
         if let pair = v.setup.first(where: { $0.event == .pair }) {
@@ -236,6 +262,7 @@ private struct CameraHome: View {
     } footer: {
       Text("Start PC Auto Save on the camera to import all new photos. Open Review first to choose which photos to import.")
     }
+    CameraRemoteSection(network: network, profile: v.camera).id(v.camera)
     Section {
       if let issue = v.issue { Text(issue).foregroundStyle(.orange) }
       ConnectionLink()

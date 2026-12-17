@@ -1,0 +1,199 @@
+#if os(iOS)
+import Network
+import SwiftUI
+
+enum NetworkSettings {
+  case hotspot, wifi
+
+  @MainActor func open() {
+    // iOS may open the Settings root or reject these undocumented destinations.
+    let page = self == .hotspot ? "INTERNET_TETHERING" : "WIFI"
+    UIApplication.shared.open(URL(string: "App-Prefs:root=" + page)!) { opened in
+      if !opened {
+        UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!)
+      }
+    }
+  }
+}
+
+struct PhoneWiFi: Equatable {
+  var address: String?
+  var connected = false
+  var hosting = false
+
+  func label(verified: Bool) -> String {
+    if hosting { return "Personal Hotspot" }
+    if !connected { return "Not Connected" }
+    return verified ? "Camera Hotspot" : "Wi-Fi Network"
+  }
+
+  // Look at the local Wi-Fi interface even when cellular is the internet route.
+  // Hosting may appear on a separate bridge without a default-route change.
+  static func read(path: NWPath) -> Self {
+    let wifi = Set(path.availableInterfaces.filter { $0.type == .wifi }.map(\.name))
+    var state = Self(connected: path.status == .satisfied && path.usesInterfaceType(.wifi))
+    var list: UnsafeMutablePointer<ifaddrs>?
+    guard getifaddrs(&list) == 0, let first = list else { return state }
+    defer { freeifaddrs(first) }
+    for item in sequence(first: first, next: { $0.pointee.ifa_next }) {
+      let interface = item.pointee
+      let required = UInt32(IFF_UP | IFF_RUNNING | IFF_BROADCAST)
+      guard interface.ifa_flags & required == required,
+        let address = interface.ifa_addr, address.pointee.sa_family == AF_INET
+      else { continue }
+      let ip = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
+      let text = withUnsafeBytes(of: ip) { $0.map(String.init).joined(separator: ".") }
+      // The usual iPhone tethering gateway and /28 prefix are a hint, not an SSID.
+      if text == "172.20.10.1", let mask = interface.ifa_netmask,
+         mask.withMemoryRebound(to: sockaddr_in.self, capacity: 1, { $0.pointee.sin_addr.s_addr.bigEndian }) == 0xfffffff0 {
+        return Self(address: text, connected: true, hosting: true)
+      }
+      if wifi.contains(String(cString: interface.ifa_name)) {
+        state = Self(address: text, connected: true)
+      }
+    }
+    return state
+  }
+}
+
+@MainActor final class CameraNetwork: ObservableObject {
+  @Published private(set) var wifi: PhoneWiFi?
+  @Published private(set) var verified = false
+  @Published private(set) var checking = false
+  @Published private(set) var issue: String?
+  private var monitor: NWPathMonitor?
+  private var revision = 0
+
+  func start() {
+    guard monitor == nil else { return }
+    let route = NWPathMonitor(requiredInterfaceType: .wifi)
+    monitor = route
+    route.pathUpdateHandler = { [weak self, weak route] path in
+      Task { @MainActor in
+        guard let self, let route, self.monitor === route else { return }
+        self.update(PhoneWiFi.read(path: path), changed: true)
+      }
+    }
+    route.start(queue: .main)
+  }
+
+  func refresh() {
+    if let monitor { update(PhoneWiFi.read(path: monitor.currentPath)) }
+  }
+
+  func stop() {
+    monitor?.cancel()
+    monitor = nil
+    reset()
+    wifi = nil
+  }
+
+  func update(_ new: PhoneWiFi, changed: Bool = false) {
+    if changed || new != wifi {
+      reset()
+      wifi = new
+    }
+  }
+
+  func reset() {
+    revision += 1
+    verified = false
+    issue = nil
+  }
+
+  func check() async -> String? {
+    guard !checking else { return nil }
+    reset()
+    guard let wifi, wifi.connected, !wifi.hosting, let address = wifi.address,
+          let ip = IPv4Address(address) else {
+      issue = "No camera Wi-Fi connection."
+      return nil
+    }
+    let attempt = revision
+    checking = true
+    defer { checking = false }
+    let local = ip.rawValue.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+    let (ok, message) = await Task.detached {
+      var reply = FMBytes()
+      let success = fm_check_remote(local, &reply)
+      defer { fm_release(reply) }
+      let bytes = UnsafeBufferPointer(start: reply.data, count: reply.length)
+      return (success, String(decoding: bytes, as: UTF8.self))
+    }.value
+    guard attempt == revision else { return nil }
+    verified = ok
+    if !ok { issue = message }
+    return ok ? message : nil
+  }
+}
+
+struct WiFiSection: View {
+  @ObservedObject var network: CameraNetwork
+  var body: some View {
+    Section {
+      LabeledContent("Type", value: network.wifi?.label(verified: network.verified) ?? "Checking…")
+      LabeledContent("IP Address") {
+        Text(network.wifi?.address ?? "—").monospacedDigit().textSelection(.enabled)
+      }
+      Button("Open Personal Hotspot Settings") { NetworkSettings.hotspot.open() }
+      Button("Open Wi-Fi Settings") { NetworkSettings.wifi.open() }
+    } header: {
+      Text("Wi-Fi").font(.headline).foregroundStyle(.primary).textCase(nil)
+    }
+  }
+}
+
+struct CameraRemoteSection: View {
+  @ObservedObject var network: CameraNetwork
+  @AppStorage private var name: String
+  @AppStorage private var contact: Double
+  @State private var forgetting = false
+
+  init(network: CameraNetwork, profile: String?) {
+    self.network = network
+    let key = "CameraRemote." + (profile.map { "profile." + $0 } ?? "unassigned")
+    _name = AppStorage(wrappedValue: "", key + ".name")
+    _contact = AppStorage(wrappedValue: 0, key + ".contact")
+  }
+
+  var body: some View {
+    Section {
+      Button {
+        Task {
+          if let camera = await network.check() {
+            name = camera
+            contact = Date.now.timeIntervalSince1970
+          }
+        }
+      } label: {
+        HStack {
+          Text("Check Camera Connection")
+          Spacer()
+          if network.checking { ProgressView() }
+        }
+      }.disabled(network.checking)
+      if let issue = network.issue { Text(issue).foregroundStyle(.orange) }
+      if !name.isEmpty {
+        LabeledContent("Camera Name", value: name)
+        LabeledContent("Last Contact") {
+          Text(Date(timeIntervalSince1970: contact), style: .relative)
+        }
+        Button("Forget", role: .destructive) { forgetting = true }
+          .disabled(network.checking)
+          .confirmationDialog("Forget " + name + " in Camera Remote?", isPresented: $forgetting,
+                              titleVisibility: .visible) {
+            Button("Forget", role: .destructive) {
+              network.reset()
+              name = ""
+              contact = 0
+            }
+          }
+      }
+    } header: {
+      Text("Camera Remote / XApp").font(.headline).foregroundStyle(.primary).textCase(nil)
+    } footer: {
+      Text("Start Wireless Communication on the camera, then join its Wi-Fi network in Settings.")
+    }
+  }
+}
+#endif
