@@ -8,7 +8,7 @@ struct DeliveryWidget: Widget {
     ActivityConfiguration(for: DeliveryActivity.self) { context in
       let transfer = Delivery(context)
       DeliveryPanel(transfer: transfer)
-        .widgetURL(DeliveryActivity.cameraURL)
+        .widgetURL(transfer.phase.tapURL)
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .activitySystemActionForegroundColor(.primary)
@@ -38,7 +38,7 @@ struct DeliveryWidget: Widget {
             .accessibilityLabel(transfer.status)
         }
       }
-      .widgetURL(DeliveryActivity.cameraURL)
+      .widgetURL(transfer.phase.tapURL)
       .keylineTint(transfer.tint)
     }
   }

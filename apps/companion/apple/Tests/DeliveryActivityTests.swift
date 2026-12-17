@@ -14,7 +14,16 @@ import XCTest
     let state = DeliveryActivity.ContentState(screen)
     XCTAssertEqual(state.displayPhase(stale: false), .importing)
     XCTAssertEqual(state.displayPhase(stale: true), .disconnected)
+    XCTAssertEqual(state.displayPhase(stale: false).tapURL, DeliveryActivity.cameraURL)
+    XCTAssertEqual(state.displayPhase(stale: true).tapURL, DeliveryActivity.hotspotURL)
     XCTAssertEqual(state.lastContact, Date(timeIntervalSince1970: 100))
     XCTAssertEqual(state.depth, 3)
+  }
+
+  func testOnlyCheckPersonalHotspotOpensSettings() {
+    XCTAssertEqual(DeliveryActivity.Phase.disconnected.tapURL.absoluteString, "fujimod://personal-hotspot")
+    for phase in [DeliveryActivity.Phase.listening, .connected, .importing, .paused, .waiting, .complete] {
+      XCTAssertEqual(phase.tapURL.absoluteString, "fujimod://camera")
+    }
   }
 }
