@@ -145,8 +145,9 @@ import XCTest
       XCTAssertTrue(destination.waitForExistence(timeout: 5))
       XCTAssertEqual(destination.placeholderValue, "Studio-WiFi")
       XCTAssertEqual(address.placeholderValue, "Automatic")
-      XCTAssertTrue((destination.value as? String ?? "").isEmpty)
-      XCTAssertTrue((address.value as? String ?? "").isEmpty)
+      // XCTest exposes the prompt as the accessibility value of an empty field.
+      XCTAssertEqual(destination.value as? String, destination.placeholderValue)
+      XCTAssertEqual(address.value as? String, address.placeholderValue)
     }
     func expect(_ field: XCUIElement, _ text: String) {
       let match = NSPredicate(format: "value == %@", text)
