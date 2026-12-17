@@ -12,19 +12,17 @@ enum NetworkSettings {
   }
 
   @MainActor func open(using attempt: (URL) async -> Bool) async {
-    // iOS reports URL acceptance, not which pane appeared. App-Prefs can
-    // land on Apps, so give the other hotspot links a chance first.
-    let links: [String]
-    switch self {
-    case .hotspot:
-      links = [
-        "settings-navigation://com.apple.Settings.PersonalHotspot",
-        "prefs:root=INTERNET_TETHERING",
-        "App-Prefs:root=INTERNET_TETHERING",
-      ]
-    case .wifi:
-      links = ["App-Prefs:root=WIFI"]
+    // iOS reports URL acceptance, not which pane appeared. Try App-Prefs
+    // last because it can land on Apps even when the URL succeeds.
+    let (pane, root) = switch self {
+    case .hotspot: ("PersonalHotspot", "INTERNET_TETHERING")
+    case .wifi: ("WiFi", "WIFI")
     }
+    let links = [
+      "settings-navigation://com.apple.Settings.\(pane)",
+      "prefs:root=\(root)",
+      "App-Prefs:root=\(root)",
+    ]
     for link in links {
       if await attempt(URL(string: link)!) { return }
     }
