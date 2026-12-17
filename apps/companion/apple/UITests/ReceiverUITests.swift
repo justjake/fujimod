@@ -37,7 +37,11 @@ import XCTest
     XCTAssertTrue(app.buttons["High Accuracy"].waitForExistence(timeout: 4))
     capture("GeolocationAccuracy")
     app.buttons["Battery Saver"].tap()
+    XCTAssertTrue(app.buttons["High Accuracy"].waitForNonExistence(timeout: 4))
+    if !modes.isHittable { app.swipeDown() }
+    XCTAssertTrue(modes.wait(for: \.isHittable, toEqual: true, timeout: 4))
     modes.tap()
+    XCTAssertTrue(app.buttons["Off"].waitForExistence(timeout: 4))
     app.buttons["Off"].tap()
     XCTAssertTrue(accuracy.waitForNonExistence(timeout: 4))
   }
