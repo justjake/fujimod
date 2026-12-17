@@ -51,9 +51,15 @@ fn x70_stock_camera_remote() {
         base: PathBuf::from("/requests"),
     };
     let (mut camera, _) = Camera::open(request).unwrap();
+    camera.run_for(1.0).unwrap();
     camera
         .press("wifi_button", crate::PressAction::Press, None, 5000)
         .unwrap();
+    if let Some(png) = camera.latest_png() {
+        let screen = std::env::temp_dir().join(format!("x70-remote-{}.png", std::process::id()));
+        std::fs::write(&screen, png).unwrap();
+        eprintln!("Wireless Communication screen: {}", screen.display());
+    }
     let state = phone(&camera);
     let lease = &state["dhcp"]["Bound"];
     assert_eq!(lease["server"], json!([192, 168, 0, 1]), "{state}");
