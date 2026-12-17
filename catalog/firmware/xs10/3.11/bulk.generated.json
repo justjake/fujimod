@@ -13,8 +13,8 @@
     "capacity": 65536
   },
   "window": {
-    "address": 14680064,
-    "size": 39845888
+    "address": 8388608,
+    "size": 46137344
   },
   "code_checks": [
     {
@@ -107,8 +107,8 @@
       "ranges": [
         {
           "name": "firmware",
-          "address": 14680064,
-          "size": 39845888
+          "address": 8388608,
+          "size": 46137344
         }
       ]
     }
