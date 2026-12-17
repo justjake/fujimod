@@ -15,6 +15,7 @@ pub(super) struct Inbox<'a> {
     pub(super) folder: &'a Path,
     shell: &'a Shell<'a>,
     active: Option<File>,
+    last_display: Option<std::time::Instant>,
     offset: u32,
     header: Header,
 }
@@ -136,6 +137,7 @@ impl<'a> Inbox<'a> {
             folder,
             shell,
             active: None,
+            last_display: None,
             offset: 0,
             header: Header::new(0),
         })
@@ -159,8 +161,19 @@ impl Destination for Inbox<'_> {
         // A disconnected camera can reuse handles. Restart only the unfinished file.
         self.active = Some(File::create(self.folder.join("incoming.part")).map_err(fail)?);
         self.offset = 0;
+        self.last_display = Some(std::time::Instant::now());
         self.header = Header::new(photo.size);
         Ok(0)
+    }
+    fn receiving(&mut self, progress: fujimod_fuji_wireless::import::Progress) {
+        let now = std::time::Instant::now();
+        if self
+            .last_display
+            .is_none_or(|t| now.duration_since(t) >= crate::transfer::PROGRESS_INTERVAL)
+        {
+            self.last_display = Some(now);
+            self.shell.stock_progress(progress);
+        }
     }
     async fn write(&mut self, offset: u32, bytes: &[u8]) -> Result<()> {
         if offset != self.offset {

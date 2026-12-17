@@ -169,6 +169,9 @@ pub struct CaptureFile {
     capture_date: String,
 }
 pub type Callback = extern "C" fn(*mut c_void, *const u8, usize, *mut Publication) -> bool;
+// Bound foreground redraws independently of ActivityKit and diagnostics.
+pub(crate) const PROGRESS_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+
 pub struct Shell<'a> {
     pub context: *mut c_void,
     pub callback: Callback,

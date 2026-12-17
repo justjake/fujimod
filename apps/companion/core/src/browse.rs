@@ -225,22 +225,11 @@ async fn transfer<S: AsyncRead + AsyncWrite + Unpin>(
         if inbox.saved(camera, &photo) {
             return Err(Error::Protocol("Duplicate selection".into()));
         }
-        p.size = photo.size;
-        p.bytes = inbox.resume(camera, &photo).await?;
-        while p.bytes < p.size {
-            if shell.stopped() {
-                return Err(Error::Canceled);
-            }
-            shell.stock_progress(*p);
-            let part = wifi::download_part(session, handle, p.bytes).await?;
-            if part.is_empty() || part.len() > (p.size - p.bytes) as usize {
-                return Err(Error::Protocol("Unexpected original length".into()));
-            }
-            inbox.write(p.bytes, &part).await?;
-            p.bytes += part.len() as u32;
-        }
-        inbox.complete(camera, &photo).await?;
-        p.saved += 1;
+        wifi::import::receive_original(session, handle, camera, &photo, inbox, p, &mut |sample| {
+            shell.stock_progress(sample);
+            !shell.stopped()
+        })
+        .await?;
         wifi::progress(session, p.saved, p.total).await?;
         shell.stock_progress(*p);
     }

@@ -551,7 +551,7 @@ async fn receive(
             .inspect_err(|e| conn.error(Stage::WriteChunk, e, status.bytes))?;
         status.bytes += size as u32;
         if status.bytes == size as u32
-            || progress_at.elapsed() >= Duration::from_millis(200)
+            || progress_at.elapsed() >= crate::transfer::PROGRESS_INTERVAL
             || status.bytes == photo.size
         {
             progress_at = std::time::Instant::now();
