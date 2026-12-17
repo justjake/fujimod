@@ -7,6 +7,7 @@ pub use application::Companion;
 pub use geolocation::Sampling;
 
 mod browse;
+mod camera_remote;
 mod pairing;
 mod preview;
 mod receiver;

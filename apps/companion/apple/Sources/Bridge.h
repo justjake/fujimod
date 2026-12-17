@@ -6,6 +6,8 @@ bool fm_pairing_identity(const uint8_t *secret, uint8_t *out);
 int32_t fm_pairing_qr(const uint8_t *ssid, size_t ssid_len, const uint8_t *password,
                       size_t password_len, const uint8_t *secret, uint8_t *out, size_t capacity);
 typedef struct { uint8_t *data; size_t length; } FMBytes;
+// Host-order IPv4. Always release the UTF-8 response with fm_release.
+bool fm_check_remote(uint32_t wifi, FMBytes *reply);
 void *fm_new(bool studio);
 void fm_free(void *app);
 FMBytes fm_update(const void *app, const uint8_t *input, size_t length);
