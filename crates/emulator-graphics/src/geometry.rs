@@ -198,6 +198,44 @@ pub fn paths(draw: &Draw) -> Result<Vec<(Vec<Point>, bool)>> {
     Ok(paths)
 }
 
+/// Whether a stroke's outline can reach a pixel of its clip rectangles.
+///
+/// Every join and cap stays within four radii of the centerline (a miter
+/// join reaches at most 4r from its vertex, a square cap r*sqrt(2)), so the
+/// centerline's bounds widened by 4r contain the outline in the space the
+/// radius is measured in. An object-space box maps to device space through
+/// its four transformed corners, which bounds an anisotropic transform's
+/// real extent instead of its largest axis scale.
+pub fn stroke_reaches_clips(draw: &Draw) -> Result<bool> {
+    let (mut x0, mut y0) = (f64::INFINITY, f64::INFINITY);
+    let (mut x1, mut y1) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for (points, _) in paths(draw)? {
+        for (x, y) in points {
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        }
+    }
+    let margin = 4.0 * draw.radius;
+    let corners = [
+        (x0 - margin, y0 - margin),
+        (x1 + margin, y0 - margin),
+        (x0 - margin, y1 + margin),
+        (x1 + margin, y1 + margin),
+    ];
+    let (mut left, mut top) = (f64::INFINITY, f64::INFINITY);
+    let (mut right, mut bottom) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for corner in corners {
+        let (x, y) = if draw.device_radius {
+            corner
+        } else {
+            transform(corner, &draw.matrix)?
+        };
+        (left, top, right, bottom) = (left.min(x), top.min(y), right.max(x), bottom.max(y));
+    }
+    Ok(draw.clips.iter().any(|&(cx0, cy0, cx1, cy1)| {
+        right >= cx0 as f64 && left <= cx1 as f64 && bottom >= cy0 as f64 && top <= cy1 as f64
+    }))
+}
+
 /// Segment rectangles with declared round/bevel/miter joins and caps
 /// (`_ui_stroke`); each polygon is closed (first point repeated).
 pub fn stroke(paths: &[(Vec<Point>, bool)], draw: &Draw) -> Result<Vec<Vec<Point>>> {
@@ -377,5 +415,80 @@ mod cap_tests {
                 expected
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod reach_tests {
+    use super::*;
+    use crate::batch::TargetFormat;
+
+    /// A stock UI glyph's outline stroke (radius 0.375, round joins) on a
+    /// 720x480 target, as one stock frame draws it.
+    fn glyph(matrix: Affine) -> Draw {
+        Draw {
+            target: (0x1000, 720, 480, 1),
+            target_format: TargetFormat::Rgba8,
+            sequence: 0,
+            matrix,
+            geometry: vec![
+                (0x28, 0, vec![26.5, 16.5]),
+                (0x29, 0, vec![33.5, 16.5, 33.5, 36.5, 26.5, 36.5]),
+                (0x2b, 0, Vec::new()),
+            ],
+            samples: 1,
+            clips: vec![(0, 0, 720, 480)],
+            nonzero: false,
+            blend: 0,
+            color: [0, 0, 0, 0],
+            stroke: true,
+            texture: None,
+            gradient: None,
+            color_transform: None,
+            radius: 0.375,
+            cap: 0,
+            join: 1,
+            device_radius: false,
+        }
+    }
+
+    #[test]
+    fn anisotropic_stroke_off_the_target_reaches_no_clip() {
+        // The x scale makes radius * scale 276, but the whole outline lies
+        // beyond x = 13,000 on a 720-pixel target.
+        let draw = glyph([
+            737.046875,
+            0.0,
+            -6042.8125,
+            0.0,
+            0.6041641235351563,
+            220.861328125,
+        ]);
+        assert!(!stroke_reaches_clips(&draw).unwrap());
+    }
+
+    #[test]
+    fn stroke_on_the_target_reaches_its_clip() {
+        let draw = glyph([
+            2.024993896484375,
+            0.0,
+            207.779296875,
+            0.0,
+            0.6041641235351563,
+            220.861328125,
+        ]);
+        assert!(stroke_reaches_clips(&draw).unwrap());
+    }
+
+    #[test]
+    fn stroke_reach_includes_the_join_margin() {
+        // The centerline ends one pixel left of the clip; four radii of
+        // margin (r = 0.5) reach across it.
+        let mut draw = glyph([1.0, 0.0, -34.5, 0.0, 1.0, 0.0]);
+        draw.radius = 0.5;
+        draw.clips = vec![(1, 0, 720, 480)];
+        assert!(stroke_reaches_clips(&draw).unwrap());
+        draw.clips = vec![(3, 0, 720, 480)];
+        assert!(!stroke_reaches_clips(&draw).unwrap());
     }
 }

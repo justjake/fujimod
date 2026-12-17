@@ -1,5 +1,6 @@
 //! Paired path/fill draw batches (`_ui_batch`) and their register decoders.
 
+use super::geometry;
 use super::regs::Registers;
 use super::stream::{self, Geometry, StreamDraw, UI_RAMP_CURSOR, UI_RAMP_LANES, UI_RAMP_VALUES};
 use fujimod_emulator_devices::record::{Result, Unsupported};
@@ -523,6 +524,11 @@ pub fn batch_parsed(
                 hypot2(matrix[0], matrix[3]).max(hypot2(matrix[1], matrix[4]))
             };
             if radius * scale > 256.0 {
+                // A stroke whose outline misses every clip writes no pixel,
+                // however wide its pen; only a visible one needs the bound.
+                if !geometry::stroke_reaches_clips(&draw)? {
+                    continue;
+                }
                 return fail("Graphics UI transformed stroke radius exceeds the declared bound");
             }
         }
