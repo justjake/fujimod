@@ -18,7 +18,7 @@ struct Delivery {
   var standby: Bool { phase == .listening || phase == .connected }
   var photo: Double { state.progress.isFinite ? min(1, max(0, state.progress)) : 0 }
   var total: Int { completed + state.depth }
-  var ordinal: Int { min(completed + 1, total) }
+  var photoTitle: String { state.filename.flatMap { $0.isEmpty ? nil : $0 } ?? "Photo" }
   func batch(at fraction: Double) -> Double {
     finished ? 1 : min(1, (Double(completed) + fraction) / Double(max(1, total)))
   }
@@ -104,25 +104,20 @@ private struct Readout: View, Animatable {
     VStack(alignment: .leading, spacing: expanded ? 12 : 7) {
       if !transfer.finished {
         meter(photo, tint: transfer.tint) {
-          Text("Photo \(transfer.ordinal)/\(transfer.total)").fontWeight(.semibold)
+          Text(verbatim: transfer.photoTitle).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
           Spacer(minLength: 4)
           if let size, size > 0 {
             let mb = Double(size) / 1e6
             Text("\(mb * photo, format: .number.precision(.fractionLength(2))) / \(mb, format: .number.precision(.fractionLength(2))) MB")
               .font(.caption).foregroundStyle(.secondary)
           }
-          Text(photo, format: .percent.precision(.fractionLength(0))).fontWeight(.semibold)
+          Text(photo, format: .percent.precision(.fractionLength(0))).fixedSize()
         }
       }
       meter(transfer.batch(at: photo), tint: transfer.active ? .teal : transfer.tint) {
-        Text("Queue").fontWeight(.semibold)
+        Text("Queue").foregroundStyle(.secondary)
         Spacer(minLength: 4)
-        if transfer.finished {
-          Text("\(transfer.completed)/\(transfer.total) saved")
-        } else {
-          Text("\(transfer.completed) saved · \(transfer.state.depth) left")
-            .foregroundStyle(.secondary)
-        }
+        Text("\(transfer.completed) of \(transfer.total)")
       }
       if transfer.waiting && !expanded {
         LastContact(transfer: transfer)

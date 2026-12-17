@@ -143,8 +143,17 @@ private struct CameraHome: View {
     return result
   }()
 
+  private func forget(_ camera: ReceiverCamera, in view: ConnectionScreen) -> some View {
+    Button("Forget", role: .destructive) {
+      if view.camera != camera.id { session.connect(.inspectCamera(camera.id)) }
+      session.connect(.forget)
+    }.disabled(!view.canSetup)
+  }
+
   @ViewBuilder private func controls(_ v: ConnectionScreen) -> some View {
-    let failure = v.showingPaired ? log.pairingFailure : nil
+    let sync = v.cameras.first(where: { $0.sync })
+    let playback = v.cameras.first(where: { !$0.sync && $0.id == v.pcSection })
+    let failure = sync == nil ? nil : log.pairingFailure
     Section {
       VStack(spacing: 6) {
         if let name = v.illustration,
@@ -155,7 +164,7 @@ private struct CameraHome: View {
             .padding(.bottom, 4).accessibilityHidden(true)
         }
         Text(v.displayName).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-        if failure != nil {
+        if failure != nil && v.showingPaired {
           Label("Pairing Failed", systemImage: "exclamationmark.triangle.fill")
             .font(.headline).foregroundStyle(.orange)
         } else {
@@ -166,6 +175,11 @@ private struct CameraHome: View {
       .listRowBackground(Color.clear)
     }
     Section {
+      if let pair = v.setup.first(where: { $0.event == .pair }) {
+        Button { session.connect(pair.event) } label: {
+          Label(pair.title, systemImage: "qrcode")
+        }.disabled(!pair.enabled)
+      }
       if let failure {
         VStack(alignment: .leading, spacing: 6) {
           Text(failure.message).font(.headline)
@@ -177,37 +191,34 @@ private struct CameraHome: View {
           }
         }.fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
         DisclosureGroup("How to Pair Again") {
-          Text("1. Pause receiving if needed, then tap Forget Camera. Choose Pair with QR Code.")
+          Text("1. Pause receiving, tap Forget, then Show Pairing QR Code.")
           Text("2. On the camera, open Companion App Setup → Scan QR Code. Scan the code and choose Pair.")
           Text("3. Tap Save Pairing on this iPhone.")
           Text("Pairing again clears the transfer queue. The photos stay on the SD card.")
             .foregroundStyle(.secondary)
         }.font(.subheadline)
-      } else if v.camera != nil {
-        TransferDetails(connection: v)
       }
-      if let issue = v.issue ?? v.delivery.issue { Text(issue).foregroundStyle(.orange) }
+      TransferDetails(camera: sync)
+      if let sync { forget(sync, in: v) }
+    } header: {
+      Text("Fujimod Sync").textCase(nil)
+    } footer: {
+      Text("Continuously sync photos as you shoot. Works with Personal Hotspot. Requires custom firmware.")
     }
     Section {
+      PCImportPanel(destination: session.destination, camera: playback)
+      TransferDetails(camera: playback)
+      if let playback { forget(playback, in: v) }
+    } header: {
+      Text("PC Auto Save").textCase(nil)
+    } footer: {
+      Text("Start PC Auto Save on the camera to import all new photos. Open Review first to choose which photos to import.")
+    }
+    Section {
+      if let issue = v.issue { Text(issue).foregroundStyle(.orange) }
       ConnectionLink()
       Button(v.primary) { session.connect(v.action) }
         .disabled(!v.enabled)
-    }
-    Section {
-      DisclosureGroup("PC AUTO SAVE") {
-        PCImportPanel(destination: session.destination, editable: v.canSetup)
-      }
-      ForEach(v.setup, id: \.title) { item in
-        Button(role: item.destructive ? .destructive : nil) {
-          session.connect(item.event)
-        } label: {
-          if case .pair = item.event {
-            Label(item.title, systemImage: "qrcode")
-          } else {
-            Text(item.title)
-          }
-        }.disabled(!item.enabled)
-      }
     }
     GeolocationSection(geo: v.geo, send: session.connect)
     Section {
@@ -269,7 +280,7 @@ private struct PairCamera: View {
     Form {
       if let image = entry.image {
         Image(decorative: image, scale: 1).interpolation(.none).resizable().scaledToFit()
-        Button("Save Pairing") { session.connect(.savePairing) }
+        Button(session.view.connection.paired ? "Done" : "Save Pairing") { session.connect(.savePairing) }
       } else {
         TextField("Hotspot name", text: $entry.name)
           .textInputAutocapitalization(.never).autocorrectionDisabled()

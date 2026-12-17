@@ -22,17 +22,18 @@ import XCTest
 
   func testSharedMetersCountTheCurrentPhotoOnce() {
     var state = DeliveryActivity.ContentState(phase: .importing, completed: 1, depth: 3, progress: 0.4)
+    XCTAssertEqual(Delivery(camera: "X70", state: state, stale: false).photoTitle, "Photo")
+    state.filename = "DSCF0002.JPG"
     let photo = Delivery(camera: "X70", state: state, stale: false)
-    XCTAssertEqual(photo.ordinal, 2)
+    XCTAssertEqual(photo.photoTitle, "DSCF0002.JPG")
     XCTAssertEqual(photo.total, 4)
     XCTAssertEqual(photo.batch(at: photo.photo), 0.35, accuracy: 0.0001)
     state.depth = 4
     let added = Delivery(camera: "X70", state: state, stale: false)
-    XCTAssertEqual(added.ordinal, 2)
     XCTAssertEqual(added.total, 5)
     XCTAssertEqual(added.batch(at: added.photo), 0.28, accuracy: 0.0001)
     let saved = Delivery(camera: "X70", state: .init(phase: .complete, completed: 5), stale: false)
-    XCTAssertEqual(saved.ordinal, 5)
+    XCTAssertEqual(saved.completed, 5)
     XCTAssertEqual(saved.batch(at: saved.photo), 1)
   }
 

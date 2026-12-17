@@ -5,9 +5,9 @@ import SwiftUI
 import UserNotifications
 
 extension DeliveryActivity.ContentState {
-  init(_ v: ActivityScreen) {
+  init(_ v: ActivityScreen, filename: String? = nil) {
     self.init(phase: DeliveryActivity.Phase(rawValue: v.displayPhase) ?? .listening,
-              completed: Int(v.completed), depth: Int(v.depth), progress: v.progress,
+              filename: filename, completed: Int(v.completed), depth: Int(v.depth), progress: v.progress,
               kilobytesPerSecond: v.kilobytesPerSecond.map(Int.init),
               remainingSeconds: v.remainingSeconds.map(Int.init),
               lastContact: v.lastContactMs.map { Date(timeIntervalSince1970: Double($0) / 1000) },
@@ -17,9 +17,8 @@ extension DeliveryActivity.ContentState {
 
 @MainActor final class TransferStatus: ObservableObject {
   static let shared = TransferStatus()
-  @Published private(set) var selectedLastContact: Date?
   private static let contactsKey = "LastContactByCamera"
-  private var contacts = UserDefaults.standard.dictionary(forKey: TransferStatus.contactsKey) as? [String: Date] ?? [:]
+  private(set) var contacts = UserDefaults.standard.dictionary(forKey: TransferStatus.contactsKey) as? [String: Date] ?? [:]
   private var receivers: [String: Receiver] = [:]
   private var monitor: NWPathMonitor?
 
@@ -36,12 +35,12 @@ extension DeliveryActivity.ContentState {
     init(_ camera: ReceiverCamera) {
       notificationID = "incoming." + camera.id
       name = camera.name
-      content = Self.content(for: camera.activity)
+      content = Self.content(for: camera)
     }
 
-    static func content(for view: ActivityScreen) -> ActivityContent<DeliveryActivity.ContentState> {
-      ActivityContent(state: DeliveryActivity.ContentState(view),
-        staleDate: view.staleAtMs.map { Date(timeIntervalSince1970: Double($0) / 1000) })
+    static func content(for camera: ReceiverCamera) -> ActivityContent<DeliveryActivity.ContentState> {
+      ActivityContent(state: DeliveryActivity.ContentState(camera.activity, filename: camera.current?.filename),
+        staleDate: camera.activity.staleAtMs.map { Date(timeIntervalSince1970: Double($0) / 1000) })
     }
 
     func start() {
@@ -118,8 +117,6 @@ extension DeliveryActivity.ContentState {
     } else {
       update(view.cameras)
     }
-    let date = view.camera.flatMap { contacts[$0] }
-    if selectedLastContact != date { selectedLastContact = date }
   }
 
   private func update(_ cameras: [ReceiverCamera]) {
@@ -139,7 +136,7 @@ extension DeliveryActivity.ContentState {
           if receiver.revision == view.revision { receiver.start() }
         }
         guard receiver.revision != view.revision else { continue }
-        receiver.content = Receiver.content(for: view)
+        receiver.content = Receiver.content(for: camera)
       } else {
         receiver = Receiver(camera)
         receivers[camera.id] = receiver
@@ -177,24 +174,27 @@ extension DeliveryActivity.ContentState {
 }
 
 struct TransferDetails: View {
-  @ObservedObject private var status = TransferStatus.shared
-  let connection: ConnectionScreen
+  let camera: ReceiverCamera?
   var body: some View {
-    let transfer = Delivery(camera: connection.displayName,
-      state: DeliveryActivity.ContentState(connection.activity), stale: false)
-    let current = connection.delivery.current
-    if transfer.total > 0 && (current != nil || transfer.finished) {
-      DeliveryProgress(transfer: transfer, size: Int(current?.size ?? 0), status: current?.status)
-        .id(connection.camera)
-        .padding(.vertical, 5)
+    if let camera {
+      let current = camera.current
+      let state = DeliveryActivity.ContentState(camera.activity, filename: current?.filename)
+      let transfer = Delivery(camera: camera.name, state: state, stale: false)
+      if transfer.total > 0 && (current != nil || transfer.finished) {
+        DeliveryProgress(transfer: transfer, size: Int(current?.size ?? 0), status: current?.status)
+          .id(camera.id)
+          .padding(.vertical, 5)
+      }
+      if let issue = camera.issue { Text(issue).foregroundStyle(.orange) }
     }
-    if let date = status.selectedLastContact {
-      LabeledContent("Last Contact") {
+    LabeledContent("Last Contact") {
+      if let camera, let date = camera.lastContactMs.map({ Date(timeIntervalSince1970: Double($0) / 1000) })
+        ?? TransferStatus.shared.contacts[camera.id] {
         TimelineView(.periodic(from: date, by: 1)) { context in
           if context.date.timeIntervalSince(date) < 2 { Text("Just now") }
           else { Text(date, format: .relative(presentation: .numeric, unitsStyle: .abbreviated)) }
         }.monospacedDigit()
-      }
+      } else { Text("Never") }
     }
   }
 }
