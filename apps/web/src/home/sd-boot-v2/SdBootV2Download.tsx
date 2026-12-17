@@ -8,6 +8,7 @@ import type { Firmware } from '../../catalog';
 import type { ReleaseFiles } from '../../patch/release';
 import { loadOtaRelease, type SdBootV2Release } from '../../ota/release';
 import {
+  sdBootV2Files,
   sdBootV2For,
   sdBootV2Plan,
   conflicting,
@@ -48,12 +49,18 @@ export function SdBootV2Download(props: {
   const chosen = createMemo(() => cameras().filter((camera) => chosenIds().has(camera.id)));
   const blocked = createMemo(() => conflicting(cameras(), chosen(), card()));
   const processors = createMemo(() => [...new Set(chosen().map((camera) => camera.processor))]);
+  const loader = createMemo(() => {
+    for (const processor of processors()) {
+      const stage2 = sdBootV2For(processor)?.stage2;
+      if (stage2) return stage2;
+    }
+    return undefined;
+  });
   const rootFiles = createMemo(() => [
     ...new Set(
-      processors().flatMap((processor) => {
-        const boot = sdBootV2For(processor);
-        return boot ? ['FFBOOT.BIN', 'FFSYS.BIN', boot.stage2] : [];
-      }),
+      chosen().flatMap((camera) =>
+        sdBootV2Files(card(), camera.processor, camera.id).files.map((file) => file.path),
+      ),
     ),
   ]);
   const recipes = createMemo(() => {
@@ -267,9 +274,7 @@ export function SdBootV2Download(props: {
         name: `${camera.model} version ${camera.version}`,
       }))}
       files={['FUJIMOD', ...rootFiles()]}
-      loader={processors()
-        .map((processor) => sdBootV2For(processor)?.stage2)
-        .find(Boolean)}
+      loader={loader()}
       download={undefined}
     />
   );
