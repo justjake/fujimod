@@ -93,6 +93,9 @@ pub struct CameraDescription {
     /// options validated by the Wi-Fi model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access_point: Option<serde_json::Map<String, serde_json::Value>>,
+    /// A virtual phone that joins the camera's own MT5931 network.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone: Option<serde_json::Map<String, serde_json::Value>>,
     /// Host path of the lens on an EXR II body's X-mount, relative to the
     /// description: a JSON lens description whose identification record and
     /// catalogs are binary files beside it. Omitted, the mount is empty.
