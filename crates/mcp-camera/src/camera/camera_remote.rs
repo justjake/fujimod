@@ -139,14 +139,9 @@ impl Browse {
             panic!("expected one JPEG")
         };
         // Inspect at original size, then bind the later selection to that identity.
-        let expected =
-            gallery::prepare_download(command, profile, handle, gallery::TransferSize::Original)
-                .await
-                .expect("inspect original");
-        let thumb = gallery::thumbnail(command, profile, handle).await;
-        gallery::finish_download(command, profile)
+        let (expected, thumb) = gallery::original_preview(command, profile, handle, 4 << 20)
             .await
-            .expect("finish inspection");
+            .expect("inspect original and thumbnail");
         assert_eq!(expected.filename, "DSCF0001.JPG");
         assert_eq!(expected.size as usize, self.original.len());
         let thumb = thumb.expect("thumbnail");

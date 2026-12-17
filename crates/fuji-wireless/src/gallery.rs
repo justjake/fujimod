@@ -428,6 +428,33 @@ pub async fn thumbnail<T: Transport>(
     s.object_info(handle).await?;
     Ok(s.call(code, &[handle], None).await?.data)
 }
+/// Inspect an original and fetch only its bounded thumbnail. Camera Remote
+/// requires ObjectInfo immediately before GetThumb. Keep the original identity
+/// for later receipt lookup and checked batch downloads.
+pub async fn original_preview<T: fujimod_ptp::StreamingTransport>(
+    s: &mut Session<T>,
+    profile: Profile,
+    handle: u32,
+    max_bytes: usize,
+) -> Result<(ObjectInfo, Option<Vec<u8>>)> {
+    let info = prepare_download(s, profile, handle, TransferSize::Original).await?;
+    let code = if profile == Profile::XApp {
+        GET_PREVIEW_THUMB
+    } else {
+        GET_THUMB
+    };
+    let result = match s.download_bounded(code, &[handle], max_bytes).await {
+        Ok(reply) => Ok((info, Some(reply.data))),
+        // PTP NoThumbnailPresent or a body without a thumbnail operation.
+        Err(fujimod_ptp::Error::Response {
+            code: 0x2010 | fujimod_ptp::OPERATION_NOT_SUPPORTED,
+            ..
+        }) => Ok((info, None)),
+        Err(error) => Err(error.into()),
+    };
+    with_cleanup(result, finish_download(s, profile).await)
+}
+
 /// Set transfer properties *before* reading ObjectInfo, so its size reflects the
 /// requested representation. Resized images may still report original size;
 /// the transfer reader must handle a shorter representation. Always call
@@ -612,7 +639,10 @@ async fn optional_number<T: Transport>(s: &mut Session<T>, property: u16) -> Res
         // payload. Other malformed scalar replies remain protocol errors.
         Ok(bytes) if property == 0xdf28 && bytes.is_empty() => Ok(None),
         Ok(bytes) => number(&bytes).map(Some).map_err(|_| {
-            Error::Protocol(format!("revision {property:#06x} has {} bytes", bytes.len()))
+            Error::Protocol(format!(
+                "revision {property:#06x} has {} bytes",
+                bytes.len()
+            ))
         }),
         Err(Error::Ptp(fujimod_ptp::Error::Response {
             code: fujimod_ptp::DEVICE_PROP_NOT_SUPPORTED,
