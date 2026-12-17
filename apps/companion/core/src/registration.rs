@@ -31,10 +31,10 @@ impl Registrations {
         self.0.lock().unwrap().selected = Some((id.to_owned(), playback));
     }
 
-    pub fn accepts(&self, name: &str, registering: bool) -> bool {
+    pub fn accepts(&self, name: &str, selected_only: bool) -> bool {
         let state = self.0.lock().unwrap();
         state.known.iter().any(|n| n == name)
-            && (!registering
+            && (!selected_only
                 || state
                     .selected
                     .as_ref()

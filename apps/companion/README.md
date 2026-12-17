@@ -217,7 +217,9 @@ cameras alongside one QR pairing.
    The app requests approximate location by default and enables background
    updates only during this session. iOS can suspend or terminate an app.
 4. In PLAYBACK MENU, select PC AUTO SAVE and the registered destination.
-   By default the receiver imports all unsaved photos and listens again.
+   On iPhone and iPad, tap **Review Photos** or **Import All New** after the
+   camera connects. **Automatically Import New Photos** enables unattended
+   PC Auto Save. Mac continues to import automatically by default.
 
 ### Geolocation on Apple devices
 
@@ -259,10 +261,11 @@ already sent to the camera.
 
 ### Review
 
-Open **Review** and select the registered camera before starting PC AUTO
-SAVE in playback. Select originals across pages and tap **Import**.
-Leaving Review or switching cameras before importing ends selection
-without downloading the originals. Other cameras still import automatically.
+Select the registered camera. On iPhone and iPad, open **Review** before
+or after starting PC AUTO SAVE. The connected offer waits up to two minutes
+for your choice. With automatic import enabled, open Review before connecting
+to choose photos. Select originals across pages and tap **Import**.
+Leaving Review before importing ends selection without saving originals.
 The clock button opens Import
 History. Tap a receipt to see its preview and metadata. Open Original asks
 for access to Photos and enables location updates on editable assets.

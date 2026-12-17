@@ -7,7 +7,6 @@ use crate::{
 use fujimod_fuji_wireless::{
     Client, PTP_PORT, connect,
     discovery::{Discover, Purpose, Request, listener::Listener},
-    import,
 };
 use futures_lite::{future::block_on, io::AssertAsync};
 #[cfg(target_os = "macos")]
@@ -176,11 +175,14 @@ impl Ports {
                 let Some(name) = req.camera_name.as_deref().filter(|s| valid_name(s)) else {
                     return false;
                 };
-                if shell
-                    .core
-                    .registrations
-                    .accepts(name, req.purpose == Purpose::Register)
-                {
+                if shell.core.registrations.accepts(
+                    name,
+                    req.purpose == Purpose::Register
+                        || shell
+                            .core
+                            .confirm_imports
+                            .load(std::sync::atomic::Ordering::Acquire),
+                ) {
                     return true;
                 }
                 if req.purpose != Purpose::Register {
@@ -291,7 +293,6 @@ fn receive_from(
         monitor.last_stock = None;
         monitor.receiving_stock = true;
     }
-    let review = shell.core.reviewing(&name);
     shell.event(Event::Connecting(name.clone()));
     let stream = open(ip, PTP_PORT)?;
     let mut inbox = Inbox::new(&opts.folder, shell)?;
@@ -301,14 +302,7 @@ fn receive_from(
     };
     let result = block_on(async {
         let (session, _) = connect(AssertAsync::new(stream), &client).await?;
-        if review {
-            return browse::receive(session, &name, &mut inbox, shell, actions).await;
-        }
-        import::receive(session, &name, &mut inbox, |p| {
-            shell.stock_progress(p);
-            !shell.stopped()
-        })
-        .await
+        browse::receive(session, &name, &mut inbox, shell, actions).await
     })?;
     shell.event(Event::Finished(result));
     Ok(())

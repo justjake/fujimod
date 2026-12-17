@@ -38,6 +38,7 @@ pub(crate) struct View {
     pub(crate) fraction: f64,
     pub(crate) error: String,
     pub(crate) gallery: Option<browse::Gallery>,
+    pub(crate) offer: Option<u64>,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Debug, Serialize, facet::Facet)]
@@ -67,6 +68,7 @@ pub(crate) enum Event {
 impl View {
     fn receive(&mut self, event: Event) {
         let model = self;
+        model.offer = None;
         match event {
             Event::Listen => {
                 *model = View {
@@ -134,8 +136,13 @@ pub struct Transfers {
     status: Mutex<View>,
     pub(crate) listener_issue: Mutex<Option<String>>,
     review: Mutex<Option<String>>,
+    pub(crate) confirm_imports: AtomicBool,
+    offer_sequence: std::sync::atomic::AtomicU64,
 }
 impl Transfers {
+    pub(crate) fn next_offer(&self) -> u64 {
+        self.offer_sequence.fetch_add(1, Ordering::Relaxed)
+    }
     pub(crate) fn review(&self, camera: Option<String>) {
         *self.review.lock().unwrap() = camera;
     }

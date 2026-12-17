@@ -216,6 +216,26 @@ async fn transfer<S: AsyncRead + AsyncWrite + Unpin>(
     Ok(())
 }
 
+/// Fetch unsaved originals after the caller has opened the import with
+/// `begin_import` and obtained a user decision. The caller owns finish/abort.
+pub async fn receive_unsaved<S: AsyncRead + AsyncWrite + Unpin>(
+    session: &mut Connection<S>,
+    camera: &str,
+    destination: &mut impl Destination,
+    status: &mut Progress,
+    mut notify: impl FnMut(Progress) -> bool,
+) -> Result<()> {
+    transfer(
+        session,
+        camera,
+        destination,
+        status,
+        selection::Automatic,
+        &mut notify,
+    )
+    .await
+}
+
 /// Accept one camera offer, reconcile receipts, save newest first, then finish
 /// or report an interrupted import. Return false from notify to cancel between
 /// transactions. The socket owner supplies I/O deadlines.

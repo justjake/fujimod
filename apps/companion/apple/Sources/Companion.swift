@@ -104,6 +104,7 @@ private struct CameraHome: View {
   @State private var editingName = false
   @State private var nickname = ""
   @AppStorage("RemoteDiagnostics") private var remote = Diagnostics.configured
+  @AppStorage("PCImportAutomatically") private var automaticImport = false
   @AppStorage("TraceDelivery") private var tracing = false
   @AppStorage("LastDelivery") private var lastDelivery = 0.0
   @EnvironmentObject var session: Session
@@ -210,6 +211,16 @@ private struct CameraHome: View {
       .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 4)
       .listRowBackground(Color.clear)
     }
+    if let offer = v.pendingOffer {
+      Section {
+        Button { session.send(.navigate(.review)) } label: {
+          Label("Review Photos", systemImage: "photo.on.rectangle")
+        }
+        Button { session.connect(.browse(.importAll(offer: offer))) } label: {
+          Label("Import All New", systemImage: "square.and.arrow.down")
+        }
+      }
+    }
     GeolocationSection(geo: v.geo, send: session.connect)
     WiFiSection(network: network)
     Section {
@@ -244,13 +255,16 @@ private struct CameraHome: View {
       Text("Continuously sync photos as you shoot. Works with Personal Hotspot. Requires custom firmware.")
     }
     Section {
+      Toggle("Automatically Import New Photos", isOn: $automaticImport)
+        .disabled(!v.canReconfigure)
+        .onChange(of: automaticImport) { _, enabled in session.connect(.confirmImports(!enabled)) }
       PCImportPanel(destination: session.destination, camera: playback)
       TransferDetails(camera: playback)
       if let playback { forget(playback, in: v) }
     } header: {
       Text("PC Auto Save").font(.headline).foregroundStyle(.primary).textCase(nil)
     } footer: {
-      Text("Start PC Auto Save on the camera to import all new photos. Open Review first to choose which photos to import.")
+      Text("Start PC Auto Save from the camera’s playback menu.")
     }
     CameraRemoteSection(network: network, profile: v.camera).id(v.camera)
     Section {

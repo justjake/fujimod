@@ -17,6 +17,7 @@ struct Sink {
     token: *mut Receiver,
     app: *const Runtime,
     completed: u8,
+    manual: bool,
 }
 
 extern "C" fn callback(
@@ -50,7 +51,25 @@ extern "C" fn callback(
             requests.decide(prompt.id, prompt.camera != "DECLINED");
             return true;
         }
-        if phase == "registered" && status.camera == "FUJIFILM-X70-TEST" {
+        if let Some(offer) = status.offer {
+            if sink.completed == 0 {
+                // A stale button press must not authorize the next batch. Enter
+                // Review only after the camera has connected and offered files.
+                action(Action::ImportAll {
+                    offer: offer.wrapping_sub(1),
+                });
+                let transfers = unsafe { &*sink.app }.transfers.clone();
+                thread::spawn(move || {
+                    thread::sleep(std::time::Duration::from_millis(250));
+                    transfers.review(Some(status.camera));
+                });
+            } else {
+                action(Action::ImportAll { offer });
+            }
+            sink.events.send("offered".into()).unwrap();
+            return true;
+        }
+        if !sink.manual && phase == "registered" && status.camera == "FUJIFILM-X70-TEST" {
             unsafe { &*sink.app }
                 .transfers
                 .review(Some(status.camera.clone()));
@@ -58,7 +77,7 @@ extern "C" fn callback(
         if let Some(g) = &status.gallery {
             if !g.loading && !g.done {
                 if !g.selected.contains_key(&1) {
-                    if g.items[0].handle != 2 {
+                    if g.items[0].handle != 2 || !g.items[0].preview {
                         sink.events.send("bad order".into()).unwrap();
                     }
                     action(Action::Toggle { handle: 1 });
@@ -88,19 +107,24 @@ extern "C" fn callback(
 fn register_import_and_repeat() {
     // Exercise discovery and playback both before and after QR pairing.
     for paired in [false, true] {
-        registration_session(paired, 0);
+        registration_session(paired, 0, false);
+        registration_session(paired, 0, true);
     }
     let occupied = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    registration_session(true, occupied.local_addr().unwrap().port());
+    registration_session(true, occupied.local_addr().unwrap().port(), false);
 }
 
-fn registration_session(paired: bool, port: u16) {
+fn registration_session(paired: bool, port: u16, manual: bool) {
     let (send, events) = mpsc::channel();
     let receive = || events.recv_timeout(TIMEOUT).unwrap();
     let path = env::temp_dir().join(format!("companion-peer-{}", std::process::id()));
     let folder = path.clone();
     let receiver = thread::spawn(move || {
         let app = fm_new(false);
+        unsafe { &*app }
+            .transfers
+            .confirm_imports
+            .store(manual, Ordering::Release);
         let token = fm_receiver_new(0);
         // SAFETY: only this thread owns the newly allocated receiver. Request
         // a loopback port, never the device's paired TCP port.
@@ -112,6 +136,7 @@ fn registration_session(paired: bool, port: u16) {
             token,
             app,
             completed: 0,
+            manual,
         };
         {
             let folder = CString::new(sink.folder.as_os_str().as_encoded_bytes()).unwrap();
@@ -167,6 +192,9 @@ fn registration_session(paired: bool, port: u16) {
             images.push(&[255, 216, 99, 98]);
         }
         serve(accept(&ptp, ip).unwrap(), &images, "20261212T090000").unwrap();
+        if manual {
+            assert_eq!(receive(), "offered");
+        }
         if attempt == 0 {
             assert_eq!(receive(), "delivered");
         }

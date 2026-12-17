@@ -200,8 +200,10 @@ companion UI native. Embedding the camera editor is outside this milestone.
 ## Photos and location
 
 **Review** browses originals on one camera. For stock PC AUTO SAVE,
-open Review for that camera before it offers a batch. Selection survives
-paging. Leaving before import ends selection. Other cameras keep importing.
+iPhone and iPad wait for Review or Import All New by default. Automatic
+import is opt-in there. Opening Review before connecting chooses selection
+even when automatic import is enabled. Selection survives paging.
+Leaving before import ends selection.
 Unselected photos remain eligible. **Import History** groups receipts by
 batch, camera and transfer method. Open a batch to inspect previews,
 saved originals and location corrections. If the original is inaccessible,

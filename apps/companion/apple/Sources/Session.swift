@@ -123,6 +123,7 @@ import SwiftUI
         if let address = defaults.string(forKey: "PCAddress") { connect(.restoreAddress(address)) }
         if let peer = defaults.string(forKey: "LastPeer") { connect(.restorePeer(peer)) }
       }
+      connect(.confirmImports(!defaults.bool(forKey: "PCImportAutomatically")))
       connect(
         .launch(
           Launch(
