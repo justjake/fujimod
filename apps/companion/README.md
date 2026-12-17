@@ -69,8 +69,8 @@ to Evergreen and reset the scenario to replay the initial offer.
 | X-T5          | Offline, with cached thumbnails           | Off               |
 
 Review groups a dozen photographs by date per camera. Tap a photo to rate
-or protect it. Tap **Select** to open the bottom bar. **Select All** adds
-every photo matching the current filter and keeps earlier selections.
+or protect it. Tap **Select** to open the bottom bar. **Select All** selects
+every photo matching the current filter. Switching filters clears the selection.
 **Import** skips saved photos. **Trash** asks for confirmation and removes
 only unprotected samples from this camera. Reset Design Studio to restore them.
 Try an import on X100T while the X70 transfer is active.
@@ -310,8 +310,17 @@ or after starting PC AUTO SAVE. The connected offer waits up to two minutes
 for your choice. With automatic import enabled, open Review before connecting
 to choose photos. Select originals across pages and tap **Import**.
 Leaving Review before importing ends selection without saving originals.
-The clock button opens Import
-History. Tap a receipt to see its preview and metadata. Open Original asks
+**Select All** includes every match on the camera across pages. Switching
+filters clears the selection. **Import** skips saved originals. The stock X70
+1.10 emulator refused Camera Remote deletion with PTP GeneralError (0x2002).
+Trash in connected Review directs you to the camera’s playback menu.
+
+Saved means Companion recorded a successful import. It matches the camera,
+filename, capture timestamp and original byte count. Review also checks
+linked camera connections when the timestamp is present. Independently
+imported photos and subsequent deletions in Photos are outside that history.
+
+The clock button opens Import History. Tap a receipt to see its preview and metadata. Open Original asks
 for access to Photos and enables location updates on editable assets.
 
 ## Moving the prototype into Crux

@@ -366,24 +366,21 @@ fn hosted(browse: Option<&Browse>, port: u16, events: u16, video: u16) -> (Camer
 #[ignore = "requires the iOS Companion UI test on loopback TCP port 55740"]
 fn x70_companion_review_peer() {
     let browse = Browse::new();
-    // Identical size and timestamp. Only the filename distinguishes the
-    // unselected neighbor when checking receipts on the second visit.
-    std::fs::write(
-        browse.root.join("sd-card/DCIM/100_FUJI/DSCF0002.JPG"),
-        &browse.original,
-    )
-    .unwrap();
-    // The UI test can also run against full-color walkthrough JPEGs.
-    // Supply a folder containing DSCF0001.JPG and DSCF0002.JPG at minimum.
-    if let Some(samples) = std::env::var_os("COMPANION_REVIEW_JPEGS") {
-        let destination = browse.root.join("sd-card/DCIM/100_FUJI");
-        for number in 1..=48 {
-            let name = format!("DSCF{number:04}.JPG");
-            let source = PathBuf::from(&samples).join(&name);
-            if number > 2 && !source.exists() {
-                break;
-            }
-            std::fs::copy(source, destination.join(name)).unwrap();
+    // Always cross the 24-photo page boundary. By default the files have
+    // identical timestamps, sizes and contents, differing only by name.
+    let destination = browse.root.join("sd-card/DCIM/100_FUJI");
+    let samples = std::env::var_os("COMPANION_REVIEW_JPEGS").map(PathBuf::from);
+    for number in 1..=26 {
+        let name = format!("DSCF{number:04}.JPG");
+        let path = destination.join(&name);
+        if let Some(source) = samples
+            .as_ref()
+            .map(|d| d.join(&name))
+            .filter(|p| p.exists())
+        {
+            std::fs::copy(source, path).unwrap();
+        } else {
+            std::fs::write(path, &browse.original).unwrap();
         }
     }
     let (mut camera, _) = hosted(Some(&browse), PTP_PORT, EVENT_PORT, VIDEO_PORT);
