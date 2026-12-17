@@ -28,13 +28,14 @@ extension DeliveryActivity.ContentState {
   @MainActor private final class Receiver {
     let notificationID: String
     var name: String
+    var endpoint: String?
     var revision: UInt64?
     var content: ActivityContent<DeliveryActivity.ContentState>
     var activity: Activity<DeliveryActivity>?
 
-    init(_ camera: ReceiverCamera) {
-      notificationID = "incoming." + camera.id
-      name = camera.name
+    init(_ profile: CameraProfile, _ camera: ReceiverCamera) {
+      notificationID = "incoming." + profile.id
+      name = profile.name
       content = Self.content(for: camera)
     }
 
@@ -107,7 +108,7 @@ extension DeliveryActivity.ContentState {
   }
 
   func render(_ view: ConnectionScreen) {
-    let ids = Set(view.cameras.map(\.id))
+    let ids = Set(view.cameras.flatMap { [$0.sync?.id, $0.playback?.id].compactMap { $0 } })
     if !contacts.keys.allSatisfy(ids.contains), view.canSetup, !view.cameras.isEmpty {
       contacts = contacts.filter { ids.contains($0.key) }
       UserDefaults.standard.set(contacts, forKey: Self.contactsKey)
@@ -119,28 +120,30 @@ extension DeliveryActivity.ContentState {
     }
   }
 
-  private func update(_ cameras: [ReceiverCamera]) {
+  private func update(_ cameras: [CameraProfile]) {
     let ids = Set(cameras.map(\.id))
     for id in receivers.keys where !ids.contains(id) {
       receivers.removeValue(forKey: id)?.end()
     }
-    for camera in cameras {
+    for profile in cameras {
+      guard let camera = profile.playbackActive ? profile.playback : profile.sync else { continue }
       let view = camera.activity
       let receiver: Receiver
-      if let existing = receivers[camera.id] {
+      if let existing = receivers[profile.id] {
         receiver = existing
-        if receiver.name != camera.name {
+        if receiver.name != profile.name {
           // Activity attributes are immutable.
           receiver.end()
-          receiver.name = camera.name
-          if receiver.revision == view.revision { receiver.start() }
+          receiver.name = profile.name
+          receiver.revision = nil
         }
-        guard receiver.revision != view.revision else { continue }
+        guard receiver.endpoint != camera.id || receiver.revision != view.revision else { continue }
         receiver.content = Receiver.content(for: camera)
       } else {
-        receiver = Receiver(camera)
-        receivers[camera.id] = receiver
+        receiver = Receiver(profile, camera)
+        receivers[profile.id] = receiver
       }
+      receiver.endpoint = camera.id
       receiver.revision = view.revision
       let state = receiver.content.state
       if let date = state.lastContact {
