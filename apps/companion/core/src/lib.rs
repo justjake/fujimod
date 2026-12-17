@@ -6,10 +6,12 @@ mod timeline;
 pub use application::Companion;
 pub use geolocation::Sampling;
 
+mod bodies;
 mod browse;
 mod camera_remote;
 mod pairing;
 mod preview;
+mod profiles;
 mod receiver;
 mod registration;
 #[cfg(target_os = "macos")]
