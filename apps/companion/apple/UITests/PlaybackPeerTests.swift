@@ -85,17 +85,35 @@
       XCTAssertTrue(neighbor.isEnabled)
       XCTAssertTrue(all.wait(for: \.isEnabled, toEqual: true, timeout: 40))
       let rating = app.buttons["ratingFilter"]
+      let last = app.buttons["DSCF0026.JPG"]
+      for _ in 0..<10 where !last.exists || !last.isHittable { app.swipeUp() }
+      XCTAssertTrue(last.waitForExistence(timeout: 6))
+      capture("RemoteScroll")
+      for _ in 0..<10 where !rating.exists || !rating.isHittable {
+        app.swipeDown()
+      }
+      XCTAssertTrue(photo.waitForExistence(timeout: 5))
       rating.tap()
       XCTAssertTrue(app.buttons["Exactly"].waitForExistence(timeout: 4))
       capture("RemoteRatingMenu")
       app.buttons["Exactly"].tap()
-      let four = app.buttons["4 stars"]
+      let four = app.buttons["★★★★"]
       XCTAssertTrue(four.waitForExistence(timeout: 4))
       capture("RemoteStars")
       four.tap()
       XCTAssertTrue(photo.waitForExistence(timeout: 5))
       XCTAssertEqual(rating.value as? String, "Exactly 4 stars")
       capture("RemoteFiltered")
+      rating.tap()
+      app.buttons["At Most"].tap()
+      app.buttons["★★★"].tap()
+      XCTAssertTrue(photo.waitForNonExistence(timeout: 4))
+      XCTAssertEqual(rating.value as? String, "At Most 3 stars")
+      rating.tap()
+      app.buttons["At Least"].tap()
+      four.tap()
+      XCTAssertTrue(photo.waitForExistence(timeout: 4))
+      XCTAssertEqual(rating.value as? String, "At Least 4 stars")
       rating.tap()
       app.buttons["Any Rating"].tap()
       app.buttons["Saved"].tap()
@@ -113,14 +131,6 @@
       capture("RemoteUnsaved")
       app.buttons["Cancel"].tap()
       app.buttons["All"].tap()
-      let last = app.buttons["DSCF0026.JPG"]
-      for _ in 0..<10 where !last.isHittable { app.swipeUp() }
-      XCTAssertTrue(last.waitForExistence(timeout: 6))
-      capture("RemoteScroll")
-      for _ in 0..<10 where !all.isHittable || !app.buttons["ratingFilter"].isHittable {
-        app.swipeDown()
-      }
-      XCTAssertTrue(photo.waitForExistence(timeout: 5))
       camera.tap()
       XCTAssertTrue(camera.wait(for: \.isSelected, toEqual: true, timeout: 5))
     }
