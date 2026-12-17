@@ -162,6 +162,13 @@ impl Browse {
             &header[12 + 44 + 14..12 + 44 + 26],
             &[0x31, 0x14, 4, 0, 1, 0, 0, 0, 4, 0, 0, 0]
         );
+        // Only probe the disposable virtual SD card. Legacy Remote returns
+        // GeneralError. Verify membership and the full original after refusal.
+        assert_eq!(expected.protection, 0);
+        let refusal = command.delete_object(handle).await.unwrap_err();
+        assert_eq!(refusal.to_string(), "operation 0x100b returned 0x2002");
+        let remaining = gallery::list_handles(command, profile, 10).await.unwrap();
+        assert_eq!(remaining, [handle]);
         let mut output = None;
         let mut disk = Disk::open(self.root.join("downloads"))
             .unwrap()
@@ -194,11 +201,6 @@ impl Browse {
         let bytes = std::fs::read(output.expect("published original")).unwrap();
         assert_eq!(bytes.len(), self.original.len());
         assert_eq!(bytes, self.original);
-        // The only object belongs to this test's disposable virtual SD card.
-        let deleted = command.delete_object(handle).await;
-        eprintln!("DeleteObject response {deleted:?}");
-        let remaining = gallery::list_handles(command, profile, 10).await.unwrap();
-        assert!(deleted.is_ok() && remaining.is_empty());
         eprintln!(
             "Verified {} thumbnail and {} original bytes",
             thumb.len(),
