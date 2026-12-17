@@ -68,7 +68,13 @@ import XCTest
     field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: initial.count))
     field.typeText("Pocket")
     XCTAssertEqual(field.value as? String, "Pocket")
-    app.alerts.buttons["Save"].tap()
+    let alert = app.alerts["Camera Name"]
+    // Finish text editing before hitting a button while the keyboard is moving.
+    alert.staticTexts["Camera Name"].tap()
+    let save = alert.buttons["Save"]
+    XCTAssertTrue(save.wait(for: \.isHittable, toEqual: true, timeout: 4))
+    save.tap()
+    XCTAssertTrue(alert.waitForNonExistence(timeout: 4))
     XCTAssertTrue(app.staticTexts["Pocket"].waitForExistence(timeout: 4))
     app.terminate()
     app.launch()
