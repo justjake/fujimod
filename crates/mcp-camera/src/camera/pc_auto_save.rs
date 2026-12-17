@@ -144,6 +144,15 @@ fn import(
     }
 }
 
+fn location_sample() -> fujimod_fuji_wireless::geotag::LegacyLocation {
+    fujimod_fuji_wireless::geotag::LegacyLocation::from_degrees(
+        -45.5,
+        90.25,
+        "2026:12:17 01:02:03.004",
+    )
+    .unwrap()
+}
+
 /// Exercise the stock import session, without negotiating Camera Remote.
 /// A successful transaction is weaker evidence than GPS in a later JPEG.
 fn location_import(port: u16) -> Result<Vec<(String, Vec<u8>)>, String> {
@@ -157,7 +166,7 @@ fn location_import(port: u16) -> Result<Vec<(String, Vec<u8>)>, String> {
     futures_lite::future::block_on(async {
         let (mut session, _) = connect(AssertAsync::new(stream), &client).await?;
         assert_eq!(begin_import(&mut session).await?, 1);
-        let fix = geotag::LegacyLocation::from_degrees(-45.5, 90.25, "2026:12:17 01:02:03.004")?;
+        let fix = location_sample();
         geotag::write(&mut session, Profile::Legacy, &fix).await?;
         let info = object_info(&mut session, 1).await?;
         let bytes = download(&mut session, 1, &info).await?;
@@ -679,7 +688,19 @@ fn run_import(body: &str, version: &str, firmware: &str, trial: Trial) {
             import(port, already_saved, expected_name)
         })
     });
+    // Passive X70 1.10 observations only. Never use firmware memory to
+    // drive the device or to decide when to send a protocol request.
+    let mut stored = false;
+    let mut applied = false;
+    let mut observe = |camera: &Camera| {
+        if trial == Trial::Location {
+            let fix = location_sample();
+            stored |= camera.read_memory(0x019047dc, 145).unwrap() == fix.encode();
+            applied |= camera.read_memory(0x00cc986e, 71).unwrap() == fix.as_str().as_bytes();
+        }
+    };
     let photos = loop {
+        observe(camera);
         if let Ok(result) = received.try_recv() {
             break result.unwrap();
         }
@@ -689,6 +710,12 @@ fn run_import(body: &str, version: &str, firmware: &str, trial: Trial) {
         );
         camera.run_for(0.25).unwrap();
     };
+    if trial == Trial::Location {
+        camera.run_for(5.0).unwrap();
+        observe(camera);
+        eprintln!("X70 location in property buffer: {stored}, in position snapshot: {applied}");
+        assert!(stored);
+    }
     if already_saved {
         assert!(photos.is_empty());
     } else {
