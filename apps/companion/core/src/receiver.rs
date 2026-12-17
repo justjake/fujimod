@@ -143,10 +143,8 @@ impl Ports {
         let mut declined = None;
         shell.event(Event::Listen);
         let service = || {
-            browse::waiting(shell, actions);
             if !shell.stopped()
                 && let Some(live) = live
-                && !shell.core.receiver().choose
                 && let Err(error) = live.accept(shell)
                 && !shell.stopped()
             {
@@ -277,6 +275,7 @@ fn receive_from(
         monitor.last_stock = None;
         monitor.receiving_stock = true;
     }
+    let review = shell.core.reviewing(&name);
     shell.event(Event::Connecting(name.clone()));
     let stream = open(ip, PTP_PORT)?;
     let mut inbox = Inbox::new(&opts.folder, shell)?;
@@ -286,7 +285,7 @@ fn receive_from(
     };
     let result = block_on(async {
         let (session, _) = connect(AssertAsync::new(stream), &client).await?;
-        if shell.core.receiver().choose {
+        if review {
             return browse::receive(session, &name, &mut inbox, shell, actions).await;
         }
         import::receive(session, &name, &mut inbox, |p| {

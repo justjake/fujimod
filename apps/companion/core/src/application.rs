@@ -279,6 +279,19 @@ impl Model {
         })
     }
 }
+impl Companion {
+    // Review is scoped to the visible camera. History and other tabs do
+    // not intercept a later PC AUTO SAVE batch.
+    fn sync_review(&self, m: &Model) {
+        let camera = if !self.studio && m.tab == Tab::Review && m.history.is_none() {
+            m.connection.review_camera()
+        } else {
+            None
+        };
+        self.transfers.review(camera);
+    }
+}
+
 impl App for Companion {
     type Event = Event;
     type Model = Model;
@@ -388,6 +401,7 @@ impl App for Companion {
                 }
                 let previous = m.connection.pc_state();
                 let (tasks, authorize) = m.connection.update(e, &self.transfers);
+                self.sync_review(m);
                 m.pc_event = m.connection.pc_change(&previous).map(str::to_owned);
                 for task in tasks {
                     cmd = cmd.and(Command::notify_shell(task).build());
@@ -406,13 +420,11 @@ impl App for Companion {
             }
             Event::Connection(_) => {}
             Event::Permission { attempt, grant } => {
-                return m
-                    .connection
-                    .grant(attempt, grant.allowed)
-                    .into_iter()
-                    .fold(render::render(), |cmd, t| {
-                        cmd.and(Command::notify_shell(t).build())
-                    });
+                let tasks = m.connection.grant(attempt, grant.allowed);
+                self.sync_review(m);
+                return tasks.into_iter().fold(render::render(), |cmd, t| {
+                    cmd.and(Command::notify_shell(t).build())
+                });
             }
             Event::Apply(target) => {
                 if self.studio
@@ -487,6 +499,7 @@ impl App for Companion {
                 }
             }
         }
+        self.sync_review(m);
         render::render()
     }
     fn view(&self, m: &Model) -> Screen {
@@ -672,7 +685,7 @@ mod tests {
         let _ = core.process_event(Event::Connection(Connect::Launch(Launch {
             camera: Some("X70".into()),
             paired: None,
-            resume: false,
+            resume: Some(false),
         })));
         let start = || {
             core.process_event(Event::Connection(Connect::Start))

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 pub struct Launch {
     pub camera: Option<String>,
     pub paired: Option<String>,
-    pub resume: bool,
+    pub resume: Option<bool>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, Facet)]
 pub struct Fix {
@@ -161,8 +161,9 @@ pub struct ConnectionScreen {
     pub(crate) status: String,
     pub(crate) issue: Option<String>,
     pub(crate) tracking: bool,
-    pub(crate) choose: bool,
-    pub(crate) can_choose: bool,
+    pub(crate) reviewing: bool,
+    pub review_title: String,
+    pub review_detail: Option<String>,
     pub(crate) gallery: Vec<ImageRow>,
     pub(crate) selected: u32,
     pub(crate) previous: bool,
@@ -184,6 +185,7 @@ pub struct Connection {
     activities: std::collections::BTreeMap<String, crate::activity::Activity>,
     pub(crate) signals: Vec<crate::delivery::Diagnostic>,
     pairing: bool,
+    restart_after_pairing: bool,
     code: bool,
     location: bool,
     tracking: bool,
@@ -248,6 +250,19 @@ impl Connection {
     fn idle(&self) -> bool {
         self.run == Run::Idle && !self.pairing
     }
+    fn can_pair(&self) -> bool {
+        self.paired.is_none()
+            && (self.idle()
+                || (self.run == Run::Running
+                    && matches!(
+                        self.status.phase,
+                        Phase::Listening | Phase::Registered | Phase::Complete
+                    )))
+    }
+    pub fn review_camera(&self) -> Option<String> {
+        self.camera()
+            .filter(|id| self.stock.contains(id) && self.run == Run::Running)
+    }
     pub fn grant(&mut self, id: u64, allowed: bool) -> Vec<Device> {
         if self.run != Run::Permission || self.attempt != id {
             return vec![];
@@ -297,7 +312,7 @@ impl Connection {
                 service.registrations.restore(self.stock.clone());
                 self.paired = l.paired;
                 tasks.push(Device::Restore(None));
-                if l.resume {
+                if l.resume.unwrap_or(true) {
                     let (more, auth) = self.update(Start, service);
                     tasks.extend(more);
                     return (tasks, auth);
@@ -351,7 +366,13 @@ impl Connection {
                     self.run = Run::Idle
                 }
             }
-            Pair if self.idle() && self.paired.is_none() => {
+            Pair if self.can_pair() => {
+                // Temporarily release the receiver without persisting a user pause.
+                if self.run == Run::Running {
+                    self.restart_after_pairing = true;
+                    self.run = Run::Stopping;
+                    tasks.push(Device::Stop);
+                }
                 self.pairing = true;
                 self.issue = None
             }
@@ -370,16 +391,26 @@ impl Connection {
                 self.paired = Some(id);
                 self.pairing = false;
                 self.code = false;
-                let (mut more, auth) = self.update(Start, service);
                 tasks.push(Device::Clear);
+                if self.run == Run::Stopping {
+                    self.restart_after_pairing = true;
+                    return (tasks, None);
+                }
+                self.restart_after_pairing = false;
+                let (mut more, auth) = self.update(Start, service);
                 tasks.append(&mut more);
                 return (tasks, auth);
             }
-            CancelPairing => {
+            CancelPairing if self.pairing => {
                 self.pairing = false;
                 self.code = false;
                 self.issue = None;
-                tasks.push(Device::Clear)
+                tasks.push(Device::Clear);
+                if self.idle() && std::mem::take(&mut self.restart_after_pairing) {
+                    let (more, auth) = self.update(Start, service);
+                    tasks.extend(more);
+                    return (tasks, auth);
+                }
             }
             Forget if self.idle() => {
                 if let Some(id) = self.camera() {
@@ -444,6 +475,11 @@ impl Connection {
                 }
                 if matches!(event, Ended) {
                     self.run = Run::Idle;
+                    if !self.pairing && std::mem::take(&mut self.restart_after_pairing) {
+                        let (more, auth) = self.update(Start, service);
+                        tasks.extend(more);
+                        return (tasks, auth);
+                    }
                 }
             }
             Expired(id) if self.background == Some(id) => {
@@ -506,11 +542,14 @@ impl Connection {
         let s = &self.status;
         let active = self.run != Run::Idle;
         let (primary, action) = if active {
-            ("Stop", Connect::Stop)
+            ("Pause", Connect::Stop)
         } else {
-            ("Start Receiving", Connect::Start)
+            ("Resume", Connect::Start)
         };
-        let g = s.gallery.as_ref().filter(|_| active);
+        let g = s
+            .gallery
+            .as_ref()
+            .filter(|_| active && self.camera().as_ref() == Some(&s.camera));
         let mut history = vec![];
         let archive = service.archive.lock().unwrap();
         if let Some(page) = history_page {
@@ -598,7 +637,7 @@ impl Connection {
                 title: "Pair with QR Code".into(),
                 event: Connect::Pair,
                 destructive: false,
-                enabled: self.idle(),
+                enabled: self.can_pair(),
             });
         }
         if camera.is_some() {
@@ -635,6 +674,34 @@ impl Connection {
         if delivery.issue.is_some() && s.phase == Phase::Failed {
             delivery.issue = None;
         }
+        let (review_title, review_detail) = match (self.run, self.review_camera()) {
+            (Run::Idle, _) => (
+                "Receiving paused".into(),
+                self.issue
+                    .clone()
+                    .or_else(|| (!s.error.is_empty()).then(|| s.error.clone())),
+            ),
+            (Run::Stopping | Run::Permission, _) => (status.into(), None),
+            (_, Some(_)) if g.is_some() => ("Loading photos".into(), None),
+            (_, Some(_)) if visible && matches!(s.phase, Phase::Importing | Phase::Connecting) => {
+                (status.into(), None)
+            }
+            (_, Some(name)) => (
+                name,
+                Some(
+                    "Start PC AUTO SAVE from the camera’s playback menu to select photos here."
+                        .into(),
+                ),
+            ),
+            (_, None) if !self.stock.is_empty() => (
+                "Select a camera".into(),
+                Some("Choose a PC AUTO SAVE camera to browse its photos.".into()),
+            ),
+            (_, None) => (
+                "No camera photos".into(),
+                Some("Set up PC AUTO SAVE on the camera to browse its photos.".into()),
+            ),
+        };
         ConnectionScreen {
             activity: selected.map(|c| c.activity.clone()).unwrap_or_default(),
             cameras,
@@ -644,11 +711,10 @@ impl Connection {
             delivery,
             stock_camera: camera.clone().filter(|_| !showing_paired),
             headline: match status {
+                "Idle" if self.issue.is_none() && s.error.is_empty() => "Paused",
+                "Stopping" => "Pausing",
                 "Listening" if !showing_paired && !self.stock.is_empty() => {
                     "Ready for playback import"
-                }
-                "Idle" if self.paired.is_none() && self.status.phase == Phase::Complete => {
-                    "Last transfer"
                 }
                 _ => status,
             }
@@ -676,13 +742,9 @@ impl Connection {
                 .or_else(|| (!s.error.is_empty()).then(|| s.error.clone())),
             tracking: self.location,
             progress: if active && visible { s.fraction } else { 0. },
-            choose: s.choose,
-            can_choose: self.run == Run::Running
-                && !self.stock.is_empty()
-                && matches!(
-                    s.phase,
-                    Phase::Listening | Phase::Registered | Phase::Complete
-                ),
+            reviewing: g.is_some(),
+            review_title,
+            review_detail,
             gallery: g
                 .map(|g| {
                     g.items
@@ -727,7 +789,7 @@ mod tests {
             Connect::Launch(Launch {
                 paired: Some("key-id".into()),
                 camera: Some("X70".into()),
-                resume: true,
+                resume: Some(true),
             }),
             &service,
         );
@@ -758,7 +820,7 @@ mod tests {
                 Connect::Launch(Launch {
                     camera: None,
                     paired: paired.clone(),
-                    resume: true,
+                    resume: Some(true),
                 }),
                 &service,
             );
@@ -794,7 +856,7 @@ mod tests {
             Connect::Launch(Launch {
                 paired: None,
                 camera: None,
-                resume: true,
+                resume: Some(true),
             }),
             &service,
         );
@@ -829,5 +891,40 @@ mod tests {
         assert!(matches!(&tasks[..], [Device::Remember(names)] if names == &["A"]));
         assert_eq!(service.registrations.known(), ["A"]);
         assert_eq!(c.camera().as_deref(), Some("A"));
+    }
+
+    #[test]
+    fn default_listening_survives_a_pairing_detour_without_overriding_pause() {
+        for end_first in [true, false] {
+            let service = Transfers::default();
+            let mut c = Connection::default();
+            let (_, access) = c.update(
+                Connect::Launch(Launch {
+                    camera: None,
+                    paired: None,
+                    resume: None,
+                }),
+                &service,
+            );
+            c.grant(access.unwrap().attempt, true);
+            service.observe(crate::Event::Listen);
+            c.update(Connect::Refresh, &service);
+            assert_eq!(c.view(&service, None).primary, "Pause");
+            assert!(matches!(
+                &c.update(Connect::Pair, &service).0[..],
+                [Device::Stop]
+            ));
+            let (first, second) = if end_first {
+                (Connect::Ended, Connect::CancelPairing)
+            } else {
+                (Connect::CancelPairing, Connect::Ended)
+            };
+            assert!(c.update(first, &service).1.is_none());
+            assert!(c.update(second, &service).1.is_some());
+            c.update(Connect::Stop, &service);
+            assert_eq!(c.view(&service, None).primary, "Resume");
+            c.update(Connect::Pair, &service);
+            assert!(c.update(Connect::CancelPairing, &service).1.is_none());
+        }
     }
 }

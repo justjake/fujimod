@@ -37,7 +37,6 @@ pub(crate) struct View {
     pub(crate) total: u32,
     pub(crate) fraction: f64,
     pub(crate) error: String,
-    pub(crate) choose: bool,
     pub(crate) gallery: Option<browse::Gallery>,
 }
 
@@ -80,10 +79,7 @@ impl View {
                 model.phase = Phase::Registered;
             }
             Event::Connecting(camera) => {
-                *model = View {
-                    choose: model.choose,
-                    ..Default::default()
-                };
+                *model = View::default();
                 model.camera = camera;
                 model.phase = Phase::Connecting;
             }
@@ -105,7 +101,6 @@ impl View {
             }
             Event::Finished(p) => {
                 model.gallery = None;
-                model.choose = false;
                 model.phase = Phase::Complete;
                 model.saved = p.saved;
                 model.total = p.total;
@@ -113,7 +108,6 @@ impl View {
             }
             Event::Failed(error) => {
                 model.gallery = None;
-                model.choose = false;
                 model.phase = Phase::Failed;
                 model.error = error;
             }
@@ -138,8 +132,15 @@ pub struct Transfers {
     pub journal: Mutex<()>,
     pub archive: Mutex<Archive>,
     status: Mutex<View>,
+    review: Mutex<Option<String>>,
 }
 impl Transfers {
+    pub(crate) fn review(&self, camera: Option<String>) {
+        *self.review.lock().unwrap() = camera;
+    }
+    pub(crate) fn reviewing(&self, camera: &str) -> bool {
+        self.review.lock().unwrap().as_deref() == Some(camera)
+    }
     pub(crate) fn monitor(&self) -> std::sync::MutexGuard<'_, crate::delivery::Monitors> {
         self.monitor.lock().unwrap()
     }
