@@ -145,7 +145,7 @@ impl Connect {
     fn diagnostic_name(&self) -> Option<&'static str> {
         Some(match self {
             Self::Launch(_) => "Connect.launch",
-            Self::RestoreCameras(_) | Self::LinkPlayback { .. } | Self::RenameCamera { .. } => {
+            Self::RestoreCameras(_) | Self::RenameCamera { .. } => {
                 return None;
             }
             Self::InspectCamera(_) => "Connect.inspectCamera",

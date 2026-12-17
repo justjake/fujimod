@@ -60,8 +60,10 @@ import XCTest
     edit.tap()
     let field = app.alerts.textFields.firstMatch
     XCTAssertTrue(field.waitForExistence(timeout: 4))
+    let intro = app.buttons["Continue"]
+    if intro.exists { intro.tap() }
     capture("Rename")
-    field.tap()
+    field.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
     field.typeText(XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue
                    + XCUIKeyboardKey.delete.rawValue + "Pocket")
     app.alerts.buttons["Save"].tap()
@@ -90,24 +92,13 @@ import XCTest
     XCTAssertFalse(picker.exists)
     capture("OneCamera")
     app.swipeUp()
-    let separate = app.buttons["Separate Cameras"]
-    XCTAssertTrue(separate.waitForExistence(timeout: 4))
+    XCTAssertTrue(app.buttons["Check Camera Connection"].waitForExistence(timeout: 4))
+    XCTAssertFalse(app.buttons["Separate Cameras"].exists)
     capture("OneCameraPlayback")
-    separate.tap()
-    XCTAssertTrue(picker.waitForExistence(timeout: 4))
     app.terminate()
     app.launch()
-    XCTAssertTrue(picker.waitForExistence(timeout: 10))
-    picker.tap()
-    let playback = app.buttons["FUJIFILM-X70-AB12"].firstMatch
-    XCTAssertTrue(playback.waitForExistence(timeout: 4))
-    capture("SeparateCameras")
-    playback.tap()
-    let link = app.buttons["Link to X70"]
-    XCTAssertTrue(link.waitForExistence(timeout: 4))
-    if !link.isHittable { app.swipeUp() }
-    link.tap()
-    XCTAssertTrue(picker.waitForNonExistence(timeout: 4))
+    XCTAssertTrue(app.staticTexts["X70"].waitForExistence(timeout: 10))
+    XCTAssertFalse(picker.exists)
     app.tabBars.buttons["Review"].firstMatch.tap()
     XCTAssertTrue(app.staticTexts["Receiving paused"].waitForExistence(timeout: 4))
     XCTAssertFalse(picker.exists)

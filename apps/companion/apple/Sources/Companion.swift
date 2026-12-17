@@ -249,14 +249,7 @@ private struct CameraHome: View {
     Section {
       PCImportPanel(destination: session.destination, camera: playback)
       TransferDetails(camera: playback)
-      if let playback {
-        if let paired = v.cameras.first(where: { $0.sync != nil }) {
-          Button(sync == nil ? "Link to " + paired.name : "Separate Cameras") {
-            session.linkPlayback(sync: paired.id, playback: playback.id, linked: sync == nil)
-          }.disabled(!v.canReconfigure)
-        }
-        forget(playback, in: v)
-      }
+      if let playback { forget(playback, in: v) }
     } header: {
       Text("PC Auto Save").font(.headline).foregroundStyle(.primary).textCase(nil)
     } footer: {

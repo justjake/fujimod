@@ -24,10 +24,7 @@ pub enum Connect {
     Launch(Launch),
     Start,
     Stop,
-    DecideRegistration {
-        id: u64,
-        allow: bool,
-    },
+    DecideRegistration { id: u64, allow: bool },
     Pair,
     ShowCode,
     SavePairing,
@@ -49,15 +46,7 @@ pub enum Connect {
     Expired(u64),
     RestoreCameras(Vec<String>),
     InspectCamera(String),
-    RenameCamera {
-        id: String,
-        name: String,
-    },
-    LinkPlayback {
-        sync: String,
-        playback: String,
-        linked: bool,
-    },
+    RenameCamera { id: String, name: String },
     RestorePeer(String),
     EditAddress(String),
     RestoreAddress(String),
@@ -208,7 +197,6 @@ pub struct Connection {
     paired: Option<String>,
     stock: Vec<String>,
     sync_model: Option<String>,
-    playback_link: Option<(String, bool)>,
     inspected: Option<String>,
     nicknames: std::collections::BTreeMap<String, String>,
     receiving_stock: bool,
@@ -268,9 +256,6 @@ impl Connection {
     // presentation. Neither authorization nor deduplication uses this hint.
     fn linked_playback(&self) -> Option<&String> {
         self.paired.as_ref()?;
-        if let Some((name, linked)) = &self.playback_link {
-            return self.stock.iter().find(|n| *linked && *n == name);
-        }
         let model = self.sync_model.as_deref().unwrap_or("X70");
         let mut candidates = self.stock.iter().filter(|name| {
             name.strip_prefix("FUJIFILM-")
@@ -363,14 +348,6 @@ impl Connection {
                     tasks.push(self.geo.select(crate::geolocation::GeoMode::Off, service));
                 }
                 self.inspected = Some(id);
-            }
-            LinkPlayback {
-                sync,
-                playback,
-                linked,
-            } if self.paired.as_ref() == Some(&sync) && self.stock.contains(&playback) => {
-                self.playback_link = Some((playback, linked));
-                self.inspected = Some(sync);
             }
             RestoreCameras(names) if !self.launched => {
                 for name in names {
@@ -524,13 +501,6 @@ impl Connection {
                         tasks.push(Device::Forget);
                     } else {
                         self.stock.retain(|name| name != &id);
-                        if self
-                            .playback_link
-                            .as_ref()
-                            .is_some_and(|(name, _)| name == &id)
-                        {
-                            self.playback_link = None;
-                        }
                         service.registrations.restore(self.stock.clone());
                         if self.inspected.as_ref() == Some(&id) {
                             self.inspected = None;
@@ -547,7 +517,6 @@ impl Connection {
                 }
             }
             Forgotten => {
-                self.playback_link = None;
                 self.sync_model = None;
                 if let Some(id) = self.paired.take() {
                     service.monitor().forget(&id);
@@ -1036,7 +1005,7 @@ mod tests {
     }
 
     #[test]
-    fn ambiguous_names_stay_separate_and_manual_links_do_not_change_trust() {
+    fn ambiguous_names_stay_separate_and_do_not_change_trust() {
         let service = Transfers::default();
         let mut c = Connection::default();
         let names = vec![
@@ -1054,24 +1023,13 @@ mod tests {
             &service,
         );
         assert_eq!(c.view(&service, None).cameras.len(), 4);
-        for (linked, count) in [(true, 3), (false, 4), (true, 3)] {
-            c.update(
-                Connect::LinkPlayback {
-                    sync: "sync".into(),
-                    playback: "Studio".into(),
-                    linked,
-                },
-                &service,
-            );
-            assert_eq!(c.view(&service, None).cameras.len(), count);
-            assert_eq!(c.playback().as_deref(), linked.then_some("Studio"));
-            assert_eq!(service.registrations.known(), names);
-        }
+        assert_eq!(c.playback(), None);
+        assert_eq!(service.registrations.known(), names);
         c.update(Connect::InspectCamera(PLAYBACK.into()), &service);
         assert_eq!(c.playback().as_deref(), Some(PLAYBACK));
         assert!(!c.view(&service, None).showing_paired);
         c.update(Connect::Forget("Studio".into()), &service);
-        assert!(c.playback_link.is_none());
+        assert_eq!(c.view(&service, None).cameras.len(), 3);
         assert_eq!(c.paired.as_deref(), Some("sync"));
     }
 
