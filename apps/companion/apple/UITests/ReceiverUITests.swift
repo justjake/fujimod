@@ -141,6 +141,13 @@ import XCTest
                            "-camera", "FUJIFILM-X70-AB12"]
     let destination = app.textFields["Destination Name"]
     let address = app.textFields["Camera IP"]
+    func expectDefaults() {
+      XCTAssertTrue(destination.waitForExistence(timeout: 5))
+      XCTAssertEqual(destination.placeholderValue, "Studio-WiFi")
+      XCTAssertEqual(address.placeholderValue, "Automatic")
+      XCTAssertTrue((destination.value as? String ?? "").isEmpty)
+      XCTAssertTrue((address.value as? String ?? "").isEmpty)
+    }
     func expect(_ field: XCUIElement, _ text: String) {
       let match = NSPredicate(format: "value == %@", text)
       XCTAssertTrue(app.textFields.matching(match).firstMatch.waitForExistence(timeout: 5))
@@ -170,8 +177,7 @@ import XCTest
     app.buttons["Show QR Code"].tap()
     XCTAssertTrue(edit.waitForExistence(timeout: 4))
     app.buttons["Done"].firstMatch.tap()
-    expect(destination, "Studio-WiFi")
-    expect(address, "Automatic")
+    expectDefaults()
     capture("HotspotDestination")
     destination.tap()
     destination.typeText("Photo Desk")
@@ -196,8 +202,7 @@ import XCTest
     XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
     app.terminate()
     launch()
-    expect(destination, "Studio-WiFi")
-    expect(address, "Automatic")
+    expectDefaults()
   }
   #endif
 
