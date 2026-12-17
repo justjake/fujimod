@@ -214,6 +214,37 @@ impl Handoff {
     }
 }
 
+/// What a firmware without a card hand-off adds to its mask ROM starts: the same settings as a
+/// [`Handoff`], without the stage entry. Its SD card start runs the boot ROM.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RomSetup {
+    pub power_controller_registers: BTreeMap<String, u16>,
+    /// The body's flash-type strap, `0xff90e000` bit 0: 1 on a page-cache serial-NAND body.
+    /// The boot-source selection (bits 2:1) leaves it as the board wires it, so every ROM and SD
+    /// card start carries it; the stock setup takes its flash-controller path from it.
+    #[serde(default)]
+    pub flash_type_strap: u32,
+    #[serde(default)]
+    pub device: Vec<DeviceWindow>,
+    #[serde(default)]
+    pub window_options: Vec<WindowOptions>,
+}
+
+impl RomSetup {
+    pub fn for_firmware(firmware: &str) -> Option<Result<Self, String>> {
+        match firmware {
+            "xm5-130" => Some(
+                toml::from_str(include_str!(
+                    "../../../../catalog/firmware/xm5/1.30/xp5-boot/rom-setup.toml"
+                ))
+                .map_err(|error| format!("rom-setup.toml: {error}")),
+            ),
+            _ => None,
+        }
+    }
+}
+
 pub(crate) struct RomStart {
     pub entry: Entry,
     pub source_straps: u32,
@@ -293,13 +324,22 @@ impl RomStart {
     }
 
     /// Add the stock-setup windows and the power-controller reset registers `firmware` declares
-    /// for its ROM and SD card starts.
+    /// for its ROM and SD card starts, in its card hand-off or its ROM setup.
     pub fn with_setup_windows_of(mut self, firmware: &str) -> Result<Self, String> {
         if let Some(handoff) = Handoff::for_firmware(firmware) {
             let handoff = handoff?;
             self.setup_windows = handoff.device;
             self.setup_window_options = handoff.window_options;
             self.reset_registers = Some(handoff.power_controller_registers);
+        } else if let Some(setup) = RomSetup::for_firmware(firmware) {
+            let setup = setup?;
+            if setup.flash_type_strap > 1 {
+                return Err("rom-setup.toml: flash_type_strap is one bit".into());
+            }
+            self.source_straps |= setup.flash_type_strap;
+            self.setup_windows = setup.device;
+            self.setup_window_options = setup.window_options;
+            self.reset_registers = Some(setup.power_controller_registers);
         }
         Ok(self)
     }
@@ -442,6 +482,53 @@ mod tests {
         extents.sort_unstable();
         assert!(extents.windows(2).all(|pair| pair[0].1 <= pair[1].0));
         assert!(Handoff::for_firmware("nonexistent-firmware").is_none());
+    }
+
+    #[test]
+    fn the_x_m5_rom_starts_take_its_wake_cause_and_its_sd_card_start_runs_the_rom() {
+        let setup = RomSetup::for_firmware("xm5-130").unwrap().unwrap();
+        assert_eq!(setup.power_controller_registers["0"], 0x8202);
+        assert_eq!(setup.power_controller_registers["10"], 2);
+        let rom = start(true, vec![])
+            .unwrap()
+            .with_setup_windows_of("xm5-130")
+            .unwrap();
+        assert_eq!(rom.reset_registers.as_ref().unwrap()["10"], 2);
+        assert!(rom.setup_windows.is_empty());
+        assert_eq!(
+            super::super::boot_rom_use("xm5-130", fujimod_catalog_configuration::RunStart::SdCard),
+            crate::BootRomUse::Required
+        );
+        assert!(RomSetup::for_firmware("xt5-431").is_none());
+    }
+
+    #[test]
+    fn the_x_m5_rom_starts_keep_its_serial_nand_strap() {
+        // Both starts keep the bit the X-M5's setup hand-off declares; the X-E5 (serial NOR) has
+        // it clear.
+        let sd = start(true, vec![])
+            .unwrap()
+            .with_setup_windows_of("xm5-130")
+            .unwrap();
+        assert_eq!(sd.source_straps, STRAPS_SD | 1);
+        assert_eq!(sd.reset_registers.as_ref().unwrap()["10"], 2);
+        let flash = start(false, vec![])
+            .unwrap()
+            .with_setup_windows_of("xm5-130")
+            .unwrap();
+        assert_eq!(flash.source_straps, STRAPS_DIRECT_FLASH | 1);
+        assert_eq!(
+            SetupHandoff::for_firmware("xm5-130")
+                .unwrap()
+                .unwrap()
+                .source_straps,
+            1
+        );
+        let x_e5 = start(true, vec![])
+            .unwrap()
+            .with_setup_windows_of("xe5-112")
+            .unwrap();
+        assert_eq!(x_e5.source_straps, STRAPS_SD);
     }
 
     #[test]
