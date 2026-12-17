@@ -149,8 +149,6 @@ pub struct ImageRow {
     rating: u8,
     camera_rating: Option<u8>,
     exposure: Vec<String>,
-    flagged: bool,
-    rejected: bool,
 }
 #[derive(Serialize, Facet)]
 pub struct ImportRow {
@@ -232,6 +230,9 @@ pub struct ConnectionScreen {
     pub review_detail: Option<String>,
     pub(crate) gallery: Vec<ImageRow>,
     gallery_loading: bool,
+    scanning: Option<u32>,
+    gallery_count: u32,
+    import_count: u32,
     gallery_page: u32,
     gallery_pages: u32,
     pub(crate) selected: u32,
@@ -1153,6 +1154,9 @@ impl Connection {
             pending_offer,
             review_title,
             review_detail,
+            scanning: g.and_then(|g| g.scanning),
+            gallery_count: g.map_or(0, |g| g.count),
+            import_count: g.map_or(0, |g| g.import_count()),
             gallery_loading: g.is_some_and(|g| g.loading),
             gallery_page: g.map_or(0, |g| g.page + 1),
             gallery_pages: g.map_or(0, |g| g.pages),
@@ -1207,8 +1211,6 @@ impl Connection {
                                         .collect()
                                 })
                                 .unwrap_or_default(),
-                            flagged: i.marks.flagged,
-                            rejected: i.marks.rejected,
                         })
                         .collect()
                 })

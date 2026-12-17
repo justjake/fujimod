@@ -195,9 +195,10 @@ impl GalleryAction {
     fn diagnostic_name(&self) -> &'static str {
         match self {
             Self::Toggle { .. } => "GalleryAction.toggle",
-            Self::Mark { .. } => "GalleryAction.mark",
+            Self::Rate { .. } => "GalleryAction.rate",
             Self::ClearSelection => "GalleryAction.clearSelection",
-            Self::Choose { .. } => "GalleryAction.choose",
+            Self::SelectAll { .. } => "GalleryAction.selectAll",
+            Self::DownloadOne { .. } => "GalleryAction.downloadOne",
             Self::Next => "GalleryAction.next",
             Self::Previous => "GalleryAction.previous",
             Self::Download | Self::ImportAll { .. } => "GalleryAction.download",
@@ -215,8 +216,6 @@ impl PhotoInput {
             Self::Tap(_) => "PhotoInput.tap",
             Self::Close => "PhotoInput.close",
             Self::Rate(_) => "PhotoInput.rate",
-            Self::Flag => "PhotoInput.flag",
-            Self::Reject => "PhotoInput.reject",
             Self::Protect => "PhotoInput.protect",
             Self::Download => "PhotoInput.download",
             Self::Pause => "PhotoInput.pause",
