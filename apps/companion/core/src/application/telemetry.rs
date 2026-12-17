@@ -180,7 +180,7 @@ impl Connect {
             Self::Expired(_) => "Connect.expired",
             Self::RestorePeer(_) => "Connect.restorePeer",
             Self::EditAddress(_) => "Connect.editAddress",
-            Self::RestoreAddress(_) | Self::Route(_) => return None,
+            Self::RestoreAddress(_) | Self::Route(_) | Self::ConfirmImports(_) => return None,
         })
     }
 }
@@ -191,7 +191,7 @@ impl GalleryAction {
             Self::Toggle { .. } => "GalleryAction.toggle",
             Self::Next => "GalleryAction.next",
             Self::Previous => "GalleryAction.previous",
-            Self::Download => "GalleryAction.download",
+            Self::Download | Self::ImportAll { .. } => "GalleryAction.download",
             Self::Done => "GalleryAction.done",
         }
     }

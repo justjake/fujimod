@@ -57,6 +57,7 @@ pub enum Connect {
     EditAddress(String),
     RestoreAddress(String),
     Route(bool),
+    ConfirmImports(bool),
 }
 #[derive(Clone, Debug, Serialize, Deserialize, Facet)]
 pub struct Receive {
@@ -188,6 +189,7 @@ pub struct ConnectionScreen {
     pub(crate) issue: Option<String>,
     pub(crate) geo: crate::geolocation::GeoScreen,
     pub(crate) reviewing: bool,
+    pending_offer: Option<u64>,
     pub review_title: String,
     pub review_detail: Option<String>,
     pub(crate) gallery: Vec<ImageRow>,
@@ -348,6 +350,9 @@ impl Connection {
         let mut tasks = vec![];
         self.signals.clear();
         match event {
+            ConfirmImports(confirm) => service
+                .confirm_imports
+                .store(confirm, std::sync::atomic::Ordering::Release),
             Route(wifi) => {
                 for activity in self.activities.values_mut() {
                     activity.route(wifi);
@@ -719,6 +724,9 @@ impl Connection {
             ("Resume", Connect::Start)
         };
         let playback = self.playback();
+        let pending_offer = s
+            .offer
+            .filter(|_| self.run == Run::Running && playback.as_ref() == Some(&s.camera));
         let g = s
             .gallery
             .as_ref()
@@ -859,7 +867,9 @@ impl Connection {
                     .or_else(|| (!s.error.is_empty()).then(|| s.error.clone())),
             ),
             (Run::Stopping | Run::Permission, _) => (status.into(), None),
-            (_, Some(_)) if g.is_some() => ("Loading photos".into(), None),
+            (_, Some(_)) if pending_offer.is_some() || g.is_some() => {
+                ("Loading photos".into(), None)
+            }
             (_, Some(_)) if visible && matches!(s.phase, Phase::Importing | Phase::Connecting) => {
                 (status.into(), None)
             }
@@ -895,13 +905,17 @@ impl Connection {
             delivery,
             stock_camera: playback,
             can_reconfigure: self.can_reconfigure(),
-            headline: match status {
-                "Idle" if self.issue.is_none() && s.error.is_empty() => "Paused",
-                "Stopping" => "Pausing",
-                "Listening" if !showing_paired && !self.stock.is_empty() => {
-                    "Ready for playback import"
+            headline: if pending_offer.is_some() {
+                "Connected"
+            } else {
+                match status {
+                    "Idle" if self.issue.is_none() && s.error.is_empty() => "Paused",
+                    "Stopping" => "Pausing",
+                    "Listening" if !showing_paired && !self.stock.is_empty() => {
+                        "Ready for playback import"
+                    }
+                    _ => status,
                 }
-                _ => status,
             }
             .into(),
             setup,
@@ -932,7 +946,8 @@ impl Connection {
                 }),
             geo: self.geo.view(),
             progress: if active && visible { s.fraction } else { 0. },
-            reviewing: g.is_some(),
+            reviewing: pending_offer.is_some() || g.is_some(),
+            pending_offer,
             review_title,
             review_detail,
             gallery: g

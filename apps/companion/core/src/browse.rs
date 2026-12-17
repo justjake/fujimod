@@ -1,5 +1,5 @@
 //! Optional selection inside one camera-initiated PC AUTO SAVE offer.
-//! Handles live only until finish or abort. Automatic reception is unchanged.
+//! One session owns its handles from the initial offer through selection and transfer.
 use crate::{
     Event as AppEvent, Phase, Shell, View,
     stage::{self, Inbox},
@@ -30,6 +30,7 @@ pub enum GalleryAction {
     Previous,
     Download,
     Done,
+    ImportAll { offer: u64 },
 }
 
 #[derive(Clone, Serialize)]
@@ -53,6 +54,7 @@ pub(super) struct Gallery {
 }
 
 pub(super) enum Event {
+    Offered(u64),
     Open(u32),
     Add(Item),
     Ready,
@@ -60,6 +62,10 @@ pub(super) enum Event {
 }
 pub(super) fn update(view: &mut View, event: Event) {
     match event {
+        Event::Offered(id) => {
+            view.phase = Phase::Browsing;
+            view.offer = Some(id);
+        }
         Event::Open(count) => {
             view.phase = Phase::Browsing;
             view.gallery = Some(Gallery {
@@ -196,11 +202,56 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
                 last_input = Instant::now();
                 dispatch(shell, Event::Input(action));
             }
-            Err(mpsc::RecvTimeoutError::Timeout)
-                if last_input.elapsed() < Duration::from_secs(120) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) if last_input.elapsed() < CHOICE_TIMEOUT => {}
             _ => return Err(Error::Timeout("Camera selection expired".into())),
         }
     }
+}
+
+const CHOICE_TIMEOUT: Duration = Duration::from_secs(120);
+const CHECK_CAMERA: Duration = Duration::from_secs(5);
+
+// Opening Review after the handshake must still work. No original or full
+// catalog scan is requested until a choice is made for this particular offer.
+async fn choose_all<S: AsyncRead + AsyncWrite + Unpin>(
+    session: &mut Connection<S>,
+    camera: &str,
+    shell: &Shell<'_>,
+    actions: &Actions,
+) -> Result<bool> {
+    if shell.core.reviewing(camera) {
+        return Ok(false);
+    }
+    if !shell
+        .core
+        .confirm_imports
+        .load(std::sync::atomic::Ordering::Acquire)
+    {
+        return Ok(true);
+    }
+    let offer = shell.core.next_offer();
+    dispatch(shell, Event::Offered(offer));
+    let start = Instant::now();
+    let mut checked = start;
+    while start.elapsed() < CHOICE_TIMEOUT {
+        if shell.stopped() {
+            return Err(Error::Canceled);
+        }
+        if shell.core.reviewing(camera) {
+            return Ok(false);
+        }
+        if checked.elapsed() >= CHECK_CAMERA {
+            // Detect a canceled camera session even when the phone is idle.
+            wifi::events(session).await?;
+            checked = Instant::now();
+        }
+        match actions.recv_timeout(Duration::from_millis(100)) {
+            Ok(Action::ImportAll { offer: id }) if id == offer => return Ok(true),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(Error::Canceled),
+            _ => {}
+        }
+    }
+    Err(Error::Timeout("Camera selection expired".into()))
 }
 
 async fn transfer<S: AsyncRead + AsyncWrite + Unpin>(
@@ -211,6 +262,13 @@ async fn transfer<S: AsyncRead + AsyncWrite + Unpin>(
     actions: &Actions,
     p: &mut Progress,
 ) -> Result<()> {
+    if p.offered > 0 && choose_all(session, camera, shell, actions).await? {
+        return wifi::import::receive_unsaved(session, camera, inbox, p, |progress| {
+            shell.stock_progress(progress);
+            !shell.stopped()
+        })
+        .await;
+    }
     let selected = select(session, camera, inbox, shell, actions, p.offered).await?;
     p.total = selected.len() as u32;
     wifi::progress(session, 0, p.total).await?;
