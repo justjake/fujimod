@@ -347,11 +347,20 @@ fn x70_companion_review_peer() {
     let (mut camera, _) = hosted(Some(&browse), PTP_PORT, EVENT_PORT, VIDEO_PORT);
     eprintln!("Waiting for Companion Review");
     let mut confirmed = 0;
+    let mut restarted = false;
     for _ in 0..600 {
         camera.run_for(0.1).unwrap();
         let state = phone(&camera);
         let connections = state["tcp"].as_array().unwrap();
         assert_eq!(state["bridge_failed"], false);
+        // Closing the PTP session powers down the stock access point.
+        // Start a fresh camera session with the same SD card for relaunch.
+        if confirmed == 1 && !restarted && state["phase"] == "Idle" {
+            drop(camera);
+            (camera, _) = hosted(Some(&browse), PTP_PORT, EVENT_PORT, VIDEO_PORT);
+            restarted = true;
+            continue;
+        }
         if connections.is_empty() {
             std::thread::sleep(Duration::from_millis(75));
             continue;
@@ -359,7 +368,8 @@ fn x70_companion_review_peer() {
         // The first connection is discovery. Approve subsequent requests
         // after the client opens its PTP session.
         let last = connections.last().unwrap();
-        if connections.len() > confirmed + 1
+        if connections.len() >= 2
+            && confirmed == usize::from(restarted)
             && last["received"]["bytes"].as_u64().unwrap_or(0) >= 80
         {
             camera.run_for(1.0).unwrap();
