@@ -22,8 +22,14 @@ export interface PatchFirmware {
   bytes: number;
   release_date: string;
   download_url: string;
-  patch_sha256: string;
-  patch_bytes: number;
+  /** Omitted for patchless entries, such as `xpp-sd-boot-v2` SD boot bodies. */
+  patch_sha256?: string;
+  /** Omitted for patchless entries, such as `xpp-sd-boot-v2` SD boot bodies. */
+  patch_bytes?: number;
+  /** The body's image format; `xpp-sd-boot-v2` entries are patchless. */
+  image_mode?: string;
+  /** The OTA release manifest of an `xpp-sd-boot-v2` body, published next to the index. */
+  release_manifest?: string;
   boot_instructions: string[];
   /** The body's stock update file name, required for installable downloads. */
   update_filename?: string;
@@ -130,17 +136,33 @@ export function validateIndex(value: unknown): PatchIndex {
     throw new Error('The release notes entry is invalid.');
   const seen = new Set();
   const seenIds = new Set<string>();
+  const patched = new Set<string>();
   const firmwares: PatchFirmware[] = [];
   for (const entry of index.firmwares) {
     if (!entry || typeof entry !== 'object')
       throw new Error('A supported firmware entry is invalid.');
+    const patchless = entry.image_mode === 'xpp-sd-boot-v2';
     const filename = index.patches[entry.sha256];
+    const patchBytes = entry.patch_bytes;
+    const validPatch = patchless
+      ? filename === undefined &&
+        entry.patch_sha256 === undefined &&
+        patchBytes === undefined &&
+        typeof entry.release_manifest === 'string' &&
+        releaseFilename.test(entry.release_manifest)
+      : filename !== undefined &&
+        /^[a-zA-Z0-9][a-zA-Z0-9_.-]*\.fmpatch$/.test(filename) &&
+        typeof entry.patch_sha256 === 'string' &&
+        hash.test(entry.patch_sha256) &&
+        typeof patchBytes === 'number' &&
+        Number.isSafeInteger(patchBytes) &&
+        patchBytes > 0 &&
+        patchBytes <= 64 * 1024 * 1024;
     if (
       !hash.test(entry.sha256) ||
       seen.has(entry.sha256) ||
       !calendarDate(entry.release_date) ||
-      !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*\.fmpatch$/.test(filename) ||
-      !hash.test(entry.patch_sha256) ||
+      !validPatch ||
       !Number.isSafeInteger(entry.bytes) ||
       entry.bytes <= 0 ||
       !Array.isArray(entry.boot_instructions) ||
@@ -151,9 +173,6 @@ export function validateIndex(value: unknown): PatchIndex {
       ) ||
       !Array.isArray(entry.mods) ||
       !entry.mods.every((name) => typeof name === 'string' && name.length > 0) ||
-      !Number.isSafeInteger(entry.patch_bytes) ||
-      entry.patch_bytes <= 0 ||
-      entry.patch_bytes > 64 * 1024 * 1024 ||
       ![entry.id, entry.model, entry.version].every((v) => typeof v === 'string' && v.length) ||
       new URL(entry.download_url).protocol !== 'https:'
     )
@@ -185,10 +204,12 @@ export function validateIndex(value: unknown): PatchIndex {
     });
     seen.add(entry.sha256);
     seenIds.add(entry.id);
+    if (!patchless) patched.add(entry.sha256);
   }
   if (
-    Object.keys(index.patches).length !== seen.size ||
-    new Set(Object.values(index.patches)).size !== seen.size
+    Object.keys(index.patches).length !== patched.size ||
+    new Set(Object.values(index.patches)).size !== patched.size ||
+    !Object.keys(index.patches).every((sha) => patched.has(sha))
   )
     throw new Error('The release patch map is inconsistent.');
   return {
@@ -207,6 +228,8 @@ export async function verifyPatch<S extends OutputSet = 'boot'>(
   data: Uint8Array,
   expected: S = 'boot' as S,
 ): Promise<PatchMetadata<SetOutputs[S]>> {
+  if (typeof entry.patch_sha256 !== 'string' || typeof entry.patch_bytes !== 'number')
+    throw new Error('This firmware entry has no downloadable patch.');
   if (data.length !== entry.patch_bytes || (await sha256(data)) !== entry.patch_sha256)
     throw new Error('The downloaded patch failed its integrity check.');
   const inspected = inspectPatch(data);
