@@ -72,6 +72,12 @@ enum Trial {
     Saved,
     Direct,
     Gallery,
+    BeforeAcceptance,
+}
+impl Trial {
+    fn probes_remote(self) -> bool {
+        matches!(self, Self::Direct | Self::Gallery | Self::BeforeAcceptance)
+    }
 }
 
 /// Imports every photo the camera offers, connecting once the bridge listens,
@@ -98,16 +104,31 @@ fn import(
     let watcher = stream.try_clone().unwrap();
     let photos = futures_lite::future::block_on(async {
         let (mut session, camera) = connect(AssertAsync::new(stream), &client).await?;
-        if matches!(trial, Trial::Direct | Trial::Gallery) {
+        if trial.probes_remote() {
             use fujimod_fuji_wireless::{
                 begin_import, download, events, finish, gallery::Profile, object_info, progress,
                 remote,
             };
-            let offered = begin_import(&mut session).await?;
-            assert_eq!(offered, 1);
+            if trial == Trial::BeforeAcceptance {
+                let mut offered = false;
+                for _ in 0..100 {
+                    let changes = events(&mut session).await?;
+                    if changes.contains(&(fujimod_fuji_wireless::CAMERA_STATE, 3)) {
+                        offered = true;
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                assert!(offered);
+            } else {
+                assert_eq!(begin_import(&mut session).await?, 1);
+            }
+            watcher
+                .set_read_timeout(Some(Duration::from_secs(12)))
+                .unwrap();
             let first = session.next_transaction();
-            eprintln!("{trial:?}: import accepted, requesting remote");
-            let result = if trial == Trial::Direct {
+            eprintln!("{trial:?}: requesting remote");
+            let result = if trial != Trial::Gallery {
                 remote::start_legacy(&mut session).await
             } else {
                 remote::start(&mut session, Profile::LegacyRemote).await
@@ -118,7 +139,7 @@ fn import(
             );
             match result {
                 Ok(capture) => remote::stop(&mut session, &capture).await?,
-                Err(error) => eprintln!("{trial:?}: {error}"),
+                Err(error) => return Err(error),
             }
             eprintln!("{trial:?}: events: {:x?}", events(&mut session).await?);
             let info = object_info(&mut session, 1).await?;
@@ -173,6 +194,11 @@ fn x70_remote_from_auto_save_direct() {
 #[test]
 fn x70_remote_from_auto_save_gallery() {
     run_import("x70", "1.10", "x70-110", Trial::Gallery);
+}
+
+#[test]
+fn x70_remote_from_auto_save_before_acceptance() {
+    run_import("x70", "1.10", "x70-110", Trial::BeforeAcceptance);
 }
 
 /// Keep the virtual network exchange with the test SD card for diagnosing a
@@ -372,7 +398,7 @@ fn run_import(body: &str, version: &str, firmware: &str, trial: Trial) {
     std::thread::spawn(move || sender.send(import(port, trial, expected_name)));
     let mut last = None;
     let photos = loop {
-        if matches!(trial, Trial::Direct | Trial::Gallery) {
+        if trial.probes_remote() {
             let word =
                 |a| u32::from_le_bytes(camera.read_memory(a, 4).unwrap().try_into().unwrap());
             let state = [
@@ -382,10 +408,13 @@ fn run_import(body: &str, version: &str, firmware: &str, trial: Trial) {
                 word(0x1904f60) & 0xffff,
                 word(0x19047d8) >> 16,
                 word(0x19390cc) & 0xffff,
+                word(0x19037a4) & 0xffff,
+                word(0x19037a8),
+                word(0x19037b4),
             ];
             if last != Some(state) {
                 eprintln!(
-                    "{trial:?}: operation, lifecycle, handlers, camera, client, network step = {state:x?}, associated={}",
+                    "{trial:?}: operation, lifecycle, handlers, camera, client, network step, operation code, transaction, parameter = {state:x?}, associated={}",
                     network(camera)["associated"]
                 );
                 last = Some(state);
