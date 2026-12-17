@@ -29,7 +29,7 @@ fields, extra text and embedded NULs. The payload is a PTP string: count 72,
 71 UTF-16LE characters, and a terminating NUL (145 bytes). The resulting data
 container is 157 bytes, matching the transcript's `0x9d` length.
 
-The caller must establish the legacy geotagging mode separately and apply
+Callers of `write` must establish the legacy geotagging mode and apply
 transport deadlines. A successful write is a PTP acknowledgment, not proof that
 a future photograph contains GPS data. There is no inferred reset/cleanup
 operation or clear-location value. If a write is interrupted, use the session's
@@ -45,5 +45,17 @@ and verify command/data phases, refusal propagation and XApp rejection.
 
 [Earlier commented packets](https://github.com/hkr/fuji-cam-wifi-tool/blob/c597fc42151f0e4c726714e63dd13552b9fad3aa/lib/src/commands.cpp#L34-L65)
 mention geo mode 10 and DF31 negotiation. They do not establish a complete
-validated session lifecycle, so this module does not execute them. Neither
-cross-camera qualification nor a complete location-sync workflow is claimed.
+validated session lifecycle, so the following sequence remains experimental.
+
+## One-shot session
+
+After joining the camera Wi-Fi network, open a fresh Camera Remote connection
+with `Purpose::Geotag`, verify the intended peer, and call
+`CameraSession::send_location` once. Always call `close` afterward. The
+operation bounds access polling and I/O, checks the detected profile, refuses
+transfer offers and XApp, sets DF01 to 10, reads DF31 and accepts only a
+four-byte version 2 before echoing it. The callback can still decline the
+single D500 write. No location is sent during discovery or PC AUTO SAVE.
+This combines the recorded mode and version with the SDK access sequence.
+Check on hardware by reading GPS from a new original after disconnecting
+with camera GEOTAGGING enabled. An imported asset may have its own location.

@@ -1,4 +1,4 @@
-//! Opt-in legacy D500 writes; this module does not negotiate a camera mode.
+//! Opt-in legacy D500 writes and experimental Camera Remote negotiation.
 use crate::{Error, Result, gallery::Profile};
 use fujimod_ptp::{Session, Transport};
 
@@ -168,4 +168,29 @@ pub async fn write<T: Transport>(
         )
         .await?;
     Ok(())
+}
+
+/// Experimental Camera Remote sequence. The public transcript identifies
+/// client state 10 and GPS version 2. Never negotiate on a transfer offer.
+pub async fn send<T: Transport>(
+    session: &mut Session<T>,
+    access: crate::client::Access,
+    location: impl FnOnce() -> Option<LegacyLocation>,
+) -> Result<()> {
+    use crate::gallery::{get, negotiate, set};
+    const GPS_VERSION: u16 = 0xdf31;
+    let n = negotiate(session, access.polls, access.interval).await?;
+    if n.profile() == Profile::XApp || !matches!(n.camera_state, 2 | 6 | 11) {
+        return Err(Error::Protocol(
+            "expected legacy Camera Remote access".into(),
+        ));
+    }
+    set(session, crate::CLIENT_STATE, &10u16.to_le_bytes()).await?;
+    let version = get(session, GPS_VERSION).await?;
+    if version != 2u32.to_le_bytes() {
+        return Err(Error::Protocol("unsupported legacy GPS version".into()));
+    }
+    set(session, GPS_VERSION, &version).await?;
+    let fix = location().ok_or(Error::Canceled)?;
+    write(session, n.profile(), &fix).await
 }
