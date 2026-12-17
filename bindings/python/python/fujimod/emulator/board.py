@@ -11,7 +11,7 @@ from collections.abc import Buffer, Mapping, Sequence
 from dataclasses import dataclass
 from os import PathLike, fspath
 from pathlib import Path
-from typing import Literal, Protocol, Self, TypedDict, TypeGuard, cast
+from typing import Literal, Protocol, Self, TypedDict, TypeGuard, cast, get_args
 
 from fujimod._native import emulator as _native
 
@@ -19,7 +19,10 @@ from .. import perf as _perf
 from .definition import Definition, Xp4Definition
 from .processor import Processor
 
-BootStatus = Literal["rec", "running", "instruction-limit", "stopped"]
+BootStatus = Literal[
+    "rec", "running", "instruction-limit", "time-limit", "powered-off", "stopped"
+]
+_BOOT_STATUSES = frozenset(get_args(BootStatus))
 ExecutionPolicy = Literal["exact", "interactive"]
 
 
@@ -106,8 +109,8 @@ class BoardState(dict[str, object]):
 def _boot_report(value: object) -> BootReport:
     report = _json_object(value)
     status = report.get("status")
-    if status not in ("rec", "running", "instruction-limit", "stopped"):
-        raise RuntimeError("Native boot report has an unknown status")
+    if status not in _BOOT_STATUSES:
+        raise RuntimeError(f"Native boot report has an unknown status: {status!r}")
     failure = report.get("failure")
     if failure is not None and not isinstance(failure, str):
         raise RuntimeError("Native boot report failure must be text or None")
