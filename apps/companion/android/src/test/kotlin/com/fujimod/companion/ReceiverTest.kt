@@ -26,7 +26,7 @@ class ReceiverTest {
     private val noPhoto: (CaptureFile, PhotoPublication) -> Boolean = { _, _ -> error("Unexpected photo") }
 
     private fun CompanionCore.start(paired: Boolean): Receive {
-        val launch = if (paired) Launch(null, "camera", false) else Launch("X70", null, false)
+        val launch = if (paired) Launch(null, pairingIdentity(key), false) else Launch("X70", null, false)
         update(Event.Connection(Connect.Launch(launch)))
         if (!paired) update(Event.Connection(Connect.EditAddress("invalid")))
         val permission = update(Event.Connection(Connect.Start)).single()

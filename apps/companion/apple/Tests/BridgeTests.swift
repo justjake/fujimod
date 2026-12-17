@@ -66,7 +66,12 @@ import XCTest
     }
     XCTAssertEqual(workers, [Receive(address: "192.168.1.6", camera: "X70", paired: true)])
     XCTAssertEqual(try app.view().connection.camera, "paired")
+    XCTAssertEqual(try app.view().connection.cameras.map(\.id), ["paired", "X70"])
+    XCTAssertNil(try app.view().connection.stockCamera)
+    let switching = try app.update(.connection(.inspectCamera("X70")))
+    XCTAssertFalse(switching.contains { if case .device = $0.effect { true } else { false } })
     XCTAssertEqual(try app.view().connection.stockCamera, "X70")
+    XCTAssertEqual(try app.view().connection.primary, "Stop")
   }
 
   func testStopBeforePermission() throws {
