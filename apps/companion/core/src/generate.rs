@@ -8,6 +8,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let types = TypeRegistry::new()
         .register_app::<Companion>()?
         .register_type::<fujimod_companion::CaptureFile>()?
+        .register_type::<fujimod_companion::Sampling>()?
         .build()?;
     match std::env::args().nth(1).as_deref() {
         Some("swift") => types.swift(
