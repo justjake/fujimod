@@ -31,7 +31,8 @@ targetTemplates:
         OTHER_LDFLAGS: '$(inherited) -lfujimod_companion'
         CODE_SIGN_ENTITLEMENTS: $(ENTITLEMENT_FILE)
     preBuildScripts:
-      - name: Render camera illustrations
+      - &cameraArt
+        name: Render camera illustrations
         inputFiles:
           - '$(SRCROOT)/../../web/src/ui/camera-illustrations/X70.generated.svg'
           - '$(SRCROOT)/../../web/src/ui/camera-illustrations/X100T.generated.svg'
@@ -94,6 +95,7 @@ targets:
     platform: iOS
     deploymentTarget: '18.0'
     sources: [ActivityWidget, Shared]
+    preBuildScripts: [*cameraArt]
     info:
       path: build/WidgetInfo.plist
       properties:

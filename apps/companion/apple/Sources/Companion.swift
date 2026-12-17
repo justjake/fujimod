@@ -25,6 +25,12 @@ struct Root: View {
         }.tag(destination.tab)
       }
     }.reviewAccessory(session)
+      .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+        TransferStatus.shared.foreground()
+      }
+      .onOpenURL { url in
+        if url == DeliveryActivity.cameraURL { session.send(.navigate(.camera)) }
+      }
       .onChange(of: session.view.connection.paired) { _, paired in
         if !paired { TransferStatus.shared.reset() }
       }
@@ -122,16 +128,6 @@ private struct CameraHome: View {
       }
   }
 
-  private static let images: [String: UIImage] = {
-    var result = [String: UIImage]()
-    for name in ["X70", "X100T"] {
-      if let path = Bundle.main.path(forResource: name, ofType: "png") {
-        result[name] = UIImage(contentsOfFile: path)
-      }
-    }
-    return result
-  }()
-
   private func artwork(_ v: ConnectionScreen) -> String? {
     let model = (v.illustration ?? v.displayName).uppercased()
       .replacingOccurrences(of: ".PNG", with: "")
@@ -145,14 +141,7 @@ private struct CameraHome: View {
   @ViewBuilder private func controls(_ v: ConnectionScreen) -> some View {
     let failure = v.paired ? log.pairingFailure : nil
     Section {
-      VStack(spacing: 6) {
-        if let name = artwork(v),
-           let art = Self.images[name] {
-          Image(uiImage: art).renderingMode(.original).resizable().scaledToFit()
-            .frame(height: 112)
-            .shadow(color: .black.opacity(0.18), radius: 8, y: 5)
-            .padding(.bottom, 4).accessibilityHidden(true)
-        }
+      CameraHeading(model: artwork(v), width: 124) {
         Text(!v.paired && v.camera == nil && session.hasQR ? "X70" : (v.paired && v.displayName == "Fujimod" ? "X70" : v.displayName)).font(.title2.bold()).accessibilityAddTraits(.isHeader)
         if failure != nil {
           Label("Pairing Failed", systemImage: "exclamationmark.triangle.fill")
@@ -161,7 +150,8 @@ private struct CameraHome: View {
           Text(session.switching ? "Switching…" : (!v.paired ? pc.status(v.status) : v.status)).font(.subheadline).foregroundStyle(.secondary)
         }
       }
-      .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 4)
+      .padding(.vertical, 4)
+      .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
       .listRowBackground(Color.clear)
     }
     if session.hasQR {
