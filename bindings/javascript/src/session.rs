@@ -189,6 +189,7 @@ impl Session {
         limits: &FirmwareLimits,
         options: &TransferOptions,
         tool: Option<String>,
+        reclaim_local: bool,
     ) -> js_sys::Promise {
         let info = device.inner.clone();
         let proxy = device.proxy.clone();
@@ -215,17 +216,32 @@ impl Session {
                         return Err(error(failure));
                     }
                 };
-                if let Some(tool) = tool {
+                if let Some(tool) = tool.clone() {
                     connection.set_tool(tool);
                 }
                 if let Some(claim) = claim {
                     connection.observe_remote(claim);
                 }
-                Ok(Self::wrap(
-                    connection.begin_session(trace).await.map_err(error)?,
-                    limits,
-                )
-                .into())
+                let session = match connection.begin_session(trace.clone()).await {
+                    Err(usb::Error::SessionAlreadyOpen)
+                        if reclaim_local
+                            && matches!(&info, usb::connection::Device::Owned(owner) if !owner.status().sharing) =>
+                    {
+                        // A page reload can leave FF80 open on the camera. Reacquire
+                        // the exclusive interface before reclaiming. Never replay a
+                        // tool operation or retry an uncertain transfer.
+                        let mut fresh = usb::connection::Connection::open(&info, interface, options)
+                            .await
+                            .map_err(error)?;
+                        if let Some(tool) = tool {
+                            fresh.set_tool(tool);
+                        }
+                        fresh.reclaim_session().await.map_err(error)?;
+                        fresh.begin_session(trace).await.map_err(error)?
+                    }
+                    result => result.map_err(error)?,
+                };
+                Ok(Self::wrap(session, limits).into())
             }
             .await
             .map_err(|failure: JsValue| error::with_caller(failure, &caller))
@@ -241,7 +257,7 @@ impl Session {
         limits: &FirmwareLimits,
         options: &TransferOptions,
     ) -> js_sys::Promise {
-        Self::open_named(device, interface, limits, options, None)
+        Self::open_named(device, interface, limits, options, None, false)
     }
     #[wasm_bindgen(getter)]
     pub fn state(&self) -> SessionState {

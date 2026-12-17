@@ -89,6 +89,8 @@ impl Device {
         }
         Ok(crate::exporter::DeviceEvents::new(self.owner()?))
     }
+    /// An exclusive local owner can reclaim a stale FF80 session once, before
+    /// sharing starts. Session.open and remote acquisitions never reclaim.
     #[wasm_bindgen(js_name=acquireSession, unchecked_return_type="Promise<Session>")]
     pub fn acquire_session(
         &self,
@@ -97,7 +99,7 @@ impl Device {
         options: &TransferOptions,
         tool: Option<String>,
     ) -> js_sys::Promise {
-        session::Session::open_named(self, interface, limits, options, tool)
+        session::Session::open_named(self, interface, limits, options, tool, true)
     }
     #[wasm_bindgen(js_name=stopSharing)]
     pub fn stop_sharing(&self) -> Result<(), JsValue> {
