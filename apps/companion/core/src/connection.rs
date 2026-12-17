@@ -29,7 +29,7 @@ pub enum Connect {
     ShowCode,
     SavePairing,
     CancelPairing,
-    Forget,
+    Forget(String),
     Code(i32),
     Paired(String),
     Forgotten,
@@ -147,7 +147,7 @@ pub struct ConnectionScreen {
     pub showing_paired: bool,
     pub stock_camera: Option<String>,
     pc_section: Option<String>,
-    can_edit_address: bool,
+    can_reconfigure: bool,
     activity: crate::activity::ActivityScreen,
     pc_photo: Option<crate::delivery::PhotoTransfer>,
     signals: Vec<crate::delivery::Diagnostic>,
@@ -194,6 +194,7 @@ pub struct Connection {
     pub(crate) signals: Vec<crate::delivery::Diagnostic>,
     pairing: bool,
     restart_receiver: bool,
+    forget_after_stop: Option<String>,
     code: bool,
     pub(crate) geo: crate::geolocation::Geolocation,
     issue: Option<String>,
@@ -439,20 +440,35 @@ impl Connection {
                     return (tasks, auth);
                 }
             }
-            Forget if self.idle() => {
-                if self.geo.pushes() {
-                    tasks.push(self.geo.select(crate::geolocation::GeoMode::Off, service));
-                }
-                if let Some(id) = self.camera() {
+            Forget(id)
+                if self.can_reconfigure()
+                    && (self.paired.as_ref() == Some(&id) || self.stock.contains(&id)) =>
+            {
+                if self.run == Run::Running {
+                    self.forget_after_stop = Some(id);
+                    self.restart_receiver = true;
+                    self.run = Run::Stopping;
+                    tasks.push(Device::Stop);
+                } else {
+                    if self.camera().as_ref() == Some(&id) && self.geo.pushes() {
+                        tasks.push(self.geo.select(crate::geolocation::GeoMode::Off, service));
+                    }
                     if self.paired.as_ref() == Some(&id) {
                         tasks.push(Device::Forget);
                     } else {
                         self.stock.retain(|name| name != &id);
                         service.registrations.restore(self.stock.clone());
-                        self.inspected = None;
+                        if self.inspected.as_ref() == Some(&id) {
+                            self.inspected = None;
+                        }
                         service.monitor().forget(&id);
                         self.activities.remove(&id);
                         tasks.push(Device::Remember(self.stock.clone()));
+                        if std::mem::take(&mut self.restart_receiver) {
+                            let (more, auth) = self.update(Start, service);
+                            tasks.extend(more);
+                            return (tasks, auth);
+                        }
                     }
                 }
             }
@@ -460,13 +476,17 @@ impl Connection {
                 if let Some(id) = self.paired.take() {
                     service.monitor().forget(&id);
                     self.activities.remove(&id);
+                    if self.inspected.as_ref() == Some(&id) {
+                        self.inspected = None;
+                    }
                 }
-                self.inspected = None;
                 self.peer = None;
-                self.address.clear();
-                tasks.push(Device::RememberAddress(String::new()));
                 tasks.push(Device::RememberPeer(String::new()));
-                self.paired = None;
+                if std::mem::take(&mut self.restart_receiver) {
+                    let (more, auth) = self.update(Start, service);
+                    tasks.extend(more);
+                    return (tasks, auth);
+                }
                 tasks.push(Device::Resume(false))
             }
             Failure(s) => self.issue = Some(s),
@@ -505,6 +525,11 @@ impl Connection {
                 }
                 if matches!(event, Ended) {
                     self.run = Run::Idle;
+                    if let Some(id) = self.forget_after_stop.take() {
+                        let (more, auth) = self.update(Forget(id), service);
+                        tasks.extend(more);
+                        return (tasks, auth);
+                    }
                     if !self.pairing && std::mem::take(&mut self.restart_receiver) {
                         let (more, auth) = self.update(Start, service);
                         tasks.extend(more);
@@ -661,10 +686,10 @@ impl Connection {
             destructive: false,
             enabled: self.can_reconfigure(),
         });
-        if camera.is_some() {
+        if let Some(id) = &camera {
             setup.push(CameraControl {
                 title: "Forget Camera".into(),
-                event: Connect::Forget,
+                event: Connect::Forget(id.clone()),
                 destructive: true,
                 enabled: self.idle(),
             });
@@ -741,7 +766,7 @@ impl Connection {
             delivery,
             stock_camera: camera.clone().filter(|_| !showing_paired),
             pc_section,
-            can_edit_address: self.can_reconfigure(),
+            can_reconfigure: self.can_reconfigure(),
             headline: match status {
                 "Idle" if self.issue.is_none() && s.error.is_empty() => "Paused",
                 "Stopping" => "Pausing",
@@ -874,6 +899,31 @@ mod tests {
     }
 
     #[test]
+    fn forget_targets_only_the_confirmed_section_while_listening() {
+        let service = Transfers::default();
+        let mut c = Connection::default();
+        let (_, auth) = c.update(
+            Connect::Launch(Launch {
+                paired: Some("sync".into()),
+                camera: Some("A".into()),
+                resume: None,
+            }),
+            &service,
+        );
+        c.grant(auth.unwrap().attempt, true);
+        service.observe(crate::Event::Listen);
+        c.update(Connect::Refresh, &service);
+        assert!(matches!(
+            c.update(Connect::Forget("A".into()), &service).0.as_slice(),
+            [Device::Stop]
+        ));
+        let (tasks, auth) = c.update(Connect::Ended, &service);
+        assert!(auth.is_some());
+        assert!(matches!(tasks.as_slice(), [Device::Remember(names)] if names.is_empty()));
+        assert_eq!(c.camera().as_deref(), Some("sync"));
+    }
+
+    #[test]
     fn first_launch_and_paired_launch_register_without_restarting() {
         for paired in [None, Some("key".to_string())] {
             let service = Transfers::default();
@@ -947,9 +997,9 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(c.view(&service, None).delivery.current.unwrap().depth, 5);
-        assert!(c.update(Connect::Forget, &service).0.is_empty());
+        assert!(c.update(Connect::Forget("B".into()), &service).0.is_empty());
         c.update(Connect::Ended, &service);
-        let tasks = c.update(Connect::Forget, &service).0;
+        let tasks = c.update(Connect::Forget("B".into()), &service).0;
         assert!(matches!(&tasks[..], [Device::Remember(names)] if names == &["A"]));
         assert_eq!(service.registrations.known(), ["A"]);
         assert_eq!(c.camera().as_deref(), Some("A"));

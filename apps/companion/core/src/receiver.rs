@@ -248,6 +248,11 @@ impl Ports {
                 }
             };
             let name = request.camera_name.ok_or("Missing camera name")?;
+            {
+                let mut monitor = shell.core.monitor();
+                monitor.activate(&name);
+                monitor.contacted();
+            }
             if request.purpose == Purpose::Register {
                 // Persist only after the positive reply was written successfully.
                 if !cameras.contains(&name) {

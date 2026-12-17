@@ -21,7 +21,7 @@ struct PCImportPanel: View {
           .monospacedDigit().foregroundStyle(.tint)
       }
     }
-    .disabled(!v.canEditAddress)
+    .disabled(!v.canReconfigure)
     .alert("Camera IP", isPresented: $editing) {
       TextField(peer, text: $address)
         .keyboardType(.numbersAndPunctuation).autocorrectionDisabled()

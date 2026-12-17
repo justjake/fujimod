@@ -103,6 +103,7 @@ private struct CameraHome: View {
   #if DEBUG && targetEnvironment(simulator)
   @State private var reviewHistory = UserDefaults.standard.bool(forKey: "ShowHistory")
   #endif
+  @State private var forgetting: ReceiverCamera?
   @AppStorage("RemoteDiagnostics") private var remote = Diagnostics.configured
   @AppStorage("TraceDelivery") private var tracing = false
   @AppStorage("LastDelivery") private var lastDelivery = 0.0
@@ -111,6 +112,14 @@ private struct CameraHome: View {
     let v = session.view.connection
     List { controls(v) }
       .listSectionSpacing(16)
+      .confirmationDialog(
+        forgetting.map { "Forget " + $0.name + " in " + ($0.sync ? "Fujimod Sync" : "PC Auto Save") + "?" } ?? "",
+        isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
+        titleVisibility: .visible, presenting: forgetting
+      ) { camera in
+        Button("Forget", role: .destructive) { session.connect(.forget(camera.id)) }
+        Button("Cancel", role: .cancel) {}
+      }
       .scrollDismissesKeyboard(.immediately)
       .toolbar {
         if v.cameras.count > 1 {
@@ -144,10 +153,8 @@ private struct CameraHome: View {
   }()
 
   private func forget(_ camera: ReceiverCamera, in view: ConnectionScreen) -> some View {
-    Button("Forget", role: .destructive) {
-      if view.camera != camera.id { session.connect(.inspectCamera(camera.id)) }
-      session.connect(.forget)
-    }.disabled(!view.canSetup)
+    Button("Forget", role: .destructive) { forgetting = camera }
+      .disabled(!view.canReconfigure)
   }
 
   @ViewBuilder private func controls(_ v: ConnectionScreen) -> some View {
@@ -191,7 +198,7 @@ private struct CameraHome: View {
           }
         }.fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
         DisclosureGroup("How to Pair Again") {
-          Text("1. Pause receiving, tap Forget, then Show Pairing QR Code.")
+          Text("1. Tap Forget in Fujimod Sync, then Show Pairing QR Code.")
           Text("2. On the camera, open Companion App Setup → Scan QR Code. Scan the code and choose Pair.")
           Text("3. Tap Save Pairing on this iPhone.")
           Text("Pairing again clears the transfer queue. The photos stay on the SD card.")
@@ -280,6 +287,12 @@ private struct PairCamera: View {
     Form {
       if let image = entry.image {
         Image(decorative: image, scale: 1).interpolation(.none).resizable().scaledToFit()
+        if session.view.connection.paired {
+          Button("Edit Hotspot") {
+            entry.clear()
+            entry.restoreHotspot()
+          }
+        }
         Button(session.view.connection.paired ? "Done" : "Save Pairing") { session.connect(.savePairing) }
       } else {
         TextField("Hotspot name", text: $entry.name)
@@ -302,7 +315,13 @@ private struct PairCamera: View {
       }
       if let issue = session.view.connection.issue { Text(issue).foregroundStyle(.orange) }
     }.formStyle(.grouped).navigationTitle("Pair Camera")
-      .onAppear { entry.restoreHotspot() }
+      .onAppear {
+        entry.restoreHotspot()
+        if session.view.connection.paired && !entry.name.isEmpty && !entry.password.isEmpty
+            && spaceWarning == nil {
+          session.connect(.showCode)
+        }
+      }
   }
 }
 

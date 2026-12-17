@@ -155,7 +155,7 @@ impl Connect {
             Self::ShowCode => "Connect.showCode",
             Self::SavePairing => "Connect.savePairing",
             Self::CancelPairing => "Connect.cancelPairing",
-            Self::Forget => "Connect.forget",
+            Self::Forget(_) => "Connect.forget",
             Self::Code(_) => "Connect.code",
             Self::Paired(_) => "Connect.paired",
             Self::Forgotten => "Connect.forgotten",
