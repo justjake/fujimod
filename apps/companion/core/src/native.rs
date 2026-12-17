@@ -64,6 +64,14 @@ extern "C" fn fm_check_remote(wifi: u32, reply: &mut Bytes) -> bool {
 pub(crate) extern "C" fn fm_new(studio: bool) -> *mut Runtime {
     Box::into_raw(Box::new(Runtime::new(studio)))
 }
+// The host provides the system-purgeable directory once, before starting the receiver.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn fm_thumbnail_folder(app: &Runtime, folder: *const c_char) {
+    let path = unsafe { CStr::from_ptr(folder) }
+        .to_string_lossy()
+        .into_owned();
+    let _ = app.transfers.thumbnail_folder.set(path.into());
+}
 // The native owner keeps each buffer live for the call and releases each returned allocation once.
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn fm_free(app: *mut Runtime) {

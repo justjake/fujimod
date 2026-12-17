@@ -10,6 +10,7 @@ typedef struct { uint8_t *data; size_t length; } FMBytes;
 bool fm_check_remote(uint32_t wifi, FMBytes *reply);
 void *fm_new(bool studio);
 void fm_free(void *app);
+void fm_thumbnail_folder(const void *app, const char *folder);
 FMBytes fm_update(const void *app, const uint8_t *input, size_t length);
 FMBytes fm_resolve(const void *app, uint32_t request, const uint8_t *input, size_t length);
 FMBytes fm_view(const void *app);
