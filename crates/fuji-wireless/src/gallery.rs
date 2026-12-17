@@ -606,6 +606,9 @@ pub struct Negotiation {
 }
 async fn optional_number<T: Transport>(s: &mut Session<T>, property: u16) -> Result<Option<u32>> {
     match get(s, property).await {
+        // Stock X70 1.10 acknowledges the XApp-only revision with no
+        // payload. Other malformed scalar replies remain protocol errors.
+        Ok(bytes) if property == 0xdf28 && bytes.is_empty() => Ok(None),
         Ok(bytes) => number(&bytes).map(Some).map_err(|_| {
             Error::Protocol(format!("revision {property:#06x} has {} bytes", bytes.len()))
         }),
