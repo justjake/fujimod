@@ -15,6 +15,37 @@
             "basis": "DesignWare PCIe root-complex registers of X-T2 4.41: routine 0xa7c1e0 programs +0x710 (port link control) and, after link up, +0x18 and +0x4; 0xa80950 programs outbound translation windows through +0x900..+0x91c to 0xfe081000 (endpoint configuration header, whose +0x3c/+0x3d interrupt line and pin are checked) and 0xf0000000. Plain registers: with the PHY link down, only the +0x710 setup before the poll is reached.",
             "order": 1000
           }
+        },
+        {
+          "block_id": "block-fffd5000",
+          "device": {
+            "model": "register_block",
+            "idle_bits": [
+              {
+                "mask": 2147483648,
+                "offset": 0
+              }
+            ],
+            "fixed_words": [
+              {
+                "offset": 96,
+                "value": 1
+              }
+            ],
+            "job": {
+              "start": {
+                "mask": 1,
+                "offset": 0
+              },
+              "status": {
+                "mask": 1,
+                "offset": 100
+              },
+              "ticks": 100000
+            },
+            "basis": "Playback display engine of X-T2 4.41 at 0xfffd5000, the RAW CONVERSION preview's scanout. 0xc5db3c configures it and registers handler 0xc5da80 for source 0x43 with data 0x10cb1a0; the source row 0xefd884 gives GIC line 0x8f = 143. The configure routine, the handler and the queue routines 0xc5df6c/0xc5dfe8 are the X-T20 2.11 driver (0xc542d8, 0xc5421c, 0xc54708, 0xc54784) instruction for instruction once code and RAM addresses are masked, and every 0xfffd5xxx register they touch is the same: +0x004, +0x010..+0x02c, +0x058 and +0x068 from the configure routine, +0x060 and +0x064 from the handler. So the register law is the X-T20's: +0x000 bit 31 is ready and bit 0 starts a scanout, completion status is +0x060, the handler reads it, writes the +0x064 mirror and calls the queued callback. The 3-slot queue at 0x10cb1a0 is guest RAM, not modeled here. The job is one declared 100000-tick completion per start with status +0x064 bit 0 on IRQ 143; the real latency is not measured.",
+            "order": 1001
+          }
         }
       ],
       "dram_basis": "Declared discovery input from firmware, not measured: X-T2 4.41 section 5 0xcf8200 sets the attribute of 0x13d4000-0x3fffffff to 3, the value it gives its own read-write data at 0xf99000 (0xcf81b0), so the firmware uses RAM up to 1 GiB. RAM population and the camera MMU table are not read."
