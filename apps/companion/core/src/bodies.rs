@@ -38,6 +38,7 @@ impl From<Product> for BodyOption {
         let wireless = [
             product.bluetooth_le.map(|v| format!("Bluetooth {v} LE")),
             product.wifi.map(|wifi| match wifi.as_str() {
+                "802.11n" => "Wi-Fi 4".into(),
                 "802.11ac" => "Wi-Fi 5".into(),
                 _ => wifi,
             }),
@@ -100,6 +101,7 @@ pub(crate) fn catalog(query: &str) -> Vec<BodyOption> {
     let query = compact(query);
     let query = match query.as_str() {
         "BLUETOOTHLE" => "BLUETOOTH",
+        "80211N" => "WIFI4",
         "80211AC" => "WIFI5",
         other => other,
     };
@@ -125,6 +127,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn wifi_generations_and_standard_names_find_the_same_cameras() {
+        let assets = |query| {
+            catalog(query)
+                .into_iter()
+                .map(|row| row.asset)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(assets("802.11n"), assets("Wi-Fi 4"));
+        assert_eq!(assets("802.11ac"), assets("Wi-Fi 5"));
+        assert!(assets("wifi4").iter().any(|id| id == "X70"));
+        assert_eq!(find("X70").unwrap().wireless, "Wi-Fi 4 · Camera Remote");
+    }
+
+    #[test]
     fn wireless_search_includes_bluetooth_beyond_xapp() {
         let results = catalog("bluetooth 4.0");
         assert!(
@@ -134,7 +150,7 @@ mod tests {
         );
         assert!(catalog("802.11ac").iter().any(|row| row.asset == "X100VI"));
         let h1 = results.iter().find(|row| row.asset == "X-H1").unwrap();
-        assert_eq!(h1.wireless, "Bluetooth 4.0 LE · 802.11n · Camera Remote");
+        assert_eq!(h1.wireless, "Bluetooth 4.0 LE · Wi-Fi 4 · Camera Remote");
         assert_eq!(find("X70").unwrap().generation, "2016 · EXR Processor II");
         assert_eq!(
             find("X100VI").unwrap().wireless,
