@@ -58,6 +58,7 @@ pub(super) struct Gallery {
 pub(super) enum Event {
     Offered(u64),
     Open(u32),
+    Resume(Gallery),
     Add(Item),
     Ready,
     Input(Action),
@@ -67,6 +68,11 @@ pub(super) fn update(view: &mut View, event: Event) {
         Event::Offered(id) => {
             view.phase = Phase::Browsing;
             view.offer = Some(id);
+        }
+        Event::Resume(gallery) => {
+            view.phase = Phase::Browsing;
+            view.fraction = 0.0;
+            view.gallery = Some(gallery);
         }
         Event::Open(count) => {
             view.phase = Phase::Browsing;
@@ -128,7 +134,7 @@ impl Drop for Previews {
 async fn select<S: AsyncRead + AsyncWrite + Unpin>(
     session: &mut Connection<S>,
     camera: &str,
-    inbox: &Inbox<'_>,
+    inbox: &mut Inbox<'_>,
     shell: &Shell<'_>,
     actions: &Actions,
     count: u32,
@@ -157,13 +163,27 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
         {
             return Ok(BTreeMap::new());
         }
-        let g = shell
+        let mut g = shell
             .core
             .receiver()
             .gallery
             .ok_or_else(|| Error::Protocol("Gallery ended".into()))?;
         if g.done {
-            return Ok(g.selected);
+            let Some(source) = remote.as_deref_mut().filter(|_| !g.selected.is_empty()) else {
+                return Ok(g.selected);
+            };
+            // Closing Camera Remote also turns off the access point. Preserve
+            // the page, its previews and the approved session until Done.
+            let selected = std::mem::take(&mut g.selected);
+            source.completed += remote::download(session, source, inbox, shell, selected).await?;
+            for item in &mut g.items {
+                item.saved = inbox.saved(camera, &item.photo);
+            }
+            g.done = false;
+            dispatch(shell, Event::Resume(g));
+            last_input = Instant::now();
+            checked = last_input;
+            continue;
         }
         if g.loading {
             if g.items.is_empty() {

@@ -13,6 +13,7 @@ const MAX_OBJECTS: usize = 1_000_000;
 pub(super) struct Source<'a> {
     pub request: &'a RemoteRequest,
     pub gallery: &'a gallery::Gallery,
+    pub completed: u32,
     pub originals: BTreeMap<u32, fujimod_ptp::ObjectInfo>,
 }
 
@@ -45,9 +46,10 @@ async fn browse<S: AsyncRead + AsyncWrite + Unpin>(
     let mut source = Source {
         request,
         gallery,
+        completed: 0,
         originals: BTreeMap::new(),
     };
-    let selected = select(
+    select(
         session,
         camera,
         inbox,
@@ -57,14 +59,28 @@ async fn browse<S: AsyncRead + AsyncWrite + Unpin>(
         Some(&mut source),
     )
     .await?;
-    let mut status = Progress {
+    Ok(Progress {
         offered,
+        total: source.completed,
+        saved: source.completed,
+        ..Default::default()
+    })
+}
+
+pub(super) async fn download<S: AsyncRead + AsyncWrite + Unpin>(
+    session: &mut Connection<S>,
+    source: &mut Source<'_>,
+    inbox: &mut Inbox<'_>,
+    shell: &Shell<'_>,
+    selected: BTreeMap<u32, Photo>,
+) -> Result<u32> {
+    let camera = &source.request.camera;
+    let gallery = source.gallery;
+    let mut status = Progress {
+        offered: gallery.handles.len() as u32,
         total: selected.len() as u32,
         ..Default::default()
     };
-    if selected.is_empty() {
-        return Ok(status);
-    }
     let mut items = Vec::with_capacity(selected.len());
     for (handle, photo) in selected.into_iter().rev() {
         let expected = source
@@ -101,8 +117,7 @@ async fn browse<S: AsyncRead + AsyncWrite + Unpin>(
         },
     )
     .await?;
-    status.saved = batch.saved;
-    Ok(status)
+    Ok(batch.saved)
 }
 
 async fn run(

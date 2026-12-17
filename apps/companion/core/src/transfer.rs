@@ -37,6 +37,7 @@ pub(crate) struct View {
     pub(crate) total: u32,
     pub(crate) fraction: f64,
     pub(crate) error: String,
+    pub(crate) empty_gallery: bool,
     pub(crate) gallery: Option<browse::Gallery>,
     pub(crate) offer: Option<u64>,
 }
@@ -104,6 +105,7 @@ impl View {
             Event::Finished(p) => {
                 model.gallery = None;
                 model.phase = Phase::Complete;
+                model.empty_gallery = p.offered == 0;
                 model.saved = p.saved;
                 model.total = p.total;
                 model.fraction = 1.0;
