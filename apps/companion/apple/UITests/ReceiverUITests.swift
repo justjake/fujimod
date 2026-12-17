@@ -48,6 +48,40 @@ import XCTest
     XCTAssertTrue(accuracy.waitForNonExistence(timeout: 4))
   }
 
+  func testOneCameraWithBothConnections() {
+    let app = XCUIApplication()
+    app.launchArguments = ["-LiveTestPeer", "YES", "-receive", "NO", "-RemoteDiagnostics", "NO",
+                           "-camera", "FUJIFILM-X70-AB12"]
+    app.launch()
+    let picker = app.navigationBars.buttons["Camera"].firstMatch
+    XCTAssertTrue(app.staticTexts["X70"].waitForExistence(timeout: 10))
+    XCTAssertFalse(picker.exists)
+    capture("OneCamera")
+    app.swipeUp()
+    let separate = app.buttons["Separate Cameras"]
+    XCTAssertTrue(separate.waitForExistence(timeout: 4))
+    capture("OneCameraPlayback")
+    separate.tap()
+    XCTAssertTrue(picker.waitForExistence(timeout: 4))
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(picker.waitForExistence(timeout: 10))
+    picker.tap()
+    let playback = app.buttons["FUJIFILM-X70-AB12"].firstMatch
+    XCTAssertTrue(playback.waitForExistence(timeout: 4))
+    capture("SeparateCameras")
+    playback.tap()
+    let link = app.buttons["Link to X70"]
+    XCTAssertTrue(link.waitForExistence(timeout: 4))
+    if !link.isHittable { app.swipeUp() }
+    link.tap()
+    XCTAssertTrue(picker.waitForNonExistence(timeout: 4))
+    app.tabBars.buttons["Review"].firstMatch.tap()
+    XCTAssertTrue(app.staticTexts["Receiving paused"].waitForExistence(timeout: 4))
+    XCTAssertFalse(picker.exists)
+    capture("OneCameraReview")
+  }
+
   func testCameraSelection() {
     let app = XCUIApplication()
     app.launchArguments = ["-LiveTestPeer", "YES", "-receive", "NO", "-RemoteDiagnostics", "NO",
