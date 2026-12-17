@@ -17,7 +17,7 @@ fn camera_route() -> Option<Ipv4Addr> {
     let std::net::IpAddr::V4(local) = socket.local_addr().ok()?.ip() else {
         return None;
     };
-    matches!(local.octets(), [192, 168, 0, 2..=254]).then_some(local)
+    fujimod_fuji_wireless::camera_remote_local(local).then_some(local)
 }
 
 pub(crate) async fn open(
