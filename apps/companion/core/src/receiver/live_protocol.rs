@@ -79,7 +79,32 @@ impl Session {
     }
 
     pub fn read(&self, stream: &mut impl Read, record: u32) -> Result<Option<Body>> {
-        let wire = read_frame(stream)?;
+        self.read_observed(stream, record, |_| {})
+    }
+
+    pub fn read_observed(
+        &self,
+        stream: &mut impl Read,
+        record: u32,
+        mut observed: impl FnMut(usize),
+    ) -> Result<Option<Body>> {
+        let mut wire = frame_buffer(stream)?;
+        let mut filled = 0;
+        while filled < wire.len() {
+            match stream.read(&mut wire[filled..]) {
+                Ok(0) => return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into()),
+                Ok(n) => filled += n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e.into()),
+            }
+            if filled < wire.len()
+                && !tagged(record)
+                && let Some(bytes) = jpeg_prefix(&wire[..filled], wire.len())
+            {
+                observed(bytes);
+            }
+        }
+        let wire = Bytes::from(wire);
         if tagged(record) {
             self.verify(stream, record, &wire)?;
         }
@@ -98,7 +123,26 @@ impl Session {
 
 // Keep the exact delimited payload for authentication. Prost shares the
 // allocation for JPEG fields.
+fn jpeg_prefix(prefix: &[u8], length: usize) -> Option<usize> {
+    // Count only an unambiguous Frame.jpeg that spans the entire record.
+    // Other field layouts go through normal Prost decoding at frame end.
+    let mut payload = prefix;
+    let key = prost::encoding::decode_key(&mut payload).ok()?;
+    if key != (1, prost::encoding::WireType::LengthDelimited) {
+        return None;
+    }
+    let size = prost::decode_length_delimiter(&mut payload).ok()?;
+    (size <= CHUNK && size + prefix.len() - payload.len() == length && !payload.is_empty())
+        .then_some(payload.len())
+}
+
 pub fn read_frame(stream: &mut impl Read) -> Result<Bytes> {
+    let mut wire = frame_buffer(stream)?;
+    stream.read_exact(&mut wire)?;
+    Ok(wire.into())
+}
+
+fn frame_buffer(stream: &mut impl Read) -> Result<Vec<u8>> {
     let mut prefix = [0; 3];
     for i in 0..prefix.len() {
         stream.read_exact(&mut prefix[i..=i])?;
@@ -107,9 +151,7 @@ pub fn read_frame(stream: &mut impl Read) -> Result<Bytes> {
             if size > MAX_FRAME {
                 return Err(WireError::Oversized.into());
             }
-            let mut wire = vec![0; size];
-            stream.read_exact(&mut wire)?;
-            return Ok(wire.into());
+            return Ok(vec![0; size]);
         }
     }
     Err(WireError::BadLength.into())
@@ -125,6 +167,45 @@ pub fn send_unknown_advisory(stream: &mut impl Write) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partial_record_counts_only_jpeg_payload() {
+        let session = Session::new(&[0; 32], &[0; 64]);
+        for (body, expected) in [
+            (
+                Body::Jpeg(Bytes::from(vec![7; 512])),
+                vec![125, 253, 381, 509],
+            ),
+            (
+                Body::Advisory(Advisory {
+                    depth: Some(4),
+                    ..Default::default()
+                }),
+                vec![],
+            ),
+        ] {
+            let mut wire = Vec::new();
+            session.send(&mut wire, 3, Some(body.clone())).unwrap();
+            let mut input = &wire[..];
+            let mut reads = Vec::new();
+            let decoded = session
+                .read_observed(&mut ShortReads(&mut input), 3, |bytes| reads.push(bytes))
+                .unwrap();
+            assert_eq!(decoded, Some(body));
+            assert_eq!(reads, expected);
+        }
+        assert_eq!(jpeg_prefix(&[0x12, 4, 1], 6), None);
+        assert_eq!(jpeg_prefix(&[0x0a, 4, 1], 8), None);
+        assert_eq!(jpeg_prefix(&[0x0a, 0x80], 515), None);
+    }
+
+    struct ShortReads<'a>(&'a mut &'a [u8]);
+    impl Read for ShortReads<'_> {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            let n = out.len().min(128);
+            self.0.read(&mut out[..n])
+        }
+    }
 
     #[test]
     fn jpeg_decode_shares_the_frame_allocation() {

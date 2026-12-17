@@ -171,7 +171,7 @@ async fn save_parts<D: Destination>(
         // Reject empty/overlap-only answers immediately: an original with a
         // trusted size is incomplete, and retrying the same offset cannot be
         // allowed to spin. Validate the entire answer before writing its suffix.
-        if data.len() <= overlap || data.len() > (status.size - offset) as usize {
+        if data.len() <= overlap || data.len() - overlap > (status.size - status.bytes) as usize {
             return Err(Error::Protocol("inconsistent photo length".into()));
         }
         let fresh = &data[overlap..];
