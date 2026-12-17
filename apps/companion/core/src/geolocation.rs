@@ -8,12 +8,10 @@ use facet::Facet;
 use fujimod_fuji_wireless::{
     client::{Access, Purpose},
     geotag::LegacyLocation,
-    native,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     future::pending,
-    net::Ipv4Addr,
     sync::{Arc, Weak},
     thread,
     time::{Duration, Instant},
@@ -288,33 +286,11 @@ fn encode(fix: &Fix, now: OffsetDateTime) -> Option<LegacyLocation> {
     LegacyLocation::from_degrees(fix.latitude, fix.longitude, &stamp).ok()
 }
 
-// A UDP connect resolves the route without sending a datagram. Only attempt
-// Camera Remote on its local subnet, never on a paired delivery peer address.
-const CAMERA: Ipv4Addr = Ipv4Addr::new(192, 168, 0, 1);
-fn camera_route() -> Option<Ipv4Addr> {
-    let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
-    socket
-        .connect((CAMERA, fujimod_fuji_wireless::PTP_PORT))
-        .ok()?;
-    let std::net::IpAddr::V4(local) = socket.local_addr().ok()?.ip() else {
-        return None;
-    };
-    matches!(local.octets(), [192, 168, 0, 2..=254]).then_some(local)
-}
-
 async fn push(fix: Fix, permit: Weak<()>) -> Result<Fix, &'static str> {
     const WAITING: &str = "Waiting for X70 Wi-Fi";
-    let local = camera_route().ok_or(WAITING)?;
-    let mut link = native::open(
-        CAMERA,
-        Some(local),
-        "Fujimod",
-        Purpose::Geotag,
-        Duration::from_secs(6),
-        pending(),
-    )
-    .await
-    .map_err(|_| WAITING)?;
+    let mut link = crate::camera_remote::open(Purpose::Geotag, None)
+        .await
+        .map_err(|_| WAITING)?;
     // The legacy greeting is a name, not an authenticated pairing.
     let x70 = link
         .camera

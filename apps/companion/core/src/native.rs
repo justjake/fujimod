@@ -48,6 +48,18 @@ fn output(f: impl FnOnce(&mut Vec<u8>) -> Result<(), crux_core::bridge::BridgeEr
         length,
     }
 }
+// Call on a worker. The shell owns the returned name or error through fm_release.
+#[unsafe(no_mangle)]
+extern "C" fn fm_check_remote(wifi: u32, reply: &mut Bytes) -> bool {
+    let result = futures_lite::future::block_on(crate::camera_remote::check(wifi.into()));
+    let ok = result.is_ok();
+    *reply = output(|out| {
+        *out = result.unwrap_or_else(|message| message).into_bytes();
+        Ok(())
+    });
+    ok
+}
+
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn fm_new(studio: bool) -> *mut Runtime {
     Box::into_raw(Box::new(Runtime::new(studio)))
