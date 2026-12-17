@@ -14,6 +14,10 @@ import XCTest
     app.launch()
     let modes = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Geolocation'")).firstMatch
     XCTAssertTrue(modes.waitForExistence(timeout: 10))
+    let backgroundNote = app.staticTexts.matching(
+      NSPredicate(format: "label CONTAINS 'Record for Import or Both' AND label CONTAINS 'keep listening for photos' AND label CONTAINS 'screen is locked'")
+    ).firstMatch
+    XCTAssertTrue(backgroundNote.exists)
     capture("Geolocation")
     modes.tap()
     XCTAssertTrue(app.buttons["Both"].waitForExistence(timeout: 4))
@@ -24,6 +28,7 @@ import XCTest
     let send = app.buttons["Send Location to X70"]
     XCTAssertTrue(send.waitForExistence(timeout: 4))
     XCTAssertTrue(send.isEnabled)
+    XCTAssertTrue(backgroundNote.exists)
     capture("GeolocationPush")
     app.buttons.matching(NSPredicate(format: "label CONTAINS 'Location Accuracy'")).firstMatch.tap()
     XCTAssertTrue(app.buttons["High Accuracy"].waitForExistence(timeout: 4))
