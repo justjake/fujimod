@@ -1021,6 +1021,10 @@ pub struct PowerPeerRules {
     /// Fixed inputs that accept a write of exactly their declared value.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub echo_input_writes: Vec<u64>,
+    /// Bits an echoed input's write may set or clear, by register (decimal
+    /// keys). The write changes nothing; reads keep the declared input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub echo_write_masks: Option<BTreeMap<String, u64>>,
     /// Plain words outside the retained commit: a write stores, a read returns it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stored_registers: Vec<u64>,

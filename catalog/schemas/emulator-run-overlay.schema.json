@@ -2665,6 +2665,18 @@
           },
           "type": "array"
         },
+        "echo_write_masks": {
+          "additionalProperties": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "Bits an echoed input's write may set or clear, by register (decimal\nkeys). The write changes nothing; reads keep the declared input.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "stored_registers": {
           "description": "Plain words outside the retained commit: a write stores, a read returns it.",
           "items": {

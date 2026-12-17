@@ -35,6 +35,11 @@ pub struct PeerRules {
     /// Fixed inputs that accept a write of exactly their declared value.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub echo_input_writes: Vec<u8>,
+    /// Bits an echoed input's write may set or clear, by register: the stock
+    /// writes back the value it read with its own flags merged in. The write
+    /// changes nothing; reads keep returning the declared input.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub echo_write_masks: BTreeMap<u8, u16>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -237,6 +242,13 @@ impl ChecksumPowerSerial {
                     .into(),
             );
         }
+        if rules
+            .echo_write_masks
+            .iter()
+            .any(|(r, mask)| *mask == 0 || !echo.contains(r))
+        {
+            return Err("Echo write masks require a nonzero mask on an echoed input".into());
+        }
         self.state.plain = (!rules.stored_registers.is_empty()).then(BTreeMap::new);
         self.state.rules = rules;
         Ok(self)
@@ -432,7 +444,10 @@ impl Input for ChecksumPowerSerial {
                         };
                         u16::from(s.frame[3])
                     } else if s.rules.echo_input_writes.contains(&register)
-                        && s.inputs.get(&register) == Some(&value)
+                        && s.inputs.get(&register).is_some_and(|input| {
+                            let mask = s.rules.echo_write_masks.get(&register).copied();
+                            (input ^ value) & !mask.unwrap_or(0) == 0
+                        })
                     {
                         // Stock writes back the value it read; nothing changes.
                         u16::from(s.frame[3])
@@ -701,6 +716,25 @@ mod tests {
     }
 
     #[test]
+    fn an_echo_write_mask_admits_only_its_bits_and_changes_nothing() {
+        let (peer, _gpio) = selected();
+        let mut peer = peer
+            .with_rules(PeerRules {
+                echo_input_writes: vec![18],
+                echo_write_masks: [(18, 0x00c1)].into(),
+                ..PeerRules::default()
+            })
+            .unwrap();
+        frame(&mut peer, packet(0x80 | 18, 0x1234 | 0x40)).unwrap();
+        frame(&mut peer, packet(0x80 | 18, 0x1234 & !0x0001 | 0x80)).unwrap();
+        assert_eq!(frame(&mut peer, packet(18, 0)).unwrap()[1..3], [0x12, 0x34]);
+        assert_eq!(
+            frame(&mut peer, packet(0x80 | 18, 0x1236)).unwrap_err(),
+            "Unsupported checksum power SPI write register18 value0x1236"
+        );
+    }
+
+    #[test]
     fn rules_refuse_registers_of_the_wrong_kind() {
         for rules in [
             PeerRules {
@@ -717,6 +751,15 @@ mod tests {
             },
             PeerRules {
                 echo_input_writes: vec![18, 18],
+                ..PeerRules::default()
+            },
+            PeerRules {
+                echo_write_masks: [(18, 0x40)].into(),
+                ..PeerRules::default()
+            },
+            PeerRules {
+                echo_input_writes: vec![18],
+                echo_write_masks: [(18, 0)].into(),
                 ..PeerRules::default()
             },
         ] {
@@ -772,6 +815,7 @@ mod tests {
             .with_rules(PeerRules {
                 stored_registers: vec![20],
                 echo_input_writes: vec![18],
+                ..PeerRules::default()
             })
             .unwrap();
     }
