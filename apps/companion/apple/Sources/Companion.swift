@@ -307,7 +307,7 @@ private struct CameraHome: View {
       Toggle("Automatically Import New Photos", isOn: $automaticImport)
         .disabled(!v.canReconfigure)
         .onChange(of: automaticImport) { _, enabled in session.connect(.confirmImports(!enabled)) }
-      PCImportPanel(destination: session.destination, camera: playback)
+      PCImportPanel(camera: playback)
       TransferDetails(camera: playback)
     } header: {
       ConnectionHeader(title: "PC Auto Save", kind: .playback, name: playback?.name) {

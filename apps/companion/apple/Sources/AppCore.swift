@@ -45,8 +45,7 @@ final class Worker: @unchecked Sendable {
   }
   deinit { fm_receiver_free(token) }
 
-  func run(camera: String?, guid: UUID, key: [UInt8]?, address: String?) {
-    let name = "FUJI-" + guid.uuidString.prefix(6)
+  func run(destination: String, camera: String?, guid: UUID, key: [UInt8]?, address: String?) {
     let bytes = withUnsafeBytes(of: guid.uuid) { Array($0) }
     precondition(key == nil || key?.count == 32)
     tracing = key != nil && UserDefaults.standard.bool(forKey: "TraceDelivery")
@@ -54,7 +53,7 @@ final class Worker: @unchecked Sendable {
     Diagnostics.shared.record("workerStart", ["paired": key == nil ? 0 : 1])
     #endif
     fm_receive(
-      core.pointer, token, Library.folder.path, String(name), camera, bytes, key, address, tracing,
+      core.pointer, token, Library.folder.path, destination, camera, bytes, key, address, tracing,
       Unmanaged.passUnretained(self).toOpaque()
     ) { ptr, data, length, publication in
       guard let ptr else { return false }

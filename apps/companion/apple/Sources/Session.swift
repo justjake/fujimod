@@ -10,7 +10,10 @@ import SwiftUI
   private let location = LocationAdapter()
   private let runtime = TransferRuntime()
   private var worker: Worker?
-  var destination: String { "FUJI-" + guid.uuidString.prefix(6) }
+  private func updateDestination(hotspot: String) {
+    let fallback = "iPhone-" + String(guid.uuidString.prefix(6))
+    connect(.destinationDefaults(fallback: fallback, hotspot: hotspot))
+  }
   private var primaryPairing: TransferPairing
   private var directoryKey = "CameraDirectory"
 
@@ -143,6 +146,10 @@ import SwiftUI
         if let address = defaults.string(forKey: "PCAddress") { connect(.restoreAddress(address)) }
         if let peer = defaults.string(forKey: "LastPeer") { connect(.restorePeer(peer)) }
       }
+      updateDestination(hotspot: PersonalHotspot().load()?.name ?? "")
+      if let name = defaults.string(forKey: "PCDestination") {
+        connect(.editDestination(name))
+      }
       connect(.confirmImports(!defaults.bool(forKey: "PCImportAutomatically")))
       connect(
         .launch(
@@ -196,10 +203,13 @@ import SwiftUI
   }
   private func consume(_ requests: [Request]) throws {
     if requests.contains(where: { if case .render = $0.effect { true } else { false } }) {
-      let prior = view.connection.book
+      let prior = view.connection
       view = try core.view()
       let next = view.connection
-      if let book = next.book, book != prior {
+      if next.customDestination != prior.customDestination {
+        defaults.set(next.customDestination, forKey: "PCDestination")
+      }
+      if let book = next.book, book != prior.book {
         defaults.set(["book": Data(try book.bincodeSerialize())], forKey: directoryKey)
       }
       if let name = view.diagnosticEvent { Diagnostics.shared.record(name) }
@@ -299,11 +309,12 @@ import SwiftUI
           }
         }
         worker = receiver
+        let destination = view.connection.destination
         let camera = request.camera
         let address = request.address
         Diagnostics.shared.record("pc.listen", ["cameras": view.connection.cameras.count])
         DispatchQueue.global(qos: .utility).async { [guid] in
-          receiver.run(camera: camera, guid: guid, key: key, address: address)
+          receiver.run(destination: destination, camera: camera, guid: guid, key: key, address: address)
         }
       } catch {
         TransferStatus.shared.stop()
@@ -342,7 +353,10 @@ import SwiftUI
         Diagnostics.shared.record("photosRead", ["permission": access.rawValue])
         restore(nil)
       }
-    case .code: connect(.code(entry.render(for: pairing, reuse: view.connection.paired)))
+    case .code:
+      let result = entry.render(for: pairing, reuse: view.connection.paired)
+      if result == 0 { updateDestination(hotspot: entry.name) }
+      connect(.code(result))
     case .saveKey:
       do {
         try entry.save(in: pairing)

@@ -193,7 +193,8 @@ import SwiftUI
         let camera = request.camera
         let address = request.address
         DispatchQueue.global(qos: .utility).async { [guid] in
-          receiver.run(camera: camera, guid: guid, key: key, address: address)
+          let destination = "FUJI-" + String(guid.uuidString.prefix(6))
+          receiver.run(destination: destination, camera: camera, guid: guid, key: key, address: address)
         }
       } catch {
         connect(.failure(error.localizedDescription))
