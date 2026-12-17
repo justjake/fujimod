@@ -96,6 +96,7 @@ struct CameraReview: View {
   @State private var rating: RatingFilter?
   @State private var selecting = false
   @State private var showingDeleteUnavailable = false
+  @Namespace private var photoSource
   @State private var inspected: String?
   private var view: ConnectionScreen { session.view.connection }
   private var ratings: ClosedRange<UInt8> { rating?.range ?? 0...5 }
@@ -146,6 +147,7 @@ struct CameraReview: View {
                         selected: selecting && row.selected)
                   }
                   .buttonStyle(.plain)
+                  .matchedTransitionSource(id: row.key, in: photoSource)
                   .accessibilityAddTraits(row.selected ? .isSelected : [])
                   .accessibilityLabel(row.filename)
                   .accessibilityValue(row.saved ? "Saved" : row.selected ? "Selected" : "")
@@ -197,7 +199,7 @@ struct CameraReview: View {
       )
     ) {
       if let key = inspected {
-        CameraFrame(initial: key, keys: visible.map(\.key))
+        CameraFrame(initial: key, keys: visible.map(\.key), source: photoSource)
       }
     }
   }
@@ -327,14 +329,24 @@ extension View {
 private struct CameraImage: View {
   @EnvironmentObject private var session: Session
   let row: ImageRow
-  var fit = false
+  var viewport: CGFloat?
   var body: some View {
     let url = row.reviewURL
-    Rectangle().fill(.white.opacity(0.08))
+    Rectangle().fill(.white.opacity(viewport == nil ? 0.08 : 0))
       .overlay {
         AsyncImage(url: url) { phase in
           if let image = phase.image {
-            image.resizable().aspectRatio(contentMode: fit ? .fit : .fill)
+            if let viewport {
+              image.resizable().scaledToFit()
+                .visualEffect { photo, proxy in
+                  // Close the letterbox below the photo as its details slide into view.
+                  let center = proxy.frame(in: .scrollView(axis: .vertical)).midY
+                  let progress = min(1, max(0, 1 - 2 * center / max(viewport, 1)))
+                  return photo.offset(y: progress * (viewport - proxy.size.height) / 2)
+                }
+            } else {
+              image.resizable().scaledToFill()
+            }
           } else {
             Image(systemName: "photo").foregroundStyle(.secondary)
               .task(id: phase.error != nil) {
@@ -391,126 +403,163 @@ private struct CameraFrame: View {
   @Environment(\.dismiss) private var dismiss
   @State private var current: String?
   @State private var order: [String]
-  @State private var showInfo = false
-  private var view: ConnectionScreen { session.view.connection }
-  private var rows: [ImageRow] {
-    order.compactMap { key in view.gallery.first { $0.key == key } }
-  }
+  @State private var showingInfo = false
+  private let source: Namespace.ID
+  private enum Section { case photo, info }
 
-  init(initial: String, keys: [String]) {
+  init(initial: String, keys: [String], source: Namespace.ID) {
     _current = State(initialValue: initial)
     _order = State(initialValue: keys)
+    self.source = source
   }
 
   var body: some View {
-    if let row = rows.first(where: { $0.key == current }) {
-      GeometryReader { geometry in
-        ScrollView {
-          VStack(spacing: 12) {
-            HStack {
-              if let date = row.date {
-                Text("\(row.day) · \(date.formatted(date: .omitted, time: .shortened))")
+    // Keep the browsing order stable even when rating a photo changes its filter match.
+    let byKey = Dictionary(
+      session.view.connection.gallery.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+    if let current, let row = byKey[current] {
+      let rows = order.compactMap { byKey[$0] }
+      ScrollViewReader { proxy in
+        VStack(spacing: 0) {
+          GeometryReader { area in
+            ScrollView {
+              VStack(spacing: 0) {
+                pager(rows, height: area.size.height)
+                  .frame(height: area.size.height)
+                  .id(Section.photo)
+                details(row).id(Section.info)
               }
-              Spacer()
-              if row.protected { Image(systemName: "lock.fill").accessibilityLabel("Protected") }
-              Label(
-                row.saved ? "Saved" : "Camera only", systemImage: row.saved ? "checkmark" : "camera"
-              )
-            }.font(.subheadline).foregroundStyle(.secondary).padding(.horizontal)
-            ScrollView(.horizontal) {
-              LazyHStack(spacing: 0) {
-                ForEach(rows, id: \.key) { image in
-                  CameraImage(row: image, fit: true).containerRelativeFrame(.horizontal)
-                }
-              }.scrollTargetLayout()
+              .scrollTargetLayout()
             }
-            .scrollIndicators(.hidden).scrollTargetBehavior(.paging)
-            .scrollPosition(id: Binding(get: { current }, set: { if let id = $0 { current = id } }))
-            .frame(height: min(geometry.size.width * 0.75, max(200, geometry.size.height * 0.51)))
-            Button {
-              showInfo = true
-            } label: {
-              HStack(spacing: 12) {
-                PreviewHistogram(url: row.reviewURL)
-                VStack(alignment: .leading, spacing: 5) {
-                  if !row.exposure.isEmpty {
-                    Text(row.exposure.joined(separator: "  ")).font(.subheadline)
-                  }
-                  Text(row.details).font(.subheadline).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Image(systemName: "chevron.right").foregroundStyle(.secondary)
-              }.padding(.horizontal).frame(minHeight: 44).contentShape(Rectangle())
-            }.buttonStyle(.plain)
-            Spacer(minLength: 10)
-            strip(row)
-            marks(row)
-          }.padding(.vertical, 8).frame(minHeight: geometry.size.height)
+            .scrollIndicators(.hidden)
+            .scrollTargetBehavior(.viewAligned)
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+              geometry.contentOffset.y + geometry.contentInsets.top > 32
+            } action: { _, revealed in
+              withAnimation(.easeOut(duration: 0.15)) { showingInfo = revealed }
+            }
+            .overlay(alignment: .bottom) {
+              if !showingInfo {
+                strip(row, rows: rows).padding(.bottom, 10)
+              }
+            }
+          }
+          actions(row) {
+            withAnimation(.snappy) {
+              proxy.scrollTo(showingInfo ? Section.photo : Section.info, anchor: .top)
+            }
+          }
         }
       }
-      .safeAreaInset(edge: .bottom) {
-        Button {
-          dismiss()
-          session.connect(.browse(.downloadOne(key: row.key)))
-        } label: {
-          Label(
-            row.saved ? "Saved" : "Import",
-            systemImage: row.saved ? "checkmark" : "square.and.arrow.down"
-          )
-        }.reviewActions().disabled(row.saved).padding(.bottom, 10)
-      }
-      .background(.black)
-      .navigationTitle(row.name)
+      .background(.black.ignoresSafeArea())
+      .navigationTitle(
+        row.date.map { "\(row.day) · \($0.formatted(date: .omitted, time: .shortened))" }
+          ?? row.name
+      )
       #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
+        .navigationTransition(.zoom(sourceID: current, in: source))
       #endif
-      .toolbar {
-        ToolbarItem(placement: .primaryAction) {
-          Button("Photo info", systemImage: "info.circle") { showInfo = true }
-        }
-      }
-      .sheet(isPresented: $showInfo) {
-        NavigationStack {
-          Form {
-            LabeledContent("File", value: row.filename)
-            if let date = row.date { LabeledContent("Captured", value: date.formatted()) }
-            LabeledContent("Original", value: row.details)
-            if !row.exposure.isEmpty {
-              LabeledContent("Exposure", value: row.exposure.joined(separator: "  "))
-            }
-            LabeledContent("Protection", value: row.protected ? "On" : "Off")
-            LabeledContent(
-              "Camera rating", value: row.cameraRating.map { "\($0) / 5" } ?? "Unavailable")
-            LabeledContent("Companion rating", value: "\(row.rating) / 5")
-          }.formStyle(.grouped).navigationTitle("Photo info")
-            .toolbar {
-              ToolbarItem(placement: .confirmationAction) { Button("Done") { showInfo = false } }
-            }
-        }.presentationDetents([.medium, .large])
-      }
     }
   }
 
-  private func strip(_ row: ImageRow) -> some View {
+  private func pager(_ rows: [ImageRow], height: CGFloat) -> some View {
+    ScrollView(.horizontal) {
+      LazyHStack(spacing: 0) {
+        ForEach(rows, id: \.key) { image in
+          CameraImage(row: image, viewport: height)
+            .containerRelativeFrame(.horizontal)
+            .frame(height: height)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(image.filename)
+            .accessibilityIdentifier("reviewPhoto")
+        }
+      }.scrollTargetLayout()
+    }
+    .scrollIndicators(.hidden).scrollTargetBehavior(.paging)
+    .scrollPosition(id: Binding(get: { current }, set: { if let id = $0 { current = id } }))
+  }
+
+  private func details(_ row: ImageRow) -> some View {
+    VStack(alignment: .leading, spacing: 16) {
+      VStack(alignment: .leading, spacing: 8) {
+        if let date = row.date {
+          Text(date.formatted(date: .long, time: .shortened)).font(.headline)
+        }
+        HStack {
+          Label(row.filename, systemImage: row.saved ? "checkmark.circle" : "camera")
+          Spacer()
+          Text(row.saved ? "Saved" : "Camera only")
+        }.foregroundStyle(.secondary)
+      }
+      Divider()
+      HStack(spacing: 12) {
+        PreviewHistogram(url: row.reviewURL)
+        VStack(alignment: .leading, spacing: 5) {
+          if !row.exposure.isEmpty {
+            Text(row.exposure.joined(separator: "  ")).fontWeight(.medium)
+          }
+          Text(row.details).foregroundStyle(.secondary)
+        }
+      }
+      Divider()
+      LabeledContent("Protection", value: row.protected ? "On" : "Off")
+      LabeledContent("Camera rating", value: row.cameraRating.map { "\($0) / 5" } ?? "Unavailable")
+      LabeledContent("Companion rating", value: "\(row.rating) / 5")
+    }
+    .font(.subheadline)
+    .padding(18)
+    .background(.white.opacity(0.10), in: .rect(cornerRadius: 22))
+    .padding(16)
+  }
+
+  private func actions(_ row: ImageRow, toggleInfo: @escaping () -> Void) -> some View {
+    HStack(spacing: 8) {
+      Button(
+        "Photo info", systemImage: showingInfo ? "info.circle.fill" : "info.circle",
+        action: toggleInfo
+      )
+      .accessibilityAddTraits(showingInfo ? .isSelected : [])
+      .labelStyle(.iconOnly).buttonBorderShape(.circle).reviewActions()
+      marks(row)
+      Button {
+        dismiss()
+        session.connect(.browse(.downloadOne(key: row.key)))
+      } label: {
+        Label(
+          row.saved ? "Saved" : "Import",
+          systemImage: row.saved ? "checkmark" : "square.and.arrow.down")
+      }
+      .labelStyle(.iconOnly).buttonBorderShape(.circle).reviewActions().disabled(row.saved)
+    }
+    .frame(maxWidth: 390)
+    .padding(.horizontal, 12).padding(.bottom, 8)
+  }
+
+  private func strip(_ row: ImageRow, rows: [ImageRow]) -> some View {
     ScrollViewReader { proxy in
       ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 5) {
+        LazyHStack(spacing: 3) {
           ForEach(rows, id: \.key) { image in
+            let selected = row.key == image.key
             Button {
               current = image.key
             } label: {
-              CameraImage(row: image).frame(width: 48, height: 48)
-                .clipShape(.rect(cornerRadius: 6))
+              CameraImage(row: image).frame(width: selected ? 54 : 26, height: 38)
+                .clipShape(.rect(cornerRadius: 4))
                 .overlay {
-                  if row.key == image.key {
-                    RoundedRectangle(cornerRadius: 6).strokeBorder(.white, lineWidth: 2)
+                  if selected {
+                    RoundedRectangle(cornerRadius: 4).strokeBorder(.white, lineWidth: 2)
                   }
                 }
             }.buttonStyle(.plain).id(image.key).accessibilityLabel(image.filename)
+              .accessibilityAddTraits(selected ? .isSelected : [])
           }
         }.padding(.horizontal, 12)
       }
+      .frame(height: 44)
+      .defaultScrollAnchor(.center, for: .alignment)
       .onChange(of: row.key, initial: true) { proxy.scrollTo(row.key, anchor: .center) }
     }
   }
@@ -524,10 +573,12 @@ private struct CameraFrame: View {
         } label: {
           Image(systemName: active ? "star.fill" : "star").font(.title2)
             .foregroundStyle(active ? Color.yellow : .gray)
-            .frame(width: 46, height: 52).contentShape(Rectangle())
+            .frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
         }.accessibilityLabel("\(star) stars").accessibilityAddTraits(active ? .isSelected : [])
       }
     }.buttonStyle(.plain)
+      .padding(.horizontal, 6)
+      .background(.regularMaterial, in: Capsule())
   }
 }
 
