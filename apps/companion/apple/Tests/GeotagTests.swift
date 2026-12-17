@@ -79,7 +79,11 @@ final class AppCoreTests: XCTestCase {
       entry.clear()
       XCTAssertNil(entry.image)
       XCTAssertTrue(try pair.exists())
-      XCTAssertEqual(try pair.key().count, 32)
+      let key = try pair.key()
+      XCTAssertEqual(key.count, 32)
+      entry.restoreHotspot()
+      XCTAssertEqual(entry.render(for: pair, reuse: true), 0)
+      XCTAssertEqual(try pair.key(), key)
     }
 
     @MainActor func testPersonalHotspotSurvivesCancelAndCameraForget() throws {
