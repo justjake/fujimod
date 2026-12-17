@@ -5,9 +5,20 @@
   "base": 4294672384,
   "size": 256,
   "kind": "address-window",
+  "interrupts": [
+    {
+      "output": "interrupt",
+      "line": 125
+    }
+  ],
   "device": {
     "model": "register_block",
-    "idle_bits": [],
+    "idle_bits": [
+      {
+        "mask": 65792,
+        "offset": 248
+      }
+    ],
     "commands": [
       {
         "mask": 1,
@@ -17,7 +28,18 @@
         "word": 0
       }
     ],
-    "basis": "The TPSP reset routines in X-S10 3.11 (0x0219103c) and X-E4 2.01 (0x0204b7f0) write zero to the base word and wait for it to read one. Both configure words up to +0xf8. The virtual reset completes immediately and other words retain their writes. Physical reset timing, image processing and interrupts are unmodeled."
+    "job": {
+      "start": {
+        "mask": 1,
+        "offset": 4
+      },
+      "status": {
+        "mask": 1,
+        "offset": 248
+      },
+      "ticks": 900000
+    },
+    "basis": "The TPSP reset routines in X-S10 3.11 (0x0219103c) and X-E4 2.01 (0x0204b7f0) write zero to the base word and wait for it to read one. Both configure words up to +0xf8. The virtual reset completes immediately and other words retain their writes. Job: the X-S10 3.11 driver registers interrupt source 0x48 (0x02190e78), whose row in the interrupt source table at 0x015abe0c names GIC 125, sets bit 28 of +0x0f0 and +0x0f4 and starts a job by writing 1 to +0x004 (0x0219193c). Its handler (0x02190ca4) acknowledges by setting bit 0 of +0x0f8 (0x0219106c), marks the unit done and calls the client's callback. To release the unit the driver clears bit 28 of +0x0f0 and +0x0f4 and waits for bits 8 and 16 of +0x0f8 to read set (0x0219197c); both read set. Setting bit 0 of +0x004 starts a job that sets status bit 0 of +0x0f8 and holds GIC 125 high after 900000 ticks, until the bit is written (the ticks are declared, not measured). The client seen is the X-S10 live-view tracking step of the movie display task (request 0x0233242c, callback 0x024d1804, step 0x024d2878). Without the job its callback never runs, the step counter at 0x031c1c40 stops at 2 and the task's pending bit 0x20 at 0x031c1580 stays set, so a later recording-parameter change that restarts that task never completes. With it the step cycles through 0..4 and the bit clears. Strict X-E4 2.01, X-T3 5.11, X-T30 2.01 and X-T4 2.12 boots to 1.5G instructions start no TPSP job. What the engine computes is not modeled: its output buffers are left as they are."
   },
   "registers": [
     {
