@@ -47,6 +47,8 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber, @unchecked Sendabl
   private let sessionID = Int.random(in: 1...Int(Int32.max))
   private var generation = 0
   private var sequence = 0
+  @MainActor private var lastIdleBatterySampleMs: Int?
+  @MainActor private var batteryMonitoringBeforeIdle: Bool?
   private let version = Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0
   private let client = URLSession(configuration: .ephemeral)
   #if targetEnvironment(simulator)
@@ -131,10 +133,45 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber, @unchecked Sendabl
   }
   private static var now: Int { Int(Date().timeIntervalSince1970 * 1000) }
   func record(_ event: String, _ fields: [String: Int] = [:], at timestamp: Int64? = nil) {
+    if ["idle.Probe", "idle.Sample", "idle.End", "receiver.idle.Probe", "receiver.idle.Sample",
+        "receiver.idle.End"].contains(event)
+    {
+      Task { @MainActor in
+        let device = UIDevice.current
+        if self.batteryMonitoringBeforeIdle == nil {
+          self.batteryMonitoringBeforeIdle = device.isBatteryMonitoringEnabled
+        }
+        if !device.isBatteryMonitoringEnabled { device.isBatteryMonitoringEnabled = true }
+        let level = device.batteryLevel
+        let time = timestamp.map(Int.init) ?? Self.now
+        var localFields = fields
+        localFields["phoneBatteryPermille"] = level < 0 ? -1 : Int((level * 1000).rounded())
+        localFields["phoneChargeState"] = device.batteryState == .unknown ? -1 : device.batteryState.rawValue
+        localFields["phoneBatteryElapsedMs"] = self.lastIdleBatterySampleMs.map { time - $0 } ?? -1
+        let localEvent = event.hasPrefix("receiver.") ? event : "receiver." + event
+        if event.hasSuffix("End") {
+          self.lastIdleBatterySampleMs = nil
+          if let wasMonitoring = self.batteryMonitoringBeforeIdle {
+            device.isBatteryMonitoringEnabled = wasMonitoring
+          }
+          self.batteryMonitoringBeforeIdle = nil
+        } else {
+          self.lastIdleBatterySampleMs = time
+        }
+        let item = Signal(id: UUID().uuidString, timeMs: Int64(time), session: Int64(self.sessionID),
+                          event: localEvent, fields: localFields.mapValues(Int64.init))
+        ConnectionLog.shared.append(item)
+        self.recordRemote(event, fields, time: time)
+      }
+      return
+    }
     let time = timestamp.map(Int.init) ?? Self.now
     let item = Signal(id: UUID().uuidString, timeMs: Int64(time), session: Int64(sessionID),
                       event: event, fields: fields.mapValues(Int64.init))
     DispatchQueue.main.async { ConnectionLog.shared.append(item) }
+    recordRemote(event, fields, time: time)
+  }
+  private func recordRemote(_ event: String, _ fields: [String: Int], time: Int) {
     queue.async {
       guard self.enabled else { return }
       if event == "screen" {
