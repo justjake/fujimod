@@ -111,7 +111,7 @@ targets:
       properties:
         CFBundleDisplayName: Photo Transfer
         CFBundleShortVersionString: '0.1'
-        CFBundleVersion: '18'
+        CFBundleVersion: '19'
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
