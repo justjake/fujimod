@@ -74,12 +74,14 @@ enum Trial {
     Gallery,
     BeforeAcceptance,
     Hotspot,
+    Control,
+    ModImport,
 }
 impl Trial {
     fn probes_remote(self) -> bool {
         matches!(
             self,
-            Self::Direct | Self::Gallery | Self::BeforeAcceptance | Self::Hotspot
+            Self::Direct | Self::Gallery | Self::BeforeAcceptance | Self::Hotspot | Self::Control
         )
     }
 }
@@ -187,7 +189,7 @@ fn check_remote_entry(camera: &mut Camera, port: u16, trial: Trial, streams: [u1
             } else {
                 remote::start_legacy(&mut session).await
             };
-            if trial == Trial::Hotspot
+            if matches!(trial, Trial::Hotspot | Trial::Control)
                 && let Ok(view) = &result
             {
                 eprintln!(
@@ -196,17 +198,20 @@ fn check_remote_entry(camera: &mut Camera, port: u16, trial: Trial, streams: [u1
                     view.descriptor_bytes().len()
                 );
                 events(&mut session).await.unwrap();
-                std::thread::sleep(Duration::from_millis(50));
-                let _event = TcpStream::connect(("127.0.0.1", streams[0])).unwrap();
-                let video = TcpStream::connect(("127.0.0.1", streams[1])).unwrap();
-                video
-                    .set_read_timeout(Some(Duration::from_secs(15)))
-                    .unwrap();
-                let mut video = remote::VideoStream::new(AssertAsync::new(video), 4 << 20);
-                let frame = video.next_frame().await.unwrap();
-                eprintln!("frame {} bytes", frame.payload.len());
-                assert!(frame.payload.starts_with(&[0xff, 0xd8]));
-                assert!(frame.payload.ends_with(&[0xff, 0xd9]));
+                if trial == Trial::Hotspot {
+                    std::thread::sleep(Duration::from_millis(50));
+                    let _event = TcpStream::connect(("127.0.0.1", streams[0])).unwrap();
+                    let video = TcpStream::connect(("127.0.0.1", streams[1])).unwrap();
+                    video
+                        .set_read_timeout(Some(Duration::from_secs(5)))
+                        .unwrap();
+                    let mut video = remote::VideoStream::new(AssertAsync::new(video), 4 << 20);
+                    let frame = video.next_frame().await.unwrap();
+                    eprintln!("frame {} bytes", frame.payload.len());
+                    assert!(frame.payload.starts_with(&[0xff, 0xd8]));
+                    assert!(frame.payload.ends_with(&[0xff, 0xd9]));
+                }
+                assert!(!view.descriptor_bytes().is_empty());
                 remote::stop(&mut session, view).await.unwrap();
             }
             (session.next_transaction() - first, result)
@@ -223,7 +228,7 @@ fn check_remote_entry(camera: &mut Camera, port: u16, trial: Trial, streams: [u1
     };
 
     // Observe after a fixed interval. No emulator input depends on firmware memory.
-    if trial == Trial::Hotspot {
+    if matches!(trial, Trial::Hotspot | Trial::Control) {
         let mut last = None;
         for i in 0..200 {
             let word =
@@ -242,10 +247,17 @@ fn check_remote_entry(camera: &mut Camera, port: u16, trial: Trial, streams: [u1
                 word(0x01904f60) & 0xffff,
                 word(0xca7420),
                 word(0x0194c37c),
+                word(0x01902f0c),
+                word(0x01902f0c + 0x48),
+                word(0x01902f0c + 0x50),
+                word(0x01902f68),
+                word(0x01902f70),
+                word(0x01903288),
+                word(0x019036dc),
             ];
             if last != Some((ui, state)) {
                 eprintln!(
-                    "{}ms UI {ui:?} service/lifecycle/handlers/step/status/PTP/param/client/camera/REC/gate {state:x?}",
+                    "{}ms UI {ui:?} service/lifecycle/handlers/step/status/PTP/param/client/camera/REC/gate/image/users/open/sending/listener/event/listener {state:x?}",
                     50 * i
                 );
                 last = Some((ui, state));
@@ -254,6 +266,20 @@ fn check_remote_entry(camera: &mut Camera, port: u16, trial: Trial, streams: [u1
                 break;
             }
             camera.run_for(0.05).unwrap();
+        }
+        let net = network(camera);
+        eprintln!("bridges {}", net["pc"]["bridged"]);
+        for (kind, base, stride) in [("video", 0x01902fb8, 72), ("event", 0x01903318, 96)] {
+            for i in 0..10 {
+                let bytes = camera.read_memory(base + i * stride, 48).unwrap();
+                let values = bytes
+                    .chunks_exact(4)
+                    .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+                    .collect::<Vec<_>>();
+                if values[1] != u32::MAX || values[0] != u32::MAX {
+                    eprintln!("{kind}[{i}] {values:x?}");
+                }
+            }
         }
         if !peer.is_finished() {
             let _ = control.shutdown(std::net::Shutdown::Both);
@@ -516,7 +542,7 @@ fn run_import(body: &str, version: &str, firmware: &str, trial: Trial) {
     press(camera, "menu_ok_button", 15_000);
     press(camera, "menu_ok_button", 2000);
 
-    if trial == Trial::Hotspot {
+    if matches!(trial, Trial::Hotspot | Trial::Control | Trial::ModImport) {
         let mut schedule = boot::patch::Schedule::from_path(
             Some(std::path::Path::new("patch.toml")),
             &[0x00390000..0x00400000, 0x008a0000..0x02000000],
@@ -568,4 +594,18 @@ fn run_import(body: &str, version: &str, firmware: &str, trial: Trial) {
 fn x70_hotspot_live_view() {
     assert!(is_openable("x70-110"));
     run_import("x70", "1.10", "x70-110", Trial::Hotspot);
+}
+
+#[test]
+#[ignore = "requires an X70 library and an explicit emulator patch.toml"]
+fn x70_hotspot_control() {
+    assert!(is_openable("x70-110"));
+    run_import("x70", "1.10", "x70-110", Trial::Control);
+}
+
+#[test]
+#[ignore = "requires an X70 library and an explicit emulator patch.toml"]
+fn x70_hotspot_import() {
+    assert!(is_openable("x70-110"));
+    run_import("x70", "1.10", "x70-110", Trial::ModImport);
 }
