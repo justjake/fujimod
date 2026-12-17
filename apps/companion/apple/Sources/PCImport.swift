@@ -18,24 +18,3 @@ struct PCImportPanel: View {
     }
   }
 }
-
-struct PCProgress: View {
-  @EnvironmentObject private var session: Session
-  let progress: Double
-  var body: some View {
-    if let pc = session.view.connection.pcPhoto, pc.size > 0 {
-      VStack(spacing: 8) {
-        LabeledContent(pc.status == "Last photo" ? "Last photo" : "Current photo") {
-          Text("\((pc.kilobytesPerSecond ?? 0).formatted()) KB/s").fontWeight(.semibold)
-        }
-        ProgressView(value: pc.photoProgress)
-        LabeledContent("Received", value: String(format: "%.2f / %.2f MB", Double(pc.received)/1e6, Double(pc.size)/1e6))
-          .font(.footnote).foregroundStyle(.secondary)
-        if progress > 0 && progress < 1 {
-          LabeledContent("Batch", value: progress.formatted(.percent))
-          ProgressView(value: progress).tint(.green)
-        }
-      }.monospacedDigit()
-    }
-  }
-}
