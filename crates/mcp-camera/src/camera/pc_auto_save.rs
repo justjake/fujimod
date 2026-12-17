@@ -2,6 +2,7 @@
 //! photo with PC AUTO SAVE; `fujimod-fuji-wireless` imports the photo through
 //! the PC's bridge to the camera's PTP port, and the camera completes the
 //! import.
+use super::camera_remote::StreamPorts;
 use super::*;
 use fujimod_fuji_wireless::{
     Client, PTP_PORT, Photo, Result as ImportResult, connect,
@@ -196,8 +197,6 @@ fn the_x70_completes_when_the_pc_already_has_every_photo() {
 fn the_x100t_sends_a_photo_to_the_registered_pc() {
     run_import("x100t", "1.11", "x100t-111", Trial::Import);
 }
-
-use super::camera_remote::StreamPorts;
 
 /// Exercise the SDK's low-level sequences directly. The high-level client
 /// correctly refuses state 3 before attempting remote negotiation.

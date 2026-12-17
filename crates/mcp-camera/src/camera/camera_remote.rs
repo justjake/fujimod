@@ -63,6 +63,8 @@ fn x70_stock_camera_remote() {
     let ports =
         [PTP_PORT, EVENT_PORT, VIDEO_PORT].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
     let [port, events, video] = ports.map(|listener| listener.local_addr().unwrap().port());
+    // The MT5931 scan needs a neighboring beacon for channel selection.
+    // Only the virtual phone bridges TCP to the camera itself.
     let nearby = json!({
         "ssid": "Neighbor", "bssid": [2, 0, 0, 0, 0, 1],
         "channel": 6, "rcpi": 80, "gateway": [192, 168, 4, 1],
@@ -72,10 +74,15 @@ fn x70_stock_camera_remote() {
     });
     let request = OpenRequest {
         camera: serde_json::from_value(json!({
-            "body":"x70", "firmware":"1.10", "boot_cache":false, "access_point":nearby,
-            "phone":{"address":[2,0,0,0,0,9],"bridge":[{"host_port":port,"camera_port":PTP_PORT},
-              {"host_port":events,"camera_port":EVENT_PORT},
-              {"host_port":video,"camera_port":VIDEO_PORT}]}
+            "body": "x70", "firmware": "1.10", "boot_cache": false, "access_point": nearby,
+            "phone": {
+                "address": [2, 0, 0, 0, 0, 9],
+                "bridge": [
+                    {"host_port": port, "camera_port": PTP_PORT},
+                    {"host_port": events, "camera_port": EVENT_PORT},
+                    {"host_port": video, "camera_port": VIDEO_PORT}
+                ]
+            }
         }))
         .unwrap(),
         base: PathBuf::from("/requests"),
@@ -91,22 +98,18 @@ fn x70_stock_camera_remote() {
         }
         camera.run_for(1.0).unwrap();
     }
-    let screen = |camera: &Camera| {
-        if let Some(png) = camera.latest_png() {
-            let screen =
-                std::env::temp_dir().join(format!("x70-remote-{}.png", std::process::id()));
-            std::fs::write(&screen, png).unwrap();
-            eprintln!("Wireless Communication screen: {}", screen.display());
-        }
-    };
     let state = phone(&camera);
+    assert!(state["ssid"].as_str().unwrap().starts_with("FUJIFILM-X70-"));
     let lease = &state["dhcp"]["Bound"];
     assert_eq!(lease["server"], json!([192, 168, 0, 1]), "{state}");
     let ip: [u8; 4] = serde_json::from_value(lease["address"].clone()).unwrap();
     eprintln!("X70 lease {lease}");
     assert!(fujimod_fuji_wireless::camera_remote_local(ip.into()));
     camera.run_for(0.5).unwrap();
+    // Connect and close once just as Companion discovery does. The user's
+    // subsequent remote session needs explicit approval on the X70.
     for live in [false, true] {
+        let (ready, request) = std::sync::mpsc::channel();
         let peer = std::thread::spawn(move || {
             block_on(async move {
                 let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -120,6 +123,7 @@ fn x70_stock_camera_remote() {
                 assert!(camera.name.contains("X70"), "{}", camera.name);
                 let mut control = CameraSession::new(session, Purpose::Remote);
                 if live {
+                    ready.send(()).unwrap();
                     let access = Access {
                         polls: 100,
                         interval: Duration::from_millis(50),
@@ -143,16 +147,18 @@ fn x70_stock_camera_remote() {
                         .await
                         .unwrap();
                     assert!(frame.payload.starts_with(&[0xff, 0xd8]));
+                    assert!(frame.payload.ends_with(&[0xff, 0xd9]));
                     eprintln!("Live view: {} bytes", frame.payload.len());
                 }
                 control.close(Duration::from_secs(3)).await.unwrap();
             })
         });
-        for tick in 0..160 {
+        for _ in 0..160 {
             if peer.is_finished() {
                 break;
             }
-            if live && tick == 12 {
+            if request.try_recv().is_ok() {
+                camera.run_for(1.0).unwrap();
                 camera
                     .press("menu_ok_button", crate::PressAction::Press, None, 400)
                     .unwrap();
@@ -164,7 +170,6 @@ fn x70_stock_camera_remote() {
         if !live {
             // Discovery must leave the AP usable while the user picks an action.
             camera.run_for(10.0).unwrap();
-            screen(&camera);
             assert_eq!(phone(&camera)["dhcp"]["Bound"], *lease);
         }
     }
