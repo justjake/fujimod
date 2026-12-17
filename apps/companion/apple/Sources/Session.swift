@@ -11,7 +11,17 @@ import SwiftUI
   private let runtime = TransferRuntime()
   private var worker: Worker?
   var destination: String { "FUJI-" + guid.uuidString.prefix(6) }
-  private var pairing: TransferPairing
+  private var primaryPairing: TransferPairing
+  private var directoryKey = "CameraDirectory"
+
+  private func keyStore(for id: String, primary: String) -> TransferPairing {
+    id == primary ? primaryPairing : TransferPairing(account: primaryPairing.account + "." + id)
+  }
+
+  private var pairing: TransferPairing {
+    guard let book = view.connection.directory, let first = book.entries.first else { return primaryPairing }
+    return keyStore(for: book.selected, primary: first.id)
+  }
   let entry = PairingEntry()
   let assets = PhotoAdapter()
   private let files: RecipeFiles
@@ -44,7 +54,7 @@ import SwiftUI
       core = AppCore()
     #endif
     guid = defaults.string(forKey: "guid").flatMap(UUID.init(uuidString:)) ?? UUID()
-    pairing = TransferPairing(account: "hotspot-" + guid.uuidString)
+    primaryPairing = TransferPairing(account: "hotspot-" + guid.uuidString)
     #if DEBUG && targetEnvironment(simulator)
       if let id = defaults.string(forKey: "TestRecipeLibrary") {
         files = RecipeFiles(folder: URL.temporaryDirectory.appending(path: id))
@@ -73,15 +83,27 @@ import SwiftUI
       let local = defaults.string(forKey: "guid").flatMap(UUID.init(uuidString:))
       let state = try PairingAnchor().resolve(local: local, receive: savedPreference("pairedReceive"))
       guid = state.guid
-      pairing = TransferPairing(account: "hotspot-" + guid.uuidString)
+      primaryPairing = TransferPairing(account: "hotspot-" + guid.uuidString)
       defaults.set(guid.uuidString, forKey: "guid")
       #if DEBUG && targetEnvironment(simulator)
         if defaults.bool(forKey: "LiveTestPeer") {
-          pairing = TransferPairing(account: "test-" + guid.uuidString)
-          try pairing.prepareTestPeer(in: URL.cachesDirectory.appending(path: "Peer"))
+          primaryPairing = TransferPairing(account: "test-" + guid.uuidString)
+          directoryKey = "TestDirectory." + (defaults.string(forKey: "camera") ?? "")
+          try primaryPairing.prepareTestPeer(in: URL.cachesDirectory.appending(path: "Peer"))
         }
       #endif
-      let profile = try pairing.exists() ? pairing.identity() : nil
+      let profile = try primaryPairing.exists() ? primaryPairing.identity() : nil
+      var directory: CameraDirectory?
+      if let data = defaults.data(forKey: directoryKey) {
+        var saved = try CameraDirectory.bincodeDeserialize(input: Array(data))
+        if let first = saved.entries.first {
+          for i in saved.entries.indices {
+            let store = keyStore(for: saved.entries[i].id, primary: first.id)
+            saved.entries[i].sync = try store.exists() ? store.identity() : nil
+          }
+          directory = saved
+        }
+      }
       var resume = profile == nil ? savedPreference("receive") : state.receive
       Diagnostics.shared.record("pairingRestore", ["paired": profile == nil ? 0 : 1,
         "restored": local == nil ? 1 : 0, "enabled": resume == false ? 0 : 1])
@@ -91,11 +113,15 @@ import SwiftUI
       for (id, name) in defaults.dictionary(forKey: "CameraNicknames") as? [String: String] ?? [:] {
         connect(.renameCamera(id: id, name: name))
       }
-      if let names = defaults.stringArray(forKey: "registeredCameras") {
-        connect(.restoreCameras(names))
+      if let directory {
+        connect(.restoreDirectory(directory))
+      } else {
+        if let names = defaults.stringArray(forKey: "registeredCameras") {
+          connect(.restoreCameras(names))
+        }
+        if let address = defaults.string(forKey: "PCAddress") { connect(.restoreAddress(address)) }
+        if let peer = defaults.string(forKey: "LastPeer") { connect(.restorePeer(peer)) }
       }
-      if let address = defaults.string(forKey: "PCAddress") { connect(.restoreAddress(address)) }
-      if let peer = defaults.string(forKey: "LastPeer") { connect(.restorePeer(peer)) }
       connect(
         .launch(
           Launch(
@@ -148,8 +174,12 @@ import SwiftUI
   }
   private func consume(_ requests: [Request]) throws {
     if requests.contains(where: { if case .render = $0.effect { true } else { false } }) {
+      let prior = view.connection.directory
       view = try core.view()
       let next = view.connection
+      if let directory = next.directory, directory != prior {
+        defaults.set(Data(try directory.bincodeSerialize()), forKey: directoryKey)
+      }
       if let name = view.diagnosticEvent { Diagnostics.shared.record(name) }
       if let name = view.pcEvent { Diagnostics.shared.record(name) }
       for sample in next.signals {

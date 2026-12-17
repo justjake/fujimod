@@ -7,7 +7,7 @@ struct DeliveryWidget: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: DeliveryActivity.self) { context in
       let transfer = Delivery(context)
-      DeliveryPanel(transfer: transfer)
+      DeliveryPanel(transfer: transfer, asset: context.attributes.illustration)
         .widgetURL(transfer.phase.tapURL)
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -16,7 +16,7 @@ struct DeliveryWidget: Widget {
       let transfer = Delivery(context)
       return DynamicIsland {
         DynamicIslandExpandedRegion(.bottom) {
-          DeliveryPanel(transfer: transfer).padding(.horizontal, 6)
+          DeliveryPanel(transfer: transfer, asset: context.attributes.illustration).padding(.horizontal, 6)
         }
       } compactLeading: {
         Image(systemName: transfer.compactSymbol)
@@ -72,6 +72,7 @@ private struct CompactValue: View {
 
 private struct DeliveryPanel: View {
   let transfer: Delivery
+  let asset: String?
   var body: some View {
     if transfer.standby {
       HStack(spacing: 12) {
@@ -103,11 +104,7 @@ private struct DeliveryPanel: View {
   }
 
   private var illustration: UIImage? {
-    let model = transfer.camera.uppercased().filter { $0.isLetter || $0.isNumber }
-    guard let name = ["X70", "X100T"].first(where: {
-      model == $0 || model == "FUJIFILM" + $0
-    }) else { return nil }
-    return UIImage(named: name)
+    asset.flatMap { UIImage(named: $0) }
   }
 }
 
