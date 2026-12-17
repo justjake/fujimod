@@ -54,9 +54,9 @@ source-observed acknowledgment (including its trailing NUL). Validate the
 advertised endpoint against the accepted network peer before opening the PTP
 session. The codec does not imply trust in a LAN advertisement.
 
-Tests use scripted peers. The [legacy location encoder](GEOTAG.md) supports
-one explicit D500 write after the caller has established geotagging mode.
-The complete handshake still needs verification. BLE GPS synchronization
+The [legacy location API](GEOTAG.md) supports a single prepared D500 write
+and a dedicated experimental Camera Remote session. The latter runs against
+a TCP loopback peer and still needs hardware verification. BLE GPS synchronization
 lives in `fujimod-fuji-bluetooth`.
 
 ## Remote photography

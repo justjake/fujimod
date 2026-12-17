@@ -92,6 +92,79 @@ async fn notify(stream: &mut TcpStream, code: u16, tx: u32, size: u32) -> Result
     Ok(())
 }
 
+async fn grant_legacy_access(commands: &TcpListener) -> Result<StreamTransport<TcpStream>> {
+    let (mut socket, _) = commands.accept().await.map_err(io)?;
+    socket.read_exact(&mut [0; 82]).await.map_err(io)?;
+    let mut ack = vec![36, 0, 0, 0, 2, 0, 0, 0];
+    ack.extend([0; 20]);
+    ack.extend(b"X\x007\x000\x00\x00\x00");
+    socket.write_all(&ack).await.map_err(io)?;
+    let mut stream = StreamTransport::new(socket);
+    let cmd = &mut stream;
+    reply(cmd, 1, 0x1002, &[1], &[]).await?;
+    reply(cmd, 2, 0x1015, &[0xd212], &[1, 0, 0, 0xdf, 2, 0, 0, 0]).await?;
+    for (tx, property, value) in [
+        (3, 0xdf22, 1u32),
+        (4, 0xdf24, 1),
+        (5, 0xdf25, 0),
+        (6, 0xdf28, 0),
+    ] {
+        reply(cmd, tx, 0x1015, &[property], &value.to_le_bytes()).await?;
+    }
+    Ok(stream)
+}
+
+#[test]
+fn location_uses_one_command_connection_and_closes_after_one_write() {
+    block_on(async {
+        let (commands, addr) = listener().await;
+        let fix = crate::geotag::LegacyLocation::from_degrees(-10., 20., "2026:01:01 01:02:03.004")
+            .unwrap();
+        let camera = async {
+            let cmd = &mut grant_legacy_access(&commands).await?;
+            reply(cmd, 7, 0x1016, &[0xdf01], &10u16.to_le_bytes()).await?;
+            reply(cmd, 8, 0x1015, &[0xdf31], &2u32.to_le_bytes()).await?;
+            reply(cmd, 9, 0x1016, &[0xdf31], &2u32.to_le_bytes()).await?;
+            reply(cmd, 10, 0x1016, &[0xd500], &fix.encode()).await?;
+            reply(cmd, 11, 0x1003, &[], &[]).await
+        };
+        let phone = async {
+            let mut link = open_at(
+                addr,
+                Some(LOCAL),
+                "FujiMod",
+                Purpose::Geotag,
+                TIME,
+                pending(),
+            )
+            .await?;
+            let access = Access {
+                polls: 1,
+                interval: Duration::ZERO,
+            };
+            assert!(link.session.import().is_none());
+            link.session
+                .send_location(access, TIME, pending(), || Some(fix.clone()))
+                .await?;
+            assert!(
+                link.session
+                    .send_location(access, TIME, pending(), || panic!("repeat disclosure"))
+                    .await
+                    .is_err()
+            );
+            link.session.close(TIME).await.unwrap();
+            Ok(())
+        };
+        let (a, b) = zip(
+            bounded(TIME, pending(), camera),
+            bounded(TIME, pending(), phone),
+        )
+        .await;
+        a.unwrap();
+        b.unwrap();
+    });
+}
+
 #[test]
 fn legacy_live_frame_exposure_preview_and_teardown() {
     block_on(async {
@@ -99,23 +172,7 @@ fn legacy_live_frame_exposure_preview_and_teardown() {
         let (events, event_addr) = listener().await;
         let (video, video_addr) = listener().await;
         let camera = async {
-            let (mut socket, _) = commands.accept().await.map_err(io)?;
-            socket.read_exact(&mut [0; 82]).await.map_err(io)?;
-            let mut ack = vec![36, 0, 0, 0, 2, 0, 0, 0];
-            ack.extend([0; 20]);
-            ack.extend(b"X\x007\x000\x00\x00\x00");
-            socket.write_all(&ack).await.map_err(io)?;
-            let cmd = &mut StreamTransport::new(socket);
-            reply(cmd, 1, 0x1002, &[1], &[]).await?;
-            reply(cmd, 2, 0x1015, &[0xd212], &[1, 0, 0, 0xdf, 2, 0, 0, 0]).await?;
-            for (tx, property, value) in [
-                (3, 0xdf22, 1u32),
-                (4, 0xdf24, 1),
-                (5, 0xdf25, 0),
-                (6, 0xdf28, 0),
-            ] {
-                reply(cmd, tx, 0x1015, &[property], &value.to_le_bytes()).await?;
-            }
+            let cmd = &mut grant_legacy_access(&commands).await?;
             reply(cmd, 7, 0x1016, &[0xdf01], &[5, 0]).await?;
             reply(cmd, 8, 0x1015, &[0xdf24], &[1, 0]).await?;
             reply(cmd, 9, 0x1016, &[0xdf24], &0x200ffu32.to_le_bytes()).await?;
