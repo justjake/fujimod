@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 pub struct Shooting {
     pub lens: Option<String>,
     pub rating: Option<u8>,
+    pub captured: Option<String>,
     pub film: Option<String>,
     pub dimensions: Option<[u32; 2]>,
     focal_mm: Option<f64>,
@@ -91,6 +92,12 @@ impl Reader<'_> {
         };
         Shooting {
             film,
+            // Preserve the local wall clock. Some PTP catalogs supply the
+            // filesystem time for every photo instead of DateTimeOriginal.
+            captured: m.capture_time().ok().flatten().and_then(|_| {
+                let date = ascii(m.exif.get(&0x9003)?, 19)?;
+                Some(date.replace(':', "").replace(' ', "T"))
+            }),
             // Stock X70 playback writes the rating into the Fujifilm MakerNote.
             rating: m
                 .recipe_integer(0x1431)
@@ -220,6 +227,7 @@ mod tests {
                 little_endian,
                 image: BTreeMap::new(),
                 exif: BTreeMap::from([
+                    field(0x9003, 2, b"2026:12:17 14:04:00\0".to_vec()),
                     field(0x829a, 5, fraction(10, 2500)),
                     field(0x829d, 5, fraction(28, 10)),
                     field(0x920a, 5, fraction(185, 10)),
@@ -236,6 +244,7 @@ mod tests {
                 ]),
             };
             let shot = Reader(&m).shooting();
+            assert_eq!(shot.captured.as_deref(), Some("20261217T140400"));
             assert_eq!(shot.rating, Some(4));
             assert_eq!(shot.dimensions, Some([4896, 3264]));
             assert_eq!(shot.lens.as_deref(), Some("Test lens"));

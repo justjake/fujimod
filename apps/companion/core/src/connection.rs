@@ -1038,7 +1038,11 @@ impl Connection {
                             selected: g.selected.contains_key(&i.handle),
                             saved: i.saved,
                             preview: i.preview,
-                            capture_date: i.photo.capture_date.clone(),
+                            capture_date: i
+                                .shooting
+                                .as_ref()
+                                .and_then(|s| s.captured.clone())
+                                .unwrap_or_else(|| i.photo.capture_date.clone()),
                             size: i.photo.size,
                             width: i
                                 .shooting
