@@ -181,6 +181,7 @@ impl Connect {
             Self::Check => "Connect.check",
             Self::Expired(_) => "Connect.expired",
             Self::RestorePeer(_) => "Connect.restorePeer",
+            Self::DestinationDefaults { .. } | Self::EditDestination(_) => return None,
             Self::EditAddress(_) => "Connect.editAddress",
             Self::RestoreAddress(_)
             | Self::Route(_)

@@ -66,15 +66,6 @@ pub(super) fn run(
         .map(|error| format!("Fujimod unavailable · {error}"));
     let live = live.unwrap_or(None);
     let pc = || -> Result<()> {
-        if opts.name.is_empty()
-            || opts.name.len() > 25
-            || !opts
-                .name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        {
-            return Err("Invalid destination name".into());
-        }
         let direct = opts.direct.as_deref().map(local_address).transpose()?;
         let mut ports = Ports {
             register: Listener::bind(Purpose::Register, &opts.name)?,

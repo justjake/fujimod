@@ -4,6 +4,7 @@ use crate::profiles::{CameraBook, CameraDirectory, CameraSlot, PairingKind};
 use crate::{Phase, Transfers, View, browse::GalleryAction};
 use crux_core::capability::Operation;
 use facet::Facet;
+use fujimod_fuji_wireless::discovery::listener::Listener;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize, Facet)]
@@ -71,6 +72,11 @@ pub enum Connect {
         id: String,
         name: String,
     },
+    DestinationDefaults {
+        fallback: String,
+        hotspot: String,
+    },
+    EditDestination(Option<String>),
     RestorePeer(String),
     EditAddress(String),
     RestoreAddress(String),
@@ -190,6 +196,9 @@ pub struct CameraProfile {
 #[derive(Serialize, Facet)]
 pub struct ConnectionScreen {
     book: Option<CameraBook>,
+    destination: String,
+    automatic_destination: String,
+    custom_destination: Option<String>,
     bodies: Vec<BodyOption>,
     can_select_camera: bool,
     pub cameras: Vec<CameraProfile>,
@@ -240,6 +249,8 @@ pub struct Connection {
     background: Option<u64>,
     generation: u64,
     directory: CameraDirectory,
+    automatic_destination: String,
+    custom_destination: Option<String>,
     slots: Vec<CameraSlot>,
     restored: bool,
     search: Option<String>,
@@ -257,7 +268,36 @@ pub struct Connection {
     status: View,
     launched: bool,
 }
+// Only the importer name is shortened. The original SSID goes into the QR code.
+fn importer_name(input: &str) -> Option<String> {
+    let mut name = String::new();
+    let mut space = false;
+    for c in input.trim().chars() {
+        if !c.is_ascii_graphic() {
+            if c != '’' {
+                space = !name.is_empty();
+            }
+            continue;
+        }
+        if name.len() + usize::from(space) >= Listener::MAX_NAME_LEN {
+            break;
+        }
+        if space {
+            name.push('-');
+            space = false;
+        }
+        name.push(c);
+    }
+    Listener::valid_name(&name).then_some(name)
+}
+
 impl Connection {
+    fn destination(&self) -> &str {
+        self.custom_destination
+            .as_deref()
+            .unwrap_or(&self.automatic_destination)
+    }
+
     fn status_label(&self) -> &'static str {
         match self.run {
             Run::Stopping => "Stopping",
@@ -537,6 +577,25 @@ impl Connection {
                     let (more, auth) = self.update(Start, service);
                     tasks.extend(more);
                     return (tasks, auth);
+                }
+            }
+            DestinationDefaults { fallback, hotspot } if !self.launched || self.pairing => {
+                self.automatic_destination = importer_name(&hotspot).unwrap_or(fallback);
+            }
+            EditDestination(value) if !self.launched || self.can_reconfigure() => {
+                let name = value.as_deref().and_then(importer_name);
+                if value.is_some() && name.is_none() {
+                    self.issue = Some("Enter a destination name using ASCII characters.".into());
+                    return (tasks, None);
+                }
+                self.issue = None;
+                let changed =
+                    self.destination() != name.as_deref().unwrap_or(&self.automatic_destination);
+                self.custom_destination = name;
+                if changed && self.run == Run::Running {
+                    self.restart_receiver = true;
+                    self.run = Run::Stopping;
+                    tasks.push(Device::Stop);
                 }
             }
             RestorePeer(value) if self.directory.current().peer.is_none() => {
@@ -1029,6 +1088,9 @@ impl Connection {
         };
         ConnectionScreen {
             book: self.launched.then(|| self.book()),
+            destination: self.destination().to_owned(),
+            automatic_destination: self.automatic_destination.clone(),
+            custom_destination: self.custom_destination.clone(),
             bodies: self
                 .search
                 .as_deref()

@@ -34,6 +34,16 @@ pub struct Listener {
     notify_port: u16,
 }
 impl Listener {
+    /// Discovery uses ASCII and the same name must fit the PTP introduction.
+    pub const MAX_NAME_LEN: usize = crate::connection::NAME_UNITS;
+
+    pub fn valid_name(name: &str) -> bool {
+        !name.is_empty()
+            && name.len() <= Self::MAX_NAME_LEN
+            && name != "*"
+            && name.bytes().all(|b| b.is_ascii_graphic())
+    }
+
     /// Bind both sockets on all IPv4 interfaces using the standard purpose port.
     pub fn bind(purpose: Purpose, name: &str) -> io::Result<Self> {
         Self::bind_at(
@@ -54,12 +64,7 @@ impl Listener {
         bind: SocketAddrV4,
         notify_port: u16,
     ) -> io::Result<Self> {
-        if name.is_empty()
-            || name.len() > crate::connection::NAME_UNITS
-            || name == "*"
-            || !name.bytes().all(|b| b.is_ascii_graphic())
-            || notify_port == 0
-        {
+        if !Self::valid_name(name) || notify_port == 0 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "invalid importer name or notify port",
