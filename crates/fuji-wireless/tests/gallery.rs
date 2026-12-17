@@ -353,6 +353,32 @@ fn negotiation_records_access_and_versions() {
     });
 }
 #[test]
+fn stock_x70_reports_no_xapp_revision() {
+    block_on(async {
+        for xapp in [vec![], vec![1, 2, 3]] {
+            let empty = xapp.is_empty();
+            let steps = vec![
+                get(EVENTS, vec![1, 0, 0, 0xdf, 2, 0, 0, 0]),
+                get(0xdf22, vec![3, 0, 0, 0]),
+                get(0xdf24, vec![12, 0, 2, 0]),
+                get(0xdf25, vec![5, 0, 0, 0]),
+                get(0xdf28, xapp),
+            ];
+            let mut s = Session::attached(Script::new(steps), 1);
+            let result = negotiate(&mut s, 1, std::time::Duration::ZERO).await;
+            if empty {
+                let n = result.unwrap();
+                assert_eq!(n.profile(), Profile::LegacyRemote);
+                assert_eq!(n.xapp_view_version, None);
+            } else {
+                assert!(result.is_err());
+            }
+            s.into_inner().done();
+        }
+    });
+}
+
+#[test]
 fn access_timeout_performs_no_mode_writes() {
     block_on(async {
         let mut s = Session::attached(Script::new(vec![get(EVENTS, vec![0, 0])]), 1);
