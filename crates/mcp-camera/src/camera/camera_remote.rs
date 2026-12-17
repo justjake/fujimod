@@ -351,13 +351,26 @@ fn x70_companion_review_peer() {
         &browse.original,
     )
     .unwrap();
+    // The UI test can also run against full-color walkthrough JPEGs.
+    // Supply a folder containing DSCF0001.JPG and DSCF0002.JPG at minimum.
+    if let Some(samples) = std::env::var_os("COMPANION_REVIEW_JPEGS") {
+        let destination = browse.root.join("sd-card/DCIM/100_FUJI");
+        for number in 1..=24 {
+            let name = format!("DSCF{number:04}.JPG");
+            let source = PathBuf::from(&samples).join(&name);
+            if number > 2 && !source.exists() {
+                break;
+            }
+            std::fs::copy(source, destination.join(name)).unwrap();
+        }
+    }
     let (mut camera, _) = hosted(Some(&browse), PTP_PORT, EVENT_PORT, VIDEO_PORT);
     eprintln!("Waiting for Companion Review");
     let mut confirmed = 0;
     let mut restarted = false;
     // XCTest and PhotoKit run on wall time even when the firmware runs faster.
     let start = std::time::Instant::now();
-    while start.elapsed() < Duration::from_secs(90) {
+    while start.elapsed() < Duration::from_secs(150) {
         camera.run_for(0.1).unwrap();
         std::thread::sleep(Duration::from_millis(30));
         let state = phone(&camera);
