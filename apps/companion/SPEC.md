@@ -151,9 +151,11 @@ protocol. A stock registration alone cannot authorize Fujimod writes.
 
 **iPhone Live Activities** — Listen on foreground launch unless paused. The first
 camera HELLO alerts once while the user is in Settings. Tapping Check Personal Hotspot
-on the Lock Screen or Dynamic Island opens iOS Settings. The system may show
-the top level instead of Personal Hotspot. If it rejects the hotspot URL, open
-Fujimod’s settings. All other states open Camera. Track each camera in its own activity.
+on the Lock Screen or Dynamic Island uses the same Settings links as Open
+Personal Hotspot Settings on Camera. Try `settings-navigation`, `prefs`, then
+`App-Prefs` until iOS accepts a URL. iOS can open Settings or Apps without
+reaching Personal Hotspot. If it rejects all three, open Fujimod’s settings.
+All other states open Camera. Track each camera in its own activity.
 Pause and Resume apply to both paired delivery and PC AUTO SAVE.
 Keep the model and status together on the left and the cropped camera drawing
 on the right. During imports, replace the drawing with Photo and Queue meters.
