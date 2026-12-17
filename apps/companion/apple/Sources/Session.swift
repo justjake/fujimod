@@ -88,6 +88,9 @@ import SwiftUI
       #if DEBUG && targetEnvironment(simulator)
         if defaults.bool(forKey: "LiveTestPeer") { resume = savedPreference("receive") }
       #endif
+      for (id, name) in defaults.dictionary(forKey: "CameraNicknames") as? [String: String] ?? [:] {
+        connect(.renameCamera(id: id, name: name))
+      }
       if let names = defaults.stringArray(forKey: "registeredCameras") {
         connect(.restoreCameras(names))
       }
@@ -118,6 +121,14 @@ import SwiftUI
     #endif
   }
   func recipe(_ input: LibraryEvent) { send(.library(input)) }
+  func renameCamera(_ id: String, to name: String) {
+    let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    var names = defaults.dictionary(forKey: "CameraNicknames") as? [String: String] ?? [:]
+    names[id] = name.isEmpty ? nil : name
+    defaults.set(names, forKey: "CameraNicknames")
+    connect(.renameCamera(id: id, name: name))
+  }
+
   func linkPlayback(sync: String, playback: String, linked: Bool) {
     defaults.set(["sync": sync, "playback": playback, "linked": linked], forKey: "PlaybackLink")
     connect(.linkPlayback(sync: sync, playback: playback, linked: linked))
