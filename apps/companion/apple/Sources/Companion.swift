@@ -166,11 +166,6 @@ private struct CameraHome: View {
       .listRowBackground(Color.clear)
     }
     Section {
-      ConnectionLink()
-      Button(v.primary) { session.connect(v.action) }
-        .disabled(!v.enabled)
-    }
-    Section {
       if let failure {
         VStack(alignment: .leading, spacing: 6) {
           Text(failure.message).font(.headline)
@@ -188,12 +183,15 @@ private struct CameraHome: View {
           Text("Pairing again clears the transfer queue. The photos stay on the SD card.")
             .foregroundStyle(.secondary)
         }.font(.subheadline)
-      } else if v.pcPhoto != nil {
-        PCProgress(progress: v.progress)
       } else if v.camera != nil {
-        TransferDetails(delivery: v.delivery)
+        TransferDetails(connection: v)
       }
       if let issue = v.issue ?? v.delivery.issue { Text(issue).foregroundStyle(.orange) }
+    }
+    Section {
+      ConnectionLink()
+      Button(v.primary) { session.connect(v.action) }
+        .disabled(!v.enabled)
     }
     Section {
       DisclosureGroup("PC AUTO SAVE") {

@@ -44,61 +44,9 @@ struct DeliveryWidget: Widget {
   }
 }
 
-private struct Delivery {
-  let camera: String
-  let state: DeliveryActivity.ContentState
-  let phase: DeliveryActivity.Phase
-
+private extension Delivery {
   init(_ context: ActivityViewContext<DeliveryActivity>) {
     self.init(camera: context.attributes.camera, state: context.state, stale: context.isStale)
-  }
-
-  init(camera: String, state: DeliveryActivity.ContentState, stale: Bool) {
-    self.camera = camera
-    self.state = state
-    phase = state.displayPhase(stale: stale)
-  }
-
-  var completed: Int { max(0, state.completed) }
-  var finished: Bool { phase == .complete }
-  var active: Bool { phase == .importing }
-  var waiting: Bool { phase == .waiting || phase == .disconnected }
-  var standby: Bool { phase == .listening || phase == .connected }
-  var photo: Double { state.progress.isFinite ? min(1, max(0, state.progress)) : 0 }
-  var total: Int { completed + state.depth }
-  var batch: Double { finished ? 1 : (Double(completed) + photo) / Double(max(1, total)) }
-
-  var status: LocalizedStringKey {
-    switch phase {
-    case .listening: "Listening"
-    case .connected: "Connected"
-    case .importing: "Importing"
-    case .paused: "Paused"
-    case .waiting: "Waiting for Camera"
-    case .disconnected: "Check Personal Hotspot"
-    case .complete: "Import Complete"
-    }
-  }
-
-  var symbol: String {
-    switch phase {
-    case .listening: "dot.radiowaves.left.and.right"
-    case .connected: "personalhotspot"
-    case .importing: "photo.badge.arrow.down.fill"
-    case .paused: "pause.circle.fill"
-    case .waiting: "clock.fill"
-    case .disconnected: "personalhotspot.slash"
-    case .complete: "checkmark.circle.fill"
-    }
-  }
-
-  var compactSymbol: String { active ? "arrow.down.circle.fill" : symbol }
-  var tint: Color {
-    switch phase {
-    case .listening, .importing: .blue
-    case .connected, .complete: .green
-    default: .orange
-    }
   }
 }
 
@@ -163,15 +111,6 @@ private struct DeliveryPanel: View {
   }
 }
 
-private struct LastContact: View {
-  let transfer: Delivery
-  var body: some View {
-    if let date = transfer.state.lastContact, transfer.phase != .connected {
-      Text("Last contact \(date, style: .relative)").font(.caption).foregroundStyle(.secondary)
-    }
-  }
-}
-
 private struct StatusIcon: View {
   let transfer: Delivery
 
@@ -213,77 +152,5 @@ private struct DeliveryHeader: View {
       StatusLabel(transfer: transfer).layoutPriority(1)
     }
     .accessibilityElement(children: .combine)
-  }
-}
-
-private struct DeliveryProgress: View {
-  let transfer: Delivery
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 7) {
-      if !transfer.finished {
-        Meter(title: "Photo", fraction: transfer.photo, tint: transfer.tint) {
-          Text(transfer.photo, format: .percent.precision(.fractionLength(0)))
-        }
-      }
-      Meter(title: "Queue", fraction: transfer.batch, tint: transfer.active ? .teal : transfer.tint) {
-        Text("\(transfer.completed) of \(transfer.total)")
-      }
-      if transfer.waiting {
-        LastContact(transfer: transfer)
-      } else if transfer.active {
-        Metrics(state: transfer.state)
-      }
-    }
-    .font(.caption.weight(.medium))
-    .monospacedDigit()
-  }
-}
-
-private struct Meter<Value: View>: View {
-  let title: LocalizedStringKey
-  let fraction: Double
-  let tint: Color
-  @ViewBuilder let value: () -> Value
-
-  var body: some View {
-    VStack(spacing: 3) {
-      HStack {
-        Text(title).foregroundStyle(.secondary)
-        Spacer(minLength: 4)
-        value()
-      }
-      ProgressView(value: fraction)
-        .progressViewStyle(.linear)
-        .tint(tint)
-        .accessibilityHidden(true)
-    }
-    .accessibilityElement(children: .combine)
-  }
-}
-
-private struct Metrics: View {
-  let state: DeliveryActivity.ContentState
-
-  @ViewBuilder var body: some View {
-    if (state.kilobytesPerSecond ?? -1) >= 0 || (state.remainingSeconds ?? -1) >= 0 {
-      values
-    }
-  }
-
-  private var values: some View {
-    HStack(spacing: 6) {
-      if let rate = state.kilobytesPerSecond, rate >= 0 {
-        Text("\(rate, format: .number) KB/s")
-          .accessibilityLabel("\(rate) kilobytes per second")
-      }
-      Spacer(minLength: 0)
-      if let seconds = state.remainingSeconds, seconds >= 0, state.kilobytesPerSecond != 0 {
-        let duration = Duration.seconds(seconds)
-        Text("\(duration, format: .units(allowed: [.hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 2)) remaining")
-          .multilineTextAlignment(.trailing)
-      }
-    }
-    .foregroundStyle(.secondary)
   }
 }

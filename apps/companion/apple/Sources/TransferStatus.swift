@@ -178,28 +178,15 @@ extension DeliveryActivity.ContentState {
 
 struct TransferDetails: View {
   @ObservedObject private var status = TransferStatus.shared
-  let delivery: DeliveryScreen
+  let connection: ConnectionScreen
   var body: some View {
-    if let s = delivery.current {
-      let total = s.total
-      VStack(alignment: .leading, spacing: 8) {
-        LabeledContent("Queue") {
-          Text("\(s.completed) of \(total) saved · \(s.depth) left")
-        }
-        ProgressView(value: s.queueProgress).tint(.green)
-        LabeledContent("Current Photo") {
-          Text(s.photoProgress, format: .percent.precision(.fractionLength(0)))
-        }.padding(.top, 5)
-        ProgressView(value: s.photoProgress)
-        HStack {
-          if s.status != "Receiving" { Text(s.status) }
-          else if let seconds = s.remainingSeconds {
-            Text("\(Duration.seconds(Int64(seconds)), format: .units(allowed: [.hours, .minutes, .seconds], width: .abbreviated, maximumUnitCount: 2)) remaining")
-          }
-          Spacer()
-          if let rate = s.kilobytesPerSecond, rate > 0 { Text("\(rate) KB/s") }
-        }.font(.subheadline).foregroundStyle(.secondary)
-      }.monospacedDigit().padding(.vertical, 6)
+    let transfer = Delivery(camera: connection.displayName,
+      state: DeliveryActivity.ContentState(connection.activity), stale: false)
+    let current = connection.delivery.current
+    if transfer.total > 0 && (current != nil || transfer.finished) {
+      DeliveryProgress(transfer: transfer, size: Int(current?.size ?? 0), status: current?.status)
+        .id(connection.camera)
+        .padding(.vertical, 5)
     }
     if let date = status.selectedLastContact {
       LabeledContent("Last Contact") {
