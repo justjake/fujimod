@@ -113,7 +113,7 @@ struct CameraReview: View {
         dock.padding(.horizontal, 16).padding(.bottom, 8)
       }
     }
-    .navigationTitle(selecting ? "\(view.selected) Selected" : "Review")
+    .navigationTitle("Review")
     .toolbar {
       ToolbarItem(placement: .navigation) {
         if selecting {
@@ -200,7 +200,9 @@ struct CameraReview: View {
         } label: {
           Text("Select All").font(.body.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
             .frame(maxWidth: .infinity, minHeight: 46).contentShape(Rectangle())
-        }.disabled(view.galleryLoading)
+        }
+        .accessibilityValue(selecting ? "\(view.selected) selected" : "")
+        .disabled(view.galleryLoading)
         Button {
           selecting = false
           send(.download)
