@@ -76,12 +76,18 @@ enum Trial {
     Hotspot,
     Control,
     ModImport,
+    DirectControl,
 }
 impl Trial {
     fn probes_remote(self) -> bool {
         matches!(
             self,
-            Self::Direct | Self::Gallery | Self::BeforeAcceptance | Self::Hotspot | Self::Control
+            Self::Direct
+                | Self::Gallery
+                | Self::BeforeAcceptance
+                | Self::Hotspot
+                | Self::Control
+                | Self::DirectControl
         )
     }
 }
@@ -165,7 +171,7 @@ fn check_remote_entry(camera: &mut Camera, port: u16, trial: Trial, streams: [u1
         let control = stream.try_clone().unwrap();
         futures_lite::future::block_on(async {
             let (mut session, _) = connect(AssertAsync::new(stream), &client).await.unwrap();
-            if trial == Trial::BeforeAcceptance {
+            if matches!(trial, Trial::BeforeAcceptance | Trial::DirectControl) {
                 let mut offered = false;
                 for _ in 0..100 {
                     if events(&mut session)
@@ -189,8 +195,10 @@ fn check_remote_entry(camera: &mut Camera, port: u16, trial: Trial, streams: [u1
             } else {
                 remote::start_legacy(&mut session).await
             };
-            if matches!(trial, Trial::Hotspot | Trial::Control)
-                && let Ok(view) = &result
+            if matches!(
+                trial,
+                Trial::Hotspot | Trial::Control | Trial::DirectControl
+            ) && let Ok(view) = &result
             {
                 eprintln!(
                     "capture {} descriptors {} bytes",
@@ -211,7 +219,12 @@ fn check_remote_entry(camera: &mut Camera, port: u16, trial: Trial, streams: [u1
                     assert!(frame.payload.starts_with(&[0xff, 0xd8]));
                     assert!(frame.payload.ends_with(&[0xff, 0xd9]));
                 }
-                assert!(!view.descriptor_bytes().is_empty());
+                assert!(
+                    !view
+                        .properties()
+                        .expect("decode remote settings")
+                        .is_empty()
+                );
                 remote::stop(&mut session, view).await.unwrap();
             }
             (session.next_transaction() - first, result)
@@ -228,7 +241,10 @@ fn check_remote_entry(camera: &mut Camera, port: u16, trial: Trial, streams: [u1
     };
 
     // Observe after a fixed interval. No emulator input depends on firmware memory.
-    if matches!(trial, Trial::Hotspot | Trial::Control) {
+    if matches!(
+        trial,
+        Trial::Hotspot | Trial::Control | Trial::DirectControl
+    ) {
         let mut last = None;
         for i in 0..200 {
             let word =
@@ -297,7 +313,13 @@ fn check_remote_entry(camera: &mut Camera, port: u16, trial: Trial, streams: [u1
             result.is_ok(),
             "remote after {count} transactions: {result:?}"
         );
-        assert_eq!(network(camera)["associated"], true);
+        assert_eq!(net["associated"], true);
+        let (_, state) = last.unwrap();
+        assert_eq!(state[0], 4, "remote operation");
+        assert_eq!(state[2], 0x01eb51c8, "remote handlers");
+        assert_eq!(state[3], 7, "UI acknowledgment");
+        assert_eq!(state[9], 1, "remote recording");
+        assert_eq!(state[10], 1, "dispatch enabled");
         return;
     }
     camera.run_for(5.0).unwrap();
@@ -550,7 +572,10 @@ fn run_import(body: &str, version: &str, firmware: &str, trial: Trial) {
     press(camera, "menu_ok_button", 15_000);
     press(camera, "menu_ok_button", 2000);
 
-    if matches!(trial, Trial::Hotspot | Trial::Control | Trial::ModImport) {
+    if matches!(
+        trial,
+        Trial::Hotspot | Trial::Control | Trial::DirectControl | Trial::ModImport
+    ) {
         let mut schedule = boot::patch::Schedule::from_path(
             Some(std::path::Path::new("patch.toml")),
             &[0x00390000..0x00400000, 0x008a0000..0x02000000],
@@ -616,4 +641,13 @@ fn x70_hotspot_control() {
 fn x70_hotspot_import() {
     assert!(is_openable("x70-110"));
     run_import("x70", "1.10", "x70-110", Trial::ModImport);
+}
+
+/// The caller only waits for the offer. No import count, original, or
+/// transfer progress is requested before changing services.
+#[test]
+#[ignore = "requires an X70 library and an explicit emulator patch.toml"]
+fn x70_hotspot_without_import() {
+    assert!(is_openable("x70-110"));
+    run_import("x70", "1.10", "x70-110", Trial::DirectControl);
 }
