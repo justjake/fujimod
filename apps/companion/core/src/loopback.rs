@@ -47,10 +47,10 @@ extern "C" fn callback(
             sink.events
                 .send(format!("confirm {}", prompt.camera))
                 .unwrap();
-            requests.decide(prompt.id, true);
+            requests.decide(prompt.id, prompt.camera != "DECLINED");
             return true;
         }
-        if phase == "registered" {
+        if phase == "registered" && status.camera == "FUJIFILM-X70-TEST" {
             if status.choose {
                 return true;
             }
@@ -75,7 +75,7 @@ extern "C" fn callback(
                 unsafe { fm_receiver_stop(&*sink.token) }
             }
         }
-        if phase != "importing" && !status.choose {
+        if phase != "importing" {
             sink.events.send(phase).unwrap()
         }
     }
@@ -129,6 +129,10 @@ fn registration_session(paired: bool) {
                 )
             }
         }
+        assert_eq!(
+            unsafe { &*app }.transfers.registrations.known(),
+            ["SECOND", "FUJIFILM-X70-TEST"]
+        );
         unsafe {
             fm_receiver_free(token);
             fm_free(app);
@@ -136,6 +140,15 @@ fn registration_session(paired: bool) {
     });
     let ip = Ipv4Addr::LOCALHOST;
     assert_eq!(receive(), "listening");
+    assert!(peer::offer_named(ip, "*", "DECLINED").is_err());
+    assert_eq!(receive(), "confirm DECLINED");
+    assert_eq!(receive(), "listening");
+    peer::offer_named(ip, "*", "SECOND").unwrap();
+    assert_eq!(receive(), "confirm SECOND");
+    assert_eq!(receive(), "registered");
+    // The same camera can register again without asking the user.
+    peer::offer_named(ip, "*", "SECOND").unwrap();
+    assert_eq!(receive(), "registered");
     offer(ip, "*").unwrap();
     assert_eq!(receive(), "confirm FUJIFILM-X70-TEST");
     assert_eq!(receive(), "registered");

@@ -781,4 +781,53 @@ mod tests {
             assert!(c.run == Run::Running);
         }
     }
+
+    #[test]
+    fn selecting_and_forgetting_one_camera_never_redirects_a_transfer() {
+        let service = Transfers::default();
+        let mut c = Connection::default();
+        c.update(
+            Connect::RestoreCameras(vec!["A".into(), "B".into(), "A".into()]),
+            &service,
+        );
+        let (_, auth) = c.update(
+            Connect::Launch(Launch {
+                paired: None,
+                camera: None,
+                resume: true,
+            }),
+            &service,
+        );
+        c.grant(auth.unwrap().attempt, true);
+        assert_eq!(service.registrations.known(), ["A", "B"]);
+        for (name, depth) in [("A", 2), ("B", 5)] {
+            let mut m = service.monitor();
+            m.activate(name);
+            m.offer(1000, depth, std::time::Instant::now());
+            drop(m);
+            c.update(Connect::Refresh, &service);
+        }
+        let first = c.view(&service, None);
+        assert_eq!(first.delivery.current.unwrap().depth, 2);
+        assert_eq!(
+            first
+                .cameras
+                .iter()
+                .map(|cam| cam.activity.depth)
+                .collect::<Vec<_>>(),
+            [2, 5]
+        );
+        assert!(
+            c.update(Connect::InspectCamera("B".into()), &service)
+                .0
+                .is_empty()
+        );
+        assert_eq!(c.view(&service, None).delivery.current.unwrap().depth, 5);
+        assert!(c.update(Connect::Forget, &service).0.is_empty());
+        c.update(Connect::Ended, &service);
+        let tasks = c.update(Connect::Forget, &service).0;
+        assert!(matches!(&tasks[..], [Device::Remember(names)] if names == &["A"]));
+        assert_eq!(service.registrations.known(), ["A"]);
+        assert_eq!(c.camera().as_deref(), Some("A"));
+    }
 }
