@@ -212,50 +212,8 @@ fn run_camera_remote(purpose: Purpose) {
     let ports =
         [PTP_PORT, EVENT_PORT, VIDEO_PORT].map(|_| TcpListener::bind("127.0.0.1:0").unwrap());
     let [port, events, video] = ports.map(|listener| listener.local_addr().unwrap().port());
-    // The MT5931 scan needs a neighboring beacon for channel selection.
-    // Only the virtual phone bridges TCP to the camera itself.
-    let nearby = json!({
-        "ssid": "Neighbor", "bssid": [2, 0, 0, 0, 0, 1],
-        "channel": 6, "rcpi": 80, "gateway": [192, 168, 4, 1],
-        "dns_servers": [[192, 168, 4, 1], [192, 168, 4, 1]],
-        "hostname": "neighbor.test", "host": [192, 168, 4, 3],
-        "host_port": 443, "local_port": 18443
-    });
-    let request = OpenRequest {
-        camera: serde_json::from_value(json!({
-            "body": "x70", "firmware": "1.10", "boot_cache": false, "access_point": nearby,
-            "sd_card": browse.as_ref().map(|b| json!({"directory": b.root.join("sd-card")})),
-            "phone": {
-                "address": [2, 0, 0, 0, 0, 9],
-                "bridge": [
-                    {"host_port": port, "camera_port": PTP_PORT},
-                    {"host_port": events, "camera_port": EVENT_PORT},
-                    {"host_port": video, "camera_port": VIDEO_PORT}
-                ]
-            }
-        }))
-        .unwrap(),
-        base: PathBuf::from("/requests"),
-    };
-    let (mut camera, _) = Camera::open(request).unwrap();
-    camera.run_for(1.0).unwrap();
-    camera
-        .press("wifi_button", crate::PressAction::Press, None, 5000)
-        .unwrap();
-    for _ in 0..15 {
-        if !phone(&camera)["dhcp"]["Bound"].is_null() {
-            break;
-        }
-        camera.run_for(1.0).unwrap();
-    }
-    let state = phone(&camera);
-    assert!(state["ssid"].as_str().unwrap().starts_with("FUJIFILM-X70-"));
-    let lease = &state["dhcp"]["Bound"];
-    assert_eq!(lease["server"], json!([192, 168, 0, 1]), "{state}");
-    let ip: [u8; 4] = serde_json::from_value(lease["address"].clone()).unwrap();
-    eprintln!("X70 lease {lease}");
-    assert!(fujimod_fuji_wireless::camera_remote_local(ip.into()));
-    camera.run_for(0.5).unwrap();
+    let (mut camera, ip) = hosted(browse.as_deref(), port, events, video);
+    let lease = phone(&camera)["dhcp"]["Bound"].clone();
     // Connect and close once just as Companion discovery does. The user's
     // subsequent remote session needs explicit approval on the X70.
     for approved in [false, true] {
@@ -327,7 +285,94 @@ fn run_camera_remote(purpose: Purpose) {
         if !approved {
             // Discovery must leave the AP usable while the user picks an action.
             camera.run_for(10.0).unwrap();
-            assert_eq!(phone(&camera)["dhcp"]["Bound"], *lease);
+            assert_eq!(phone(&camera)["dhcp"]["Bound"], lease);
         }
     }
+}
+
+fn hosted(browse: Option<&Browse>, port: u16, events: u16, video: u16) -> (Camera, [u8; 4]) {
+    // The MT5931 scan needs a neighboring beacon for channel selection.
+    // Only the virtual phone bridges TCP to the camera itself.
+    let nearby = json!({
+        "ssid": "Neighbor", "bssid": [2, 0, 0, 0, 0, 1],
+        "channel": 6, "rcpi": 80, "gateway": [192, 168, 4, 1],
+        "dns_servers": [[192, 168, 4, 1], [192, 168, 4, 1]],
+        "hostname": "neighbor.test", "host": [192, 168, 4, 3],
+        "host_port": 443, "local_port": 18443
+    });
+    let request = OpenRequest {
+        camera: serde_json::from_value(json!({
+            "body": "x70", "firmware": "1.10", "boot_cache": false, "access_point": nearby,
+            "sd_card": browse.as_ref().map(|b| json!({"directory": b.root.join("sd-card")})),
+            "phone": {
+                "address": [2, 0, 0, 0, 0, 9],
+                "bridge": [
+                    {"host_port": port, "camera_port": PTP_PORT},
+                    {"host_port": events, "camera_port": EVENT_PORT},
+                    {"host_port": video, "camera_port": VIDEO_PORT}
+                ]
+            }
+        }))
+        .unwrap(),
+        base: PathBuf::from("/requests"),
+    };
+    let (mut camera, _) = Camera::open(request).unwrap();
+    camera.run_for(1.0).unwrap();
+    camera
+        .press("wifi_button", crate::PressAction::Press, None, 5000)
+        .unwrap();
+    for _ in 0..15 {
+        if !phone(&camera)["dhcp"]["Bound"].is_null() {
+            break;
+        }
+        camera.run_for(1.0).unwrap();
+    }
+    let state = phone(&camera);
+    assert!(state["ssid"].as_str().unwrap().starts_with("FUJIFILM-X70-"));
+    let lease = &state["dhcp"]["Bound"];
+    assert_eq!(lease["server"], json!([192, 168, 0, 1]), "{state}");
+    let ip: [u8; 4] = serde_json::from_value(lease["address"].clone()).unwrap();
+    eprintln!("X70 lease {lease}");
+    assert!(fujimod_fuji_wireless::camera_remote_local(ip.into()));
+    camera.run_for(0.5).unwrap();
+    (camera, ip)
+}
+
+/// External operator for PlaybackPeerTests.testStockCameraRemote. The iOS
+/// simulator runs Companion's discovery, Review, PhotoKit and receipt lookup.
+#[test]
+#[ignore = "requires the iOS Companion UI test on loopback TCP port 55740"]
+fn x70_companion_review_peer() {
+    let browse = Browse::new();
+    let (mut camera, _) = hosted(Some(&browse), PTP_PORT, EVENT_PORT, VIDEO_PORT);
+    eprintln!("Waiting for Companion Review");
+    let mut confirmed = 0;
+    for _ in 0..600 {
+        camera.run_for(0.1).unwrap();
+        let state = phone(&camera);
+        let connections = state["tcp"].as_array().unwrap();
+        assert_eq!(state["bridge_failed"], false);
+        if connections.is_empty() {
+            std::thread::sleep(Duration::from_millis(75));
+            continue;
+        }
+        // The first connection is discovery. Approve subsequent requests
+        // after the client opens its PTP session.
+        let last = connections.last().unwrap();
+        if connections.len() > confirmed + 1
+            && last["received"]["bytes"].as_u64().unwrap_or(0) >= 80
+        {
+            camera.run_for(1.0).unwrap();
+            camera
+                .press("menu_ok_button", crate::PressAction::Press, None, 400)
+                .unwrap();
+            confirmed += 1;
+            eprintln!("Confirmed gallery {confirmed}");
+        }
+        if confirmed == 2 && last["received"]["bytes"].as_u64().unwrap_or(0) > 450 {
+            camera.run_for(2.0).unwrap();
+            return;
+        }
+    }
+    panic!("Companion did not finish both visits: {}", phone(&camera));
 }
