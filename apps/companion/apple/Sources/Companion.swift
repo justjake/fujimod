@@ -25,6 +25,7 @@ struct Root: View {
         }.tag(destination.tab)
       }
     }.reviewAccessory(session)
+      .cameraRegistration(session)
       .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
         TransferStatus.shared.foreground()
       }
@@ -43,12 +44,6 @@ struct Root: View {
         default:
           break
         }
-      }
-      .onChange(of: session.view.connection.paired) { _, paired in
-        if !paired { TransferStatus.shared.reset() }
-      }
-      .onChange(of: session.view.connection.displayName, initial: true) { _, name in
-        TransferStatus.shared.camera = name
       }
   }
 
@@ -118,6 +113,9 @@ private struct CameraHome: View {
       .listSectionSpacing(16)
       .scrollDismissesKeyboard(.immediately)
       .toolbar {
+        if v.cameras.count > 1 {
+          ToolbarItem(placement: .topBarLeading) { ReceiverPicker() }
+        }
         ToolbarItem(placement: .topBarTrailing) {
           Text("Build " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"))
             .font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(.primary).padding(.horizontal, 8)
@@ -146,7 +144,7 @@ private struct CameraHome: View {
   }()
 
   @ViewBuilder private func controls(_ v: ConnectionScreen) -> some View {
-    let failure = v.paired ? log.pairingFailure : nil
+    let failure = v.showingPaired ? log.pairingFailure : nil
     Section {
       VStack(spacing: 6) {
         if let name = v.illustration,
@@ -192,7 +190,7 @@ private struct CameraHome: View {
         }.font(.subheadline)
       } else if v.pcPhoto != nil {
         PCProgress(progress: v.progress)
-      } else if v.paired {
+      } else if v.camera != nil {
         TransferDetails(delivery: v.delivery)
       }
       if let issue = v.issue ?? v.delivery.issue { Text(issue).foregroundStyle(.orange) }
@@ -200,10 +198,6 @@ private struct CameraHome: View {
     Section {
       DisclosureGroup("PC AUTO SAVE") {
         PCImportPanel(destination: session.destination, editable: v.canSetup)
-        if let registration = v.registration {
-          Button(registration.title) { session.connect(registration.event) }
-            .disabled(!registration.enabled)
-        }
       }
       if v.canChoose {
         Toggle(

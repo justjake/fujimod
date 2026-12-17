@@ -59,7 +59,7 @@ extension TimelineRow {
     if let pairingFailure {
       guard first else { return }
       let notice = UNMutableNotificationContent()
-      notice.title = TransferStatus.shared.camera + " · Pairing Failed"
+      notice.title = "Fujimod · Pairing Failed"
       notice.body = pairingFailure.message + " Pair again with a QR code."
       center.add(UNNotificationRequest(identifier: id, content: notice, trigger: nil))
     } else {

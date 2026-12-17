@@ -24,6 +24,7 @@ struct Root: View {
         }.tag(destination.tab)
       }
     }.reviewAccessory(session)
+      .cameraRegistration(session)
   }
 
   @ViewBuilder private func content(_ destination: Destination) -> some View {
@@ -82,6 +83,11 @@ private struct CameraHome: View {
   var body: some View {
     let v = session.view.connection
     List { controls(v) }
+      .toolbar {
+        if v.cameras.count > 1 {
+          ToolbarItem(placement: .navigation) { ReceiverPicker() }
+        }
+      }
       .scrollContentBackground(.hidden).background(.black)
       .navigationDestination(
         isPresented: Binding(
@@ -143,10 +149,6 @@ private struct CameraHome: View {
             #if os(iOS)
               .textInputAutocapitalization(.never)
             #endif
-        }
-        if let registration = v.registration {
-          Button(registration.title) { session.connect(registration.event) }
-            .disabled(!registration.enabled)
         }
       }
       Button(v.primary) { session.connect(v.action) }.disabled(!v.enabled)

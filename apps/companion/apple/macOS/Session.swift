@@ -75,6 +75,9 @@ import SwiftUI
       #if DEBUG && targetEnvironment(simulator)
         if defaults.bool(forKey: "LiveTestPeer") { resume = defaults.bool(forKey: "receive") }
       #endif
+      if let names = defaults.stringArray(forKey: "registeredCameras") {
+        connect(.restoreCameras(names))
+      }
       if let address = defaults.string(forKey: "PCAddress") { connect(.restoreAddress(address)) }
       connect(
         .launch(
@@ -93,7 +96,6 @@ import SwiftUI
       }
       if defaults.bool(forKey: "ShowPairing") { connect(.pair) }
       if defaults.bool(forKey: "Geotag") { connect(.geotag) }
-      if defaults.bool(forKey: "Register") { connect(.register) }
     #endif
   }
   func recipe(_ input: LibraryEvent) { send(.library(input)) }
@@ -205,7 +207,9 @@ import SwiftUI
       else {
         return connect(.failure("Camera is busy."))
       }
-    case .remember(let name): defaults.set(name, forKey: "camera")
+    case .remember(let names):
+      defaults.set(names, forKey: "registeredCameras")
+      defaults.removeObject(forKey: "camera")
     case .rememberAddress(let address): defaults.set(address, forKey: "PCAddress")
     case .rememberPeer(let peer):
       if peer.isEmpty {
