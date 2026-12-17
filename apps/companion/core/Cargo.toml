@@ -36,6 +36,7 @@ fujimod-photo-metadata = { path = "../../../crates/photo-metadata" }
 fujimod-fuji-ptp = { path = "../../../crates/fuji-ptp" }
 fujimod-raw-conversion = { path = "../../../crates/raw-conversion", default-features = false }
 libc = "0.2"
+time = "0.3"
 
 [[bin]]
 name = "generate"

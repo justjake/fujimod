@@ -99,7 +99,7 @@ import SwiftUI
         send(.navigate(view.destinations[defaults.integer(forKey: "ShowTab")].tab))
       }
       if defaults.bool(forKey: "ShowPairing") { connect(.pair) }
-      if defaults.bool(forKey: "Geotag") { connect(.geotag) }
+      if defaults.bool(forKey: "Geotag") { connect(.geotag(.record)) }
     #endif
   }
   func recipe(_ input: LibraryEvent) { send(.library(input)) }
@@ -242,7 +242,7 @@ import SwiftUI
         connect(.forgotten)
       } catch { connect(.failure(error.localizedDescription)) }
     case .requestLocation: location.request()
-    case .track(let enabled): location.track(enabled)
+    case .track(let request): location.track(request)
     }
   }
   private func restore(_ retry: String?) {
