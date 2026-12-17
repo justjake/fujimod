@@ -674,7 +674,7 @@ impl Connection {
         if delivery.issue.is_some() && s.phase == Phase::Failed {
             delivery.issue = None;
         }
-        let (review_title, review_detail) = match (self.run, self.review_camera()) {
+        let (review_title, review_detail) = match (&self.run, self.review_camera()) {
             (Run::Idle, _) => (
                 "Receiving paused".into(),
                 self.issue

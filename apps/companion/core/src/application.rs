@@ -680,6 +680,49 @@ mod tests {
         assert_eq!(core.view().current, None);
     }
     #[test]
+    fn review_only_routes_the_visible_camera_and_never_intercepts_history() {
+        let app = Companion::default();
+        let mut m = Model::default();
+        let update = |m: &mut Model, event| {
+            let _ = app.update(event, m);
+        };
+        update(
+            &mut m,
+            Event::Connection(Connect::RestoreCameras(vec!["A".into(), "B".into()])),
+        );
+        update(
+            &mut m,
+            Event::Connection(Connect::Launch(Launch {
+                camera: None,
+                paired: None,
+                resume: None,
+            })),
+        );
+        update(
+            &mut m,
+            Event::Permission {
+                attempt: 1,
+                grant: Grant { allowed: true },
+            },
+        );
+        assert!(!app.transfers.reviewing("A"));
+        update(&mut m, Event::Navigate(Tab::Review));
+        assert!(app.transfers.reviewing("A"));
+        update(
+            &mut m,
+            Event::Connection(Connect::InspectCamera("B".into())),
+        );
+        assert!(!app.transfers.reviewing("A"));
+        assert!(app.transfers.reviewing("B"));
+        update(&mut m, Event::History);
+        assert!(!app.transfers.reviewing("B"));
+        update(&mut m, Event::Back);
+        assert!(app.transfers.reviewing("B"));
+        update(&mut m, Event::Navigate(Tab::Camera));
+        assert!(!app.transfers.reviewing("B"));
+    }
+
+    #[test]
     fn canceled_permission_cannot_start_a_new_run() {
         let core = Core::<Companion>::new();
         let _ = core.process_event(Event::Connection(Connect::Launch(Launch {
