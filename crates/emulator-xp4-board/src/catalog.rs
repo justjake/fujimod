@@ -477,6 +477,9 @@ impl Catalog {
                     .ok_or("invalid XP4 stabilizer link")?
                     .clone();
                 peer.remove("basis");
+                if let Some(loader) = peer.get_mut("loader").and_then(Value::as_object_mut) {
+                    loader.remove("basis");
+                }
                 peer.insert("base".into(), json!(block.base()));
                 peer.insert("idle".into(), json!(high));
                 if out
