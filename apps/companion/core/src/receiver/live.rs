@@ -216,6 +216,7 @@ impl<'a> Listener<'a> {
         trace(Step::Authenticated);
         shell.core.monitor().live_offer(
             crate::stage::id(&self.camera, &photo),
+            &photo.filename,
             photo.size,
             depth.into(),
             Instant::now(),

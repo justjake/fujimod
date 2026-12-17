@@ -104,7 +104,7 @@ pub(super) fn run(
     }
 }
 
-fn local_address(address: &str) -> Result<Ipv4Addr> {
+pub(crate) fn local_address(address: &str) -> Result<Ipv4Addr> {
     let ip: Ipv4Addr = address
         .parse()
         .map_err(|_| "Check the camera IPv4 address.")?;

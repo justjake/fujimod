@@ -133,6 +133,10 @@ pub struct CameraControl {
 }
 #[derive(Serialize, Facet)]
 pub struct ReceiverCamera {
+    sync: bool,
+    current: Option<crate::delivery::PhotoTransfer>,
+    issue: Option<String>,
+    last_contact_ms: Option<u64>,
     id: String,
     name: String,
     activity: crate::activity::ActivityScreen,
@@ -142,6 +146,8 @@ pub struct ConnectionScreen {
     pub cameras: Vec<ReceiverCamera>,
     pub showing_paired: bool,
     pub stock_camera: Option<String>,
+    pc_section: Option<String>,
+    can_edit_address: bool,
     activity: crate::activity::ActivityScreen,
     pc_photo: Option<crate::delivery::PhotoTransfer>,
     signals: Vec<crate::delivery::Diagnostic>,
@@ -187,7 +193,7 @@ pub struct Connection {
     activities: std::collections::BTreeMap<String, crate::activity::Activity>,
     pub(crate) signals: Vec<crate::delivery::Diagnostic>,
     pairing: bool,
-    restart_after_pairing: bool,
+    restart_receiver: bool,
     code: bool,
     pub(crate) geo: crate::geolocation::Geolocation,
     issue: Option<String>,
@@ -251,14 +257,13 @@ impl Connection {
     fn idle(&self) -> bool {
         self.run == Run::Idle && !self.pairing
     }
-    fn can_pair(&self) -> bool {
-        self.paired.is_none()
-            && (self.idle()
-                || (self.run == Run::Running
-                    && matches!(
-                        self.status.phase,
-                        Phase::Listening | Phase::Registered | Phase::Complete
-                    )))
+    fn can_reconfigure(&self) -> bool {
+        self.idle()
+            || (self.run == Run::Running
+                && matches!(
+                    self.status.phase,
+                    Phase::Listening | Phase::Registered | Phase::Complete
+                ))
     }
     pub fn review_camera(&self) -> Option<String> {
         self.camera()
@@ -330,9 +335,24 @@ impl Connection {
             RestoreAddress(value) if !self.launched => {
                 self.address = value.chars().take(64).collect();
             }
-            EditAddress(value) if self.idle() => {
-                self.address = value.chars().take(64).collect();
-                tasks.push(Device::RememberAddress(self.address.clone()));
+            EditAddress(value) if self.can_reconfigure() => {
+                let address = value.trim();
+                if !address.is_empty()
+                    && let Err(error) = crate::receiver::local_address(address)
+                {
+                    self.issue = Some(error.to_string());
+                    return (tasks, None);
+                }
+                self.issue = None;
+                if address != self.address {
+                    self.address = address.into();
+                    tasks.push(Device::RememberAddress(self.address.clone()));
+                    if self.run == Run::Running {
+                        self.restart_receiver = true;
+                        self.run = Run::Stopping;
+                        tasks.push(Device::Stop);
+                    }
+                }
             }
             Start if self.idle() => {
                 {
@@ -370,10 +390,10 @@ impl Connection {
                     self.run = Run::Idle
                 }
             }
-            Pair if self.can_pair() => {
+            Pair if self.can_reconfigure() => {
                 // Temporarily release the receiver without persisting a user pause.
                 if self.run == Run::Running {
-                    self.restart_after_pairing = true;
+                    self.restart_receiver = true;
                     self.run = Run::Stopping;
                     tasks.push(Device::Stop);
                 }
@@ -389,6 +409,9 @@ impl Connection {
                     _ => Some("Check the hotspot name and password.".into()),
                 }
             }
+            SavePairing if self.code && self.paired.is_some() => {
+                return self.update(CancelPairing, service);
+            }
             SavePairing if self.code => tasks.push(Device::SaveKey),
             Paired(id) if self.code => {
                 self.inspected = None;
@@ -397,10 +420,10 @@ impl Connection {
                 self.code = false;
                 tasks.push(Device::Clear);
                 if self.run == Run::Stopping {
-                    self.restart_after_pairing = true;
+                    self.restart_receiver = true;
                     return (tasks, None);
                 }
-                self.restart_after_pairing = false;
+                self.restart_receiver = false;
                 let (mut more, auth) = self.update(Start, service);
                 tasks.append(&mut more);
                 return (tasks, auth);
@@ -410,7 +433,7 @@ impl Connection {
                 self.code = false;
                 self.issue = None;
                 tasks.push(Device::Clear);
-                if self.idle() && std::mem::take(&mut self.restart_after_pairing) {
+                if self.idle() && std::mem::take(&mut self.restart_receiver) {
                     let (more, auth) = self.update(Start, service);
                     tasks.extend(more);
                     return (tasks, auth);
@@ -482,7 +505,7 @@ impl Connection {
                 }
                 if matches!(event, Ended) {
                     self.run = Run::Idle;
-                    if !self.pairing && std::mem::take(&mut self.restart_after_pairing) {
+                    if !self.pairing && std::mem::take(&mut self.restart_receiver) {
                         let (more, auth) = self.update(Start, service);
                         tasks.extend(more);
                         return (tasks, auth);
@@ -580,6 +603,7 @@ impl Connection {
         }
         let camera = self.camera();
         let showing_paired = self.paired.is_some() && self.paired == camera;
+        let monitors = service.monitor();
         let cameras: Vec<_> = self
             .paired
             .iter()
@@ -596,7 +620,12 @@ impl Connection {
                 } else {
                     id.clone()
                 };
+                let source = monitors.for_camera(id).map(|m| &m.view);
                 ReceiverCamera {
+                    sync: self.paired.as_ref() == Some(id),
+                    current: source.and_then(|v| v.current.clone()),
+                    issue: source.and_then(|v| v.issue.clone()),
+                    last_contact_ms: source.and_then(|v| v.last_contact_ms),
                     id: id.clone(),
                     name,
                     activity: self.activities.get(id).cloned().unwrap_or_default().view(),
@@ -626,14 +655,12 @@ impl Connection {
             _ => None,
         };
         let mut setup = Vec::new();
-        if self.paired.is_none() {
-            setup.push(CameraControl {
-                title: "Pair with QR Code".into(),
-                event: Connect::Pair,
-                destructive: false,
-                enabled: self.can_pair(),
-            });
-        }
+        setup.push(CameraControl {
+            title: "Show Pairing QR Code".into(),
+            event: Connect::Pair,
+            destructive: false,
+            enabled: self.can_reconfigure(),
+        });
         if camera.is_some() {
             setup.push(CameraControl {
                 title: "Forget Camera".into(),
@@ -642,7 +669,6 @@ impl Connection {
                 enabled: self.idle(),
             });
         }
-        let monitors = service.monitor();
         let current = camera.as_deref().unwrap_or_default();
         let monitor = monitors.for_camera(current);
         let visible = monitors.active.is_empty() || monitors.active == current;
@@ -704,6 +730,17 @@ impl Connection {
             signals: self.signals.clone(),
             delivery,
             stock_camera: camera.clone().filter(|_| !showing_paired),
+            pc_section: camera
+                .clone()
+                .filter(|_| !showing_paired)
+                .or_else(|| {
+                    self.stock
+                        .iter()
+                        .find(|name| **name == monitors.active)
+                        .cloned()
+                })
+                .or_else(|| self.stock.first().cloned()),
+            can_edit_address: self.can_reconfigure(),
             headline: match status {
                 "Idle" if self.issue.is_none() && s.error.is_empty() => "Paused",
                 "Stopping" => "Pausing",
