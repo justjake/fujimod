@@ -308,10 +308,18 @@ already sent to the camera.
 Select the registered camera. On iPhone and iPad, open **Review** before
 or after starting PC AUTO SAVE. The connected offer waits up to two minutes
 for your choice. With automatic import enabled, open Review before connecting
-to choose photos. Select originals across pages and tap **Import**.
-Leaving Review before importing ends selection without saving originals.
-**Select All** includes every match on the camera across pages. Switching
-filters clears the selection. **Import** skips saved originals. The stock X70
+to choose photos. Leaving Review before import releases the browsing session.
+
+Scroll for more photos. **Rating** combines **At Least**, **Exactly** or
+**At Most** with a star count. **No Stars** includes photos with no readable
+rating. Local ratings override camera ratings in Review. The stock X70
+Camera Remote service supplies the camera rating in the original JPEG header
+when present. PC AUTO SAVE can only show ratings available from the thumbnail,
+the saved import or a local edit.
+
+**Select All** includes every match on the camera, even beyond the loaded
+grid. Switching filters clears the selection. **Import** skips saved originals.
+The stock X70
 1.10 emulator refused Camera Remote deletion with PTP GeneralError (0x2002).
 Trash in connected Review directs you to the camera’s playback menu.
 
