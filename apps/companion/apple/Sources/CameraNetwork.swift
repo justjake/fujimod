@@ -72,11 +72,20 @@ struct PhoneWiFi: Equatable {
 
 @MainActor final class CameraNetwork: ObservableObject {
   @Published private(set) var wifi: PhoneWiFi?
-  @Published private(set) var verified = false
+  @Published private(set) var detected: String?
+  private(set) var detectedAt: Date?
+  var verified: Bool { detected != nil }
+  private var retryAfter: ContinuousClock.Instant?
+  private var forgotten = false
+  private let probe: (UInt32) async -> (Bool, String)
   @Published private(set) var checking = false
   @Published private(set) var issue: String?
   private var monitor: NWPathMonitor?
   private var revision = 0
+
+  init(probe: @escaping (UInt32) async -> (Bool, String) = CameraNetwork.remoteCheck) {
+    self.probe = probe
+  }
 
   func start() {
     guard monitor == nil else { return }
@@ -85,7 +94,7 @@ struct PhoneWiFi: Equatable {
     route.pathUpdateHandler = { [weak self, weak route] path in
       Task { @MainActor in
         guard let self, let route, self.monitor === route else { return }
-        self.update(PhoneWiFi.read(path: path), changed: true)
+        self.update(PhoneWiFi.read(path: path))
       }
     }
     route.start(queue: .main)
@@ -102,8 +111,10 @@ struct PhoneWiFi: Equatable {
     wifi = nil
   }
 
-  func update(_ new: PhoneWiFi, changed: Bool = false) {
-    if changed || new != wifi {
+  func update(_ new: PhoneWiFi) {
+    if new != wifi {
+      forgotten = false
+      retryAfter = nil
       reset()
       wifi = new
     }
@@ -111,33 +122,61 @@ struct PhoneWiFi: Equatable {
 
   func reset() {
     revision += 1
-    verified = false
+    detected = nil
+    detectedAt = nil
     issue = nil
   }
 
-  func check() async -> String? {
-    guard !checking else { return nil }
+  func forget() {
     reset()
+    forgotten = true
+  }
+
+  // A Wi-Fi address is only a candidate. Require the Camera Remote greeting
+  // before labeling the network, and leave saved camera identities alone.
+  func discover(available: Bool, now: ContinuousClock.Instant = .now) async {
+    guard available, !checking, !verified, !forgotten, !Task.isCancelled,
+          retryAfter.map({ now >= $0 }) ?? true,
+          let address = wifi?.address, let ip = IPv4Address(address),
+          ip.rawValue.prefix(3).elementsEqual([192, 168, 0]),
+          (2...254).contains(ip.rawValue[3]) else { return }
+    _ = await check(automatic: true, now: now)
+  }
+
+  func check(automatic: Bool = false, now: ContinuousClock.Instant = .now) async -> String? {
+    guard !checking else { return nil }
+    if !automatic { reset(); forgotten = false }
     guard let wifi, wifi.connected, !wifi.hosting, let address = wifi.address,
           let ip = IPv4Address(address) else {
-      issue = "No camera Wi-Fi connection."
+      if !automatic { issue = "No camera Wi-Fi connection." }
       return nil
     }
     let attempt = revision
+    retryAfter = now.advanced(by: .seconds(60))
     checking = true
     defer { checking = false }
     let local = ip.rawValue.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
-    let (ok, message) = await Task.detached {
+    let (ok, message) = await probe(local)
+    guard attempt == revision, !Task.isCancelled else { return nil }
+    guard ok else {
+      if !automatic { issue = message }
+      return nil
+    }
+    issue = nil
+    detectedAt = .now
+    detected = message
+    return message
+  }
+
+  private nonisolated static func remoteCheck(_ local: UInt32) async -> (Bool, String) {
+    await Task.detached {
       var reply = FMBytes()
       let success = fm_check_remote(local, &reply)
       defer { fm_release(reply) }
       let bytes = UnsafeBufferPointer(start: reply.data, count: reply.length)
       return (success, String(decoding: bytes, as: UTF8.self))
     }.value
-    guard attempt == revision else { return nil }
-    verified = ok
-    if !ok { issue = message }
-    return ok ? message : nil
+
   }
 }
 
@@ -191,19 +230,21 @@ struct CameraRemoteSection: View {
         }
       }.disabled(network.checking)
       if let issue = network.issue { Text(issue).foregroundStyle(.orange) }
-      if !name.isEmpty {
-        LabeledContent("Camera Name", value: name)
+      if let current = network.detected ?? (name.isEmpty ? nil : name) {
+        LabeledContent("Camera Name", value: current)
         LabeledContent("Last Contact") {
-          Text(Date(timeIntervalSince1970: contact), style: .relative)
+          Text(network.detectedAt ?? Date(timeIntervalSince1970: contact), style: .relative)
         }
         Button("Forget", role: .destructive) { forgetting = true }
           .disabled(network.checking)
-          .confirmationDialog("Forget " + name + " in Camera Remote?", isPresented: $forgetting,
+          .confirmationDialog("Forget " + current + " in Camera Remote?", isPresented: $forgetting,
                               titleVisibility: .visible) {
             Button("Forget", role: .destructive) {
-              network.reset()
-              name = ""
-              contact = 0
+              network.forget()
+              if name == current {
+                name = ""
+                contact = 0
+              }
             }
           }
       }

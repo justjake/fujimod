@@ -16,6 +16,8 @@ import SwiftUI
 }
 
 struct Root: View {
+  @StateObject private var network = CameraNetwork()
+  @Environment(\.scenePhase) private var scenePhase
   @EnvironmentObject var session: Session
   var body: some View {
     TabView(selection: Binding(get: { session.view.tab }, set: { session.send(.navigate($0)) })) {
@@ -26,6 +28,26 @@ struct Root: View {
       }
     }.reviewAccessory(session)
       .cameraRegistration(session)
+      .onChange(of: scenePhase, initial: true) {
+        if scenePhase == .active { network.start() } else { network.stop() }
+      }
+      .onChange(of: session.view.connection.camera) { network.reset() }
+      .task(id: scenePhase) {
+        guard scenePhase == .active else { return }
+        while !Task.isCancelled {
+          network.refresh()
+          try? await Task.sleep(for: .seconds(4))
+        }
+      }
+      .task(id: network.wifi) {
+        guard network.wifi != nil else { return }
+        while !Task.isCancelled {
+          let view = session.view
+          await network.discover(available: scenePhase == .active && view.preview == nil
+            && view.connection.canReconfigure && !view.connection.reviewing)
+          try? await Task.sleep(for: .seconds(4))
+        }
+      }
       .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
         TransferStatus.shared.foreground()
       }
@@ -48,7 +70,7 @@ struct Root: View {
         if let camera = session.view.preview {
           Dashboard(camera: camera)
         } else {
-          CameraHome().navigationTitle(destination.title)
+          CameraHome(network: network).navigationTitle(destination.title)
         }
       }
     case .record:
@@ -98,8 +120,7 @@ private struct CameraHome: View {
   @State private var reviewHistory = UserDefaults.standard.bool(forKey: "ShowHistory")
   #endif
   @State private var forgetting: ReceiverCamera?
-  @StateObject private var network = CameraNetwork()
-  @Environment(\.scenePhase) private var scenePhase
+  @ObservedObject var network: CameraNetwork
   @State private var pickingBody = false
   @State private var editingName = false
   @State private var nickname = ""
@@ -112,19 +133,9 @@ private struct CameraHome: View {
     let v = session.view.connection
     List { controls(v) }
       .listSectionSpacing(16)
-      .task(id: scenePhase) {
-        guard scenePhase == .active else { return }
-        network.start()
-        defer { network.stop() }
-        while !Task.isCancelled {
-          try? await Task.sleep(for: .seconds(4))
-          if !Task.isCancelled { network.refresh() }
-        }
-      }
       .sheet(isPresented: $pickingBody, onDismiss: { session.connect(.searchBodies(nil)) }) {
         CameraBodyPicker()
       }
-      .onChange(of: v.camera) { network.reset() }
       .confirmationDialog(
         forgetting.map { "Forget " + $0.name + " in " + ($0.sync ? "Fujimod Sync" : "PC Auto Save") + "?" } ?? "",
         isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
