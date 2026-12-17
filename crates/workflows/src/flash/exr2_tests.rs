@@ -278,3 +278,32 @@ fn ecc_bitmap_reports_physical_offsets_and_refuses_bits_outside_the_request() {
     );
     assert!(decode_uncorrectable(&(1u32 << 16).to_le_bytes(), 0, 0x8000, 2048).is_err());
 }
+
+#[test]
+fn x70_backup_covers_the_bootloader_without_requiring_stock_contents() {
+    use crate::flash::Selection;
+
+    let flash = fujimod_catalog::ReferenceCatalog::bundled()
+        .unwrap()
+        .resolve_firmware("x70-110")
+        .unwrap()
+        .flash
+        .unwrap();
+    let full = Selection::Whole.range(&flash);
+    assert!(!Selection::Whole.requires_stock_control());
+    assert!(Selection::Range(full).requires_stock_control());
+    assert!(Selection::Pages(None, &[0]).requires_stock_control());
+    assert_eq!((full.address, full.size), (0, 128 << 20));
+
+    // The reset literal is inside the sample used for targeted reads.
+    let reset = 0x40020;
+    assert!((flash.control.offset..flash.control.offset + flash.control.size).contains(&reset));
+    let mut pieces = crate::flash::read_pieces(full, CAPACITY, 0x32a0020, full.size);
+    pieces.sort_unstable();
+    let mut next = 0;
+    for (offset, length) in pieces {
+        assert_eq!(offset, next);
+        next += length;
+    }
+    assert_eq!(next, full.size);
+}

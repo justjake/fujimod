@@ -234,7 +234,7 @@ fn invoke(entry: u64, status: u8) -> Vec<fujimod_usb::testing::Exchange> {
 }
 #[test]
 fn full_backup_restores_every_borrowed_byte_and_hashes_in_offset_order() {
-    for (bad_control, stop_progress, range_only) in [
+    for (modified_flash, stop_progress, range_only) in [
         (false, false, false),
         (true, false, false),
         (false, true, false),
@@ -294,7 +294,7 @@ fn full_backup_restores_every_borrowed_byte_and_hashes_in_offset_order() {
                 .flat_map(u64::to_le_bytes)
                 .collect();
             s.extend(memory_read(0x4018, &result));
-            let bytes = vec![if bad_control { 6 } else { 5 }; n as usize];
+            let bytes = vec![if modified_flash { 6 } else { 5 }; n as usize];
             s.extend(bulk_chunks(0x4100, &bytes));
             observed[..24].copy_from_slice(&request);
             observed[24..64].copy_from_slice(&result);
@@ -382,7 +382,10 @@ fn full_backup_restores_every_borrowed_byte_and_hashes_in_offset_order() {
             );
             assert_eq!(
                 result.sha256,
-                bulk::hex(&sha256_bytes(&vec![if bad_control { 6 } else { 5 }; 8192]))
+                bulk::hex(&sha256_bytes(&vec![
+                    if modified_flash { 6 } else { 5 };
+                    8192
+                ]))
             );
             assert_eq!(progress, [(0, 8192), (4096, 8192), (8192, 8192)]);
         }

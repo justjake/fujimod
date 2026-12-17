@@ -15,7 +15,7 @@ pub use xp5::Backup;
 /// Capture buffers use the stock bulk transport's MiB-scale transfers.
 pub const CAPTURE_CHUNK_BYTES: u32 = 8 << 20;
 
-/// Stock NAND execution counts, including the control read and ECC fallback.
+/// Stock NAND execution counts, including any control read and ECC fallback.
 #[derive(Clone, Copy, Debug, Default, Serialize)]
 pub struct NandReadStats {
     pub buffer_bytes: u64,
@@ -133,8 +133,8 @@ impl MappedPayload {
         Ok(())
     }
 }
-/// Whole-device backups retain their recorded qualification sequence. File
-/// ranges borrow publication state without generating diagnostic scratch.
+/// Whole-device backups copy the flash window, including any modifications.
+/// Targeted operations additionally qualify the update-backed sample.
 #[derive(Clone, Copy)]
 pub(super) enum Selection<'a> {
     Whole,
