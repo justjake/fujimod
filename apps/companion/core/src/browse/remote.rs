@@ -19,16 +19,16 @@ pub(super) struct Source<'a> {
 
 impl Source<'_> {
     // D227 before ObjectInfo gives the original's size, even when the
-    // camera normally resizes wireless transfers. Do not read original bytes.
+    // camera normally resizes wireless transfers. Only inspect the header.
     pub async fn row<S: AsyncRead + AsyncWrite + Unpin>(
         &mut self,
         session: &mut Connection<S>,
         handle: u32,
-    ) -> Result<(fujimod_ptp::ObjectInfo, Option<Vec<u8>>)> {
-        let (info, preview) =
+    ) -> Result<gallery::OriginalPreview> {
+        let preview =
             gallery::original_preview(session, self.gallery.profile, handle, MAX_PREVIEW).await?;
-        self.originals.insert(handle, info.clone());
-        Ok((info, preview))
+        self.originals.insert(handle, preview.info.clone());
+        Ok(preview)
     }
 }
 

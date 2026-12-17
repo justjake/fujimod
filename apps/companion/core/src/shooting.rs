@@ -113,6 +113,23 @@ impl Reader<'_> {
     }
 }
 
+/// The APP1 segment often ends with the redundant embedded thumbnail.
+/// Read only self-contained TIFF directories in a truncated JPEG prefix.
+pub fn from_header(prefix: &[u8]) -> Option<Box<Shooting>> {
+    let metadata = read_jpeg_prefix(prefix).ok().or_else(|| {
+        if !prefix.starts_with(&[255, 216, 255, 225]) || prefix.get(6..12)? != b"Exif\0\0" {
+            return None;
+        }
+        let end = 4 + u16::from_be_bytes([prefix[4], prefix[5]]) as usize;
+        if end <= prefix.len() {
+            return None;
+        }
+        fujimod_photo_metadata::read_tiff(&prefix[12..]).ok()
+    })?;
+    let shot = Reader(&metadata).shooting();
+    (shot != Shooting::default()).then(|| Box::new(shot))
+}
+
 pub fn read(prefix: &[u8]) -> (Option<String>, Option<Box<Shooting>>) {
     let Ok(m) = read_jpeg_prefix(prefix) else {
         return (None, None);

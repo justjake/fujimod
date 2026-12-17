@@ -144,7 +144,11 @@ impl Browse {
             panic!("expected one JPEG")
         };
         // Inspect at original size, then bind the later selection to that identity.
-        let (expected, thumb) = gallery::original_preview(command, profile, handle, 4 << 20)
+        let gallery::OriginalPreview {
+            info: expected,
+            thumbnail: thumb,
+            header,
+        } = gallery::original_preview(command, profile, handle, 4 << 20)
             .await
             .expect("inspect original and thumbnail");
         assert_eq!(expected.filename, "DSCF0001.JPG");
@@ -153,12 +157,11 @@ impl Browse {
         assert_eq!(thumb.len(), self.thumbnail.len());
         assert_eq!(thumb, self.thumbnail);
         // A partial header read must leave the gallery usable for Import.
-        gallery::prepare_download(command, profile, handle, gallery::TransferSize::Original)
-            .await
-            .unwrap();
-        let header = command.partial(handle, 0, 512).await.unwrap();
         assert_eq!(header, self.original[..512]);
-        gallery::finish_download(command, profile).await.unwrap();
+        assert_eq!(
+            &header[12 + 44 + 14..12 + 44 + 26],
+            &[0x31, 0x14, 4, 0, 1, 0, 0, 0, 4, 0, 0, 0]
+        );
         let mut output = None;
         let mut disk = Disk::open(self.root.join("downloads"))
             .unwrap()

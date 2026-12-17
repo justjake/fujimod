@@ -428,7 +428,13 @@ pub async fn thumbnail<T: Transport>(
     s.object_info(handle).await?;
     Ok(s.call(code, &[handle], None).await?.data)
 }
-/// Inspect an original and fetch only its bounded thumbnail. Camera Remote
+pub struct OriginalPreview {
+    pub info: ObjectInfo,
+    pub thumbnail: Option<Vec<u8>>,
+    pub header: Vec<u8>,
+}
+
+/// Inspect an original and fetch its thumbnail and metadata. Camera Remote
 /// requires ObjectInfo immediately before GetThumb. Keep the original identity
 /// for later receipt lookup and checked batch downloads.
 pub async fn original_preview<T: fujimod_ptp::StreamingTransport>(
@@ -436,22 +442,46 @@ pub async fn original_preview<T: fujimod_ptp::StreamingTransport>(
     profile: Profile,
     handle: u32,
     max_bytes: usize,
-) -> Result<(ObjectInfo, Option<Vec<u8>>)> {
+) -> Result<OriginalPreview> {
     let info = prepare_download(s, profile, handle, TransferSize::Original).await?;
     let code = if profile == Profile::XApp {
         GET_PREVIEW_THUMB
     } else {
         GET_THUMB
     };
-    let result = match s.download_bounded(code, &[handle], max_bytes).await {
-        Ok(reply) => Ok((info, Some(reply.data))),
-        // PTP NoThumbnailPresent or a body without a thumbnail operation.
-        Err(fujimod_ptp::Error::Response {
-            code: 0x2010 | fujimod_ptp::OPERATION_NOT_SUPPORTED,
-            ..
-        }) => Ok((info, None)),
-        Err(error) => Err(error.into()),
-    };
+    let result = async {
+        let thumbnail = match s.download_bounded(code, &[handle], max_bytes).await {
+            Ok(reply) => Some(reply.data),
+            // PTP NoThumbnailPresent or a body without a thumbnail operation.
+            Err(fujimod_ptp::Error::Response {
+                code: 0x2010 | fujimod_ptp::OPERATION_NOT_SUPPORTED,
+                ..
+            }) => None,
+            Err(error) => return Err(error.into()),
+        };
+
+        // On the stock X70 the rating lives in the original's MakerNote,
+        // outside GetThumb. Keep page traffic bounded even for large JPEGs.
+        let header = if profile == Profile::LegacyRemote
+            && info.size > 512
+            && info.filename.to_ascii_lowercase().ends_with(".jpg")
+        {
+            let length = if info.size > 8192 { 8192 } else { 512 };
+            match s.partial(handle, 0, length).await {
+                Ok(bytes) => bytes,
+                Err(fujimod_ptp::Error::Response { .. }) => Vec::new(),
+                Err(error) => return Err(error.into()),
+            }
+        } else {
+            Vec::new()
+        };
+        Ok(OriginalPreview {
+            info,
+            thumbnail,
+            header,
+        })
+    }
+    .await;
     with_cleanup(result, finish_download(s, profile).await)
 }
 
