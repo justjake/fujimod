@@ -1233,6 +1233,67 @@ impl Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn destination_fits_discovery_and_ptp() {
+        for (input, expected) in [
+            ("Office.2_5", "Office.2_5"),
+            ("  Sam’s   iPhone 📷 ", "Sams-iPhone"),
+            (
+                "abcdefghijklmnopqrstuvwxyz1234",
+                "abcdefghijklmnopqrstuvwxyz",
+            ),
+            ("1234567890123456789012345 X", "1234567890123456789012345"),
+        ] {
+            assert_eq!(importer_name(input).as_deref(), Some(expected));
+            assert!(Listener::valid_name(expected));
+        }
+        for invalid in ["", "   ", "*", "📷"] {
+            assert_eq!(importer_name(invalid), None);
+        }
+    }
+
+    #[test]
+    fn destination_follows_hotspot_unless_overridden_and_restarts_only_when_idle() {
+        let service = Transfers::default();
+        let mut c = Connection::default();
+        let defaults = |hotspot: &str| Connect::DestinationDefaults {
+            fallback: "iPhone-ABC123".into(),
+            hotspot: hotspot.into(),
+        };
+        c.update(defaults(""), &service);
+        assert_eq!(c.destination(), "iPhone-ABC123");
+        c.update(defaults("Studio WiFi"), &service);
+        assert_eq!(c.destination(), "Studio-WiFi");
+        let edit = Connect::EditDestination(Some("Photo Desk".into()));
+        c.update(edit.clone(), &service);
+        c.update(
+            Connect::Launch(Launch {
+                paired: None,
+                camera: Some("X70".into()),
+                resume: Some(false),
+            }),
+            &service,
+        );
+        c.update(Connect::Pair, &service);
+        c.update(defaults("New WiFi"), &service);
+        c.update(Connect::CancelPairing, &service);
+        assert_eq!(c.destination(), "Photo-Desk");
+        let (_, grant) = c.update(Connect::Start, &service);
+        c.grant(grant.unwrap().attempt, true);
+        c.status.phase = Phase::Importing;
+        let reset = Connect::EditDestination(None);
+        assert!(c.update(reset.clone(), &service).0.is_empty());
+        assert_eq!(c.destination(), "Photo-Desk");
+        c.status.phase = Phase::Listening;
+        assert!(c.update(edit, &service).0.is_empty());
+        assert!(matches!(
+            c.update(reset, &service).0.as_slice(),
+            [Device::Stop]
+        ));
+        assert_eq!(c.view(&service, None).destination, "New-WiFi");
+        assert!(c.update(Connect::Ended, &service).1.is_some());
+    }
+
     fn move_to(kind: PairingKind, from: &str, to: &str, create: bool) -> Connect {
         Connect::MovePairing {
             kind,
