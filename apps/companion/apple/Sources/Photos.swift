@@ -5,66 +5,43 @@ struct Review: View {
   @EnvironmentObject var session: Session
   var body: some View {
     let v = session.view.connection
-    ScrollView {
-      if v.gallery.isEmpty {
-        ContentUnavailableView {
-          if v.reviewing { ProgressView() }
-          Label(v.reviewTitle, systemImage: "photo.on.rectangle")
-        } description: {
-          if let detail = v.reviewDetail { Text(detail) }
-        } actions: {
-          if case .start = v.action {
-            Button(v.primary) { session.connect(v.action) }.buttonStyle(.borderedProminent)
-          }
-        }
-        .padding(.top, 80)
+    Group {
+      if v.galleryPages > 0 {
+        CameraReview()
       } else {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 108), spacing: 2)], spacing: 2) {
-          ForEach(v.gallery, id: \.handle) { image in
-            Button {
-              session.connect(.browse(.toggle(handle: image.handle)))
-            } label: {
-              Thumbnail(key: image.key, name: image.filename, preview: image.preview)
-            }
-            .disabled(image.saved)
-            .accessibilityValue(image.saved ? "Imported" : image.selected ? "Selected" : "")
-            .overlay(alignment: .topTrailing) {
-              if image.saved {
-                Label("Imported", systemImage: "checkmark")
-                  .font(.caption2.weight(.semibold))
-                  .foregroundStyle(.white)
-                  .padding(.horizontal, 7).padding(.vertical, 4)
-                  .background(.black.opacity(0.72), in: Capsule())
-                  .padding(5).accessibilityHidden(true).allowsHitTesting(false)
-              } else if image.selected {
-                Image(systemName: "checkmark.circle.fill")
-                  .font(.title3).foregroundStyle(.white, .blue)
-                  .padding(5).accessibilityHidden(true).allowsHitTesting(false)
-              }
+        ScrollView {
+          ContentUnavailableView {
+            if v.reviewing { ProgressView() }
+            Label(v.reviewTitle, systemImage: "photo.on.rectangle")
+          } description: {
+            if let detail = v.reviewDetail { Text(detail) }
+          } actions: {
+            if case .start = v.action {
+              Button(v.primary) { session.connect(v.action) }.buttonStyle(.borderedProminent)
             }
           }
+          .padding(.top, 80)
         }
-        HStack {
-          Button("Previous") { session.connect(.browse(.previous)) }.disabled(!v.previous)
-          Button("Import \(v.selected)") { session.connect(.browse(.download)) }.disabled(
-            v.selected == 0)
-          Button("Next") { session.connect(.browse(.next)) }.disabled(!v.next)
-          Button("Done") { session.connect(.browse(.done)) }
-        }.buttonStyle(.bordered)
-      }
-    }.background(.black)
-      .toolbar {
-        ToolbarItem(placement: .navigation) { ReceiverPicker() }
-        ToolbarItem {
-          Button("Import History", systemImage: "clock.arrow.circlepath") { session.send(.history) }
+        .toolbar {
+          ToolbarItem(placement: .navigation) { ReceiverPicker() }
+          ToolbarItem { ReviewHistoryButton() }
         }
       }
-      .navigationDestination(
-        isPresented: Binding(
-          get: { session.view.history != nil }, set: { if !$0 { session.send(.back) } })
-      ) {
-        ImportHistory()
-      }
+    }
+    .background(.black)
+    .navigationDestination(
+      isPresented: Binding(
+        get: { session.view.history != nil }, set: { if !$0 { session.send(.back) } })
+    ) {
+      ImportHistory()
+    }
+  }
+}
+
+struct ReviewHistoryButton: View {
+  @EnvironmentObject var session: Session
+  var body: some View {
+    Button("Import History", systemImage: "clock.arrow.circlepath") { session.send(.history) }
   }
 }
 
