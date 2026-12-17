@@ -198,9 +198,9 @@ private struct CameraHome: View {
       } else if !v.paired {
         PCImportPanel(destination: session.destination, editable: v.canSetup, progress: v.progress)
       } else {
-        TransferDetails(paired: v.paired, progress: v.progress)
+        TransferDetails(delivery: v.delivery)
       }
-      if let issue = v.issue { Text(issue).foregroundStyle(.orange) }
+      if let issue = v.issue ?? v.delivery.issue { Text(issue).foregroundStyle(.orange) }
     }
     Section {
       if v.canChoose {

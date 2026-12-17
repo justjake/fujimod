@@ -16,7 +16,6 @@ targetTemplates:
   CompanionApp:
     type: application
     sources:
-      - Sources
       - path: AppIcon.icon
         buildPhase: resources
     dependencies:
@@ -70,15 +69,47 @@ targets:
   Companion:
     templates: [CompanionApp]
     platform: iOS
+    sources:
+      - Sources
+      - Shared
+      - Resources
+    dependencies:
+      - target: DeliveryWidget
     settings:
       base:
+        INFOPLIST_FILE: DeviceInfo.plist
         TARGETED_DEVICE_FAMILY: '1,2'
   CompanionMac:
     templates: [CompanionApp]
     platform: macOS
+    sources:
+      - macOS
+      - path: Sources
+        excludes: [Companion.swift, Session.swift, Diagnostics.swift, ConnectionHistory.swift, ConnectionLog.swift, PCImport.swift, TransferStatus.swift, PairingFailure.swift]
     settings:
       base:
         COMBINE_HIDPI_IMAGES: YES
+  DeliveryWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: '18.0'
+    sources: [ActivityWidget, Shared]
+    info:
+      path: build/WidgetInfo.plist
+      properties:
+        CFBundleDisplayName: Photo Transfer
+        CFBundleShortVersionString: '0.1'
+        CFBundleVersion: '16'
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        SWIFT_VERSION: '5.0'
+        CODE_SIGN_STYLE: Automatic
+        PRODUCT_BUNDLE_IDENTIFIER: com.fujimod.companion.delivery
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        TARGETED_DEVICE_FAMILY: '1,2'
   CompanionUITests:
     type: bundle.ui-testing
     platform: iOS

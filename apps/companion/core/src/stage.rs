@@ -16,7 +16,6 @@ pub(super) struct Inbox<'a> {
     shell: &'a Shell<'a>,
     active: Option<File>,
     offset: u32,
-    pc_timer: Option<(std::time::Instant, u32)>,
     header: Header,
 }
 
@@ -138,26 +137,11 @@ impl<'a> Inbox<'a> {
             shell,
             active: None,
             offset: 0,
-            pc_timer: None,
             header: Header::new(0),
         })
     }
 }
 
-impl Inbox<'_> {
-    pub fn measure_pc_import(&mut self) {
-        self.pc_timer = Some((std::time::Instant::now(), 0));
-    }
-}
-#[cfg(target_os = "ios")]
-fn pc_progress(bytes: u32, size: u32, micros: u64) {
-    unsafe extern "C" {
-        fn fm_pc_progress(bytes: u32, size: u32, micros: u64);
-    }
-    unsafe { fm_pc_progress(bytes, size, micros) }
-}
-#[cfg(not(target_os = "ios"))]
-fn pc_progress(_: u32, _: u32, _: u64) {}
 impl Destination for Inbox<'_> {
     fn saved(&self, camera: &str, photo: &Photo) -> bool {
         let path = self.folder.join(format!("{}.saved", id(camera, photo)));
@@ -176,10 +160,6 @@ impl Destination for Inbox<'_> {
         self.active = Some(File::create(self.folder.join("incoming.part")).map_err(fail)?);
         self.offset = 0;
         self.header = Header::new(photo.size);
-        if self.pc_timer.is_some() {
-            self.pc_timer = Some((std::time::Instant::now(), photo.size));
-            pc_progress(0, photo.size, 0);
-        }
         Ok(0)
     }
     async fn write(&mut self, offset: u32, bytes: &[u8]) -> Result<()> {
@@ -193,13 +173,6 @@ impl Destination for Inbox<'_> {
             .map_err(fail)?;
         self.header.accept(bytes);
         self.offset += bytes.len() as u32;
-        if let Some((start, size)) = self.pc_timer {
-            pc_progress(
-                self.offset,
-                size,
-                start.elapsed().as_micros().min(u64::MAX as u128) as u64,
-            );
-        }
         Ok(())
     }
     async fn complete(&mut self, camera: &str, photo: &Photo) -> Result<()> {

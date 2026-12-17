@@ -49,8 +49,10 @@ final class LocationAdapter: NSObject, CLLocationManagerDelegate {
     if enabled { manager.startUpdatingLocation() } else { manager.stopUpdatingLocation() }
   }
   func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+    #if os(iOS)
     Diagnostics.shared.record(
       "locationPermission", ["value": Int(manager.authorizationStatus.rawValue)])
+    #endif
     switch manager.authorizationStatus {
     case .notDetermined: return
     case .denied, .restricted: send?(.locationPermission(false))
@@ -61,7 +63,9 @@ final class LocationAdapter: NSObject, CLLocationManagerDelegate {
     for sample in locations { send?(.sample(Fix(sample))) }
   }
   func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+    #if os(iOS)
     Diagnostics.shared.record("locationError", ["code": (error as NSError).code])
+    #endif
     send?(.failure(error.localizedDescription))
   }
 }

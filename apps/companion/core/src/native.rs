@@ -15,7 +15,7 @@ use std::{
 
 pub struct Runtime {
     pub bridge: Bridge<Companion>,
-    transfers: Arc<Transfers>,
+    pub(crate) transfers: Arc<Transfers>,
 }
 impl Runtime {
     pub fn new(studio: bool) -> Self {
@@ -49,12 +49,12 @@ fn output(f: impl FnOnce(&mut Vec<u8>) -> Result<(), crux_core::bridge::BridgeEr
     }
 }
 #[unsafe(no_mangle)]
-extern "C" fn fm_new(studio: bool) -> *mut Runtime {
+pub(crate) extern "C" fn fm_new(studio: bool) -> *mut Runtime {
     Box::into_raw(Box::new(Runtime::new(studio)))
 }
 // The native owner keeps each buffer live for the call and releases each returned allocation once.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn fm_free(app: *mut Runtime) {
+pub(crate) unsafe extern "C" fn fm_free(app: *mut Runtime) {
     drop(unsafe { Box::from_raw(app) })
 }
 #[unsafe(no_mangle)]
@@ -102,7 +102,8 @@ unsafe extern "C" fn fm_restore_history(
     );
 }
 
-struct Receiver {
+pub(crate) struct Receiver {
+    loopback_port: Option<u16>,
     #[cfg(unix)]
     wake: Option<(
         std::os::unix::net::UnixStream,
@@ -113,9 +114,10 @@ struct Receiver {
     actions: Mutex<browse::Actions>,
 }
 #[unsafe(no_mangle)]
-extern "C" fn fm_receiver_new() -> *mut Receiver {
+pub(crate) extern "C" fn fm_receiver_new(loopback_port: u16) -> *mut Receiver {
     let (send, actions) = mpsc::sync_channel(64);
     Box::into_raw(Box::new(Receiver {
+        loopback_port: (loopback_port != 0).then_some(loopback_port),
         #[cfg(unix)]
         wake: std::os::unix::net::UnixStream::pair().ok(),
         stopped: AtomicBool::new(false),
@@ -124,12 +126,16 @@ extern "C" fn fm_receiver_new() -> *mut Receiver {
     }))
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn fm_gallery_action(handle: &Receiver, data: *const u8, len: usize) -> bool {
+pub(crate) unsafe extern "C" fn fm_gallery_action(
+    handle: &Receiver,
+    data: *const u8,
+    len: usize,
+) -> bool {
     bincode::deserialize(unsafe { std::slice::from_raw_parts(data, len) })
         .is_ok_and(|a| handle.send.try_send(a).is_ok())
 }
 #[unsafe(no_mangle)]
-extern "C" fn fm_receiver_stop(handle: &Receiver) {
+pub(crate) extern "C" fn fm_receiver_stop(handle: &Receiver) {
     handle.stopped.store(true, Ordering::Release);
     // The token is single-use. EOF wakes the listener even if stop races
     // the start of poll. The worker retains ownership of its TCP socket.
@@ -139,14 +145,14 @@ extern "C" fn fm_receiver_stop(handle: &Receiver) {
     }
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn fm_receiver_free(handle: *mut Receiver) {
+pub(crate) unsafe extern "C" fn fm_receiver_free(handle: *mut Receiver) {
     drop(unsafe { Box::from_raw(handle) })
 }
 
 // The receiver owns the borrowed C strings, GUID (16 bytes), optional key (32 bytes)
 // and context for this blocking call. No credential passes through the Crux model.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn fm_receive(
+pub(crate) unsafe extern "C" fn fm_receive(
     app: &Runtime,
     handle: &Receiver,
     folder: *const c_char,
@@ -173,6 +179,7 @@ unsafe extern "C" fn fm_receive(
         guid: unsafe { *guid },
         live_key: unsafe { key.as_ref() }.copied(),
         live_only: !key.is_null(),
+        loopback_port: handle.loopback_port,
         direct: (!address.is_null()).then(|| text(address)),
         trace,
     };

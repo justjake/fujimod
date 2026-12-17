@@ -292,6 +292,8 @@ extension CompanionTypes.Connect {
     case .retry: return "Connect.retry"
     case .check: return "Connect.check"
     case .expired: return "Connect.expired"
+    case .restorePeer: return "Connect.restorePeer"
+    case .editAddress: return "Connect.editAddress"
     case .selectStock: return "Connect.selectStock"
     }
   }
@@ -304,6 +306,7 @@ extension CompanionTypes.Device {
     case .stop: return "Device.stop"
     case .restore: return "Device.restore"
     case .check: return "Device.check"
+    case .rememberPeer: return "Device.rememberPeer"
     case .remember: return "Device.remember"
     case .resume: return "Device.resume"
     case .code: return "Device.code"
