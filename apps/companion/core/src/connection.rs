@@ -1282,10 +1282,16 @@ mod tests {
         c.grant(grant.unwrap().attempt, true);
         c.status.phase = Phase::Importing;
         let reset = Connect::EditDestination(None);
-        assert!(c.update(reset.clone(), &service).0.is_empty());
+        assert!(matches!(
+            c.update(reset.clone(), &service).0.as_slice(),
+            [Device::BeginTransfer(_)]
+        ));
         assert_eq!(c.destination(), "Photo-Desk");
         c.status.phase = Phase::Listening;
-        assert!(c.update(edit, &service).0.is_empty());
+        assert!(matches!(
+            c.update(edit, &service).0.as_slice(),
+            [Device::EndTransfer(_)]
+        ));
         assert!(matches!(
             c.update(reset, &service).0.as_slice(),
             [Device::Stop]
