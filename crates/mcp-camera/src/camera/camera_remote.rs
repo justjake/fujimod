@@ -148,7 +148,7 @@ impl Browse {
             info: expected,
             thumbnail: thumb,
             header,
-        } = gallery::original_preview(command, profile, handle, 4 << 20)
+        } = gallery::original_preview(command, profile, handle, 4 << 20, |_| None)
             .await
             .expect("inspect original and thumbnail");
         assert_eq!(expected.filename, "DSCF0001.JPG");
@@ -162,6 +162,15 @@ impl Browse {
             &header[12 + 44 + 14..12 + 44 + 26],
             &[0x31, 0x14, 4, 0, 1, 0, 0, 0, 4, 0, 0, 0]
         );
+        // A hit skips GetThumb but still reads the current rating header.
+        let hit = gallery::original_preview(command, profile, handle, 4 << 20, |info| {
+            assert_eq!(info.filename, expected.filename);
+            Some(b"cache".to_vec())
+        })
+        .await
+        .unwrap();
+        assert_eq!(hit.thumbnail.unwrap(), b"cache");
+        assert_eq!(hit.header, header);
         // Only probe the disposable virtual SD card. Legacy Remote returns
         // GeneralError. Verify membership and the full original after refusal.
         assert_eq!(expected.protection, 0);

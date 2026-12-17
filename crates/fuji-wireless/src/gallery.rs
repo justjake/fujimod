@@ -436,12 +436,14 @@ pub struct OriginalPreview {
 
 /// Inspect an original and fetch its thumbnail and metadata. Camera Remote
 /// requires ObjectInfo immediately before GetThumb. Keep the original identity
-/// for later receipt lookup and checked batch downloads.
+/// for later receipt lookup and checked batch downloads. Look up the thumbnail
+/// only after reading current ObjectInfo. A hit still refreshes rating metadata.
 pub async fn original_preview<T: fujimod_ptp::StreamingTransport>(
     s: &mut Session<T>,
     profile: Profile,
     handle: u32,
     max_bytes: usize,
+    cached: impl FnOnce(&ObjectInfo) -> Option<Vec<u8>>,
 ) -> Result<OriginalPreview> {
     let info = prepare_download(s, profile, handle, TransferSize::Original).await?;
     let code = if profile == Profile::XApp {
@@ -450,14 +452,18 @@ pub async fn original_preview<T: fujimod_ptp::StreamingTransport>(
         GET_THUMB
     };
     let result = async {
-        let thumbnail = match s.download_bounded(code, &[handle], max_bytes).await {
-            Ok(reply) => Some(reply.data),
-            // PTP NoThumbnailPresent or a body without a thumbnail operation.
-            Err(fujimod_ptp::Error::Response {
-                code: 0x2010 | fujimod_ptp::OPERATION_NOT_SUPPORTED,
-                ..
-            }) => None,
-            Err(error) => return Err(error.into()),
+        let thumbnail = if let Some(bytes) = cached(&info).filter(|b| b.len() <= max_bytes) {
+            Some(bytes)
+        } else {
+            match s.download_bounded(code, &[handle], max_bytes).await {
+                Ok(reply) => Some(reply.data),
+                // PTP NoThumbnailPresent or a body without a thumbnail operation.
+                Err(fujimod_ptp::Error::Response {
+                    code: 0x2010 | fujimod_ptp::OPERATION_NOT_SUPPORTED,
+                    ..
+                }) => None,
+                Err(error) => return Err(error.into()),
+            }
         };
 
         // On the stock X70 the rating lives in the original's MakerNote,
