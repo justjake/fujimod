@@ -171,12 +171,17 @@ private struct CameraHome: View {
             .padding(.bottom, 4).accessibilityHidden(true)
         }
         Text(v.displayName).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-        if failure != nil && v.showingPaired {
-          Label("Pairing Failed", systemImage: "exclamationmark.triangle.fill")
-            .font(.headline).foregroundStyle(.orange)
-        } else {
-          Text(v.headline).font(.subheadline).foregroundStyle(.secondary)
-        }
+        HStack(spacing: 8) {
+          if failure != nil && v.showingPaired {
+            Label("Pairing Failed", systemImage: "exclamationmark.triangle.fill")
+              .foregroundStyle(.orange)
+          } else {
+            Text(v.headline).foregroundStyle(.secondary)
+          }
+          Text("·").foregroundStyle(.tertiary).accessibilityHidden(true)
+          Button(v.primary) { session.connect(v.action) }
+            .buttonStyle(.borderless).disabled(!v.enabled)
+        }.font(.subheadline)
       }
       .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 4)
       .listRowBackground(Color.clear)
@@ -208,7 +213,7 @@ private struct CameraHome: View {
       TransferDetails(camera: sync)
       if let sync { forget(sync, in: v) }
     } header: {
-      Text("Fujimod Sync").textCase(nil)
+      Text("Fujimod Sync").font(.headline).foregroundStyle(.primary).textCase(nil)
     } footer: {
       Text("Continuously sync photos as you shoot. Works with Personal Hotspot. Requires custom firmware.")
     }
@@ -217,15 +222,13 @@ private struct CameraHome: View {
       TransferDetails(camera: playback)
       if let playback { forget(playback, in: v) }
     } header: {
-      Text("PC Auto Save").textCase(nil)
+      Text("PC Auto Save").font(.headline).foregroundStyle(.primary).textCase(nil)
     } footer: {
       Text("Start PC Auto Save on the camera to import all new photos. Open Review first to choose which photos to import.")
     }
     Section {
       if let issue = v.issue { Text(issue).foregroundStyle(.orange) }
       ConnectionLink()
-      Button(v.primary) { session.connect(v.action) }
-        .disabled(!v.enabled)
     }
     GeolocationSection(geo: v.geo, send: session.connect)
     Section {
