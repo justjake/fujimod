@@ -219,8 +219,10 @@ cameras alongside QR pairings.
 
 On iPhone, **Destination Name** defaults to the hotspot name saved when
 generating the pairing QR code, or `iPhone-` and six receiver ID characters
-if unavailable. Tap the name to set one for all cameras. **Use Default Name**
-resumes following the hotspot. Companion replaces spaces with hyphens and
+if unavailable. Tap **Destination Name** to set one name for all cameras or
+**Camera IP** to set the address for just the selected camera. Tap **Done**
+or leave the field to save. Clearing the name restores the default. Clearing
+the address restores automatic discovery. Companion replaces spaces with hyphens and
 limits the destination to 26 printable ASCII characters. The Wi-Fi name
 in the QR code stays unchanged. Register the new destination on the camera
 after changing names.
