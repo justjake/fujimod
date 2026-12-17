@@ -15,28 +15,31 @@ import XCTest
     let modes = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Geolocation'")).firstMatch
     XCTAssertTrue(modes.waitForExistence(timeout: 10))
     let backgroundNote = app.staticTexts.matching(
-      NSPredicate(format: "label CONTAINS 'Record for Import or Both' AND label CONTAINS 'keep listening for photos' AND label CONTAINS 'screen is locked'")
+      NSPredicate(format: "label CONTAINS 'listen for photos' AND label CONTAINS 'background' AND label CONTAINS 'screen is locked'")
     ).firstMatch
     XCTAssertTrue(backgroundNote.exists)
     capture("Geolocation")
     modes.tap()
     XCTAssertTrue(app.buttons["Both"].waitForExistence(timeout: 4))
-    XCTAssertTrue(app.buttons["Record for Import"].exists)
+    XCTAssertTrue(app.buttons["Record and Tag Later"].exists)
     capture("GeolocationModes")
     app.buttons["Push to Camera"].tap()
+    let permission = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+      .buttons["Allow While Using App"]
+    if permission.waitForExistence(timeout: 3) { permission.tap() }
     app.swipeUp()
-    let send = app.buttons["Send Location to X70"]
-    XCTAssertTrue(send.waitForExistence(timeout: 4))
-    XCTAssertTrue(send.isEnabled)
+    let accuracy = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Location Accuracy'")).firstMatch
+    XCTAssertTrue(accuracy.waitForExistence(timeout: 4))
+    XCTAssertFalse(app.buttons["Send Location to X70"].exists)
     XCTAssertTrue(backgroundNote.exists)
     capture("GeolocationPush")
-    app.buttons.matching(NSPredicate(format: "label CONTAINS 'Location Accuracy'")).firstMatch.tap()
+    accuracy.tap()
     XCTAssertTrue(app.buttons["High Accuracy"].waitForExistence(timeout: 4))
     capture("GeolocationAccuracy")
     app.buttons["Battery Saver"].tap()
     modes.tap()
     app.buttons["Off"].tap()
-    XCTAssertTrue(send.waitForNonExistence(timeout: 4))
+    XCTAssertTrue(accuracy.waitForNonExistence(timeout: 4))
   }
 
   func testCameraSelection() {

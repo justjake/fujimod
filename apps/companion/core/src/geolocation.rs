@@ -1,5 +1,5 @@
 //! Session-scoped location consent. Camera Remote uses its own Wi-Fi network
-//! and one explicit send, independent of the receive worker and import track.
+//! and a fresh connection per update, independent of the receive worker and import track.
 use crate::{
     Transfers,
     connection::{Connect, Device, Fix},
@@ -56,9 +56,7 @@ pub struct GeoChoice {
 pub struct GeoScreen {
     modes: Vec<GeoChoice>,
     power: Vec<GeoChoice>,
-    can_push: bool,
-    busy: bool,
-    pub(crate) recording: bool,
+    pub(crate) tracking: bool,
     status: Option<String>,
 }
 
@@ -67,20 +65,29 @@ pub struct Geolocation {
     mode: GeoMode,
     power: GeoPower,
     authorized: bool,
-    waiting: Option<Instant>,
-    sending: Option<(Arc<()>, thread::JoinHandle<&'static str>)>,
+    // Only one pending fix and one reference for measuring movement.
+    pending: Option<Fix>,
+    acknowledged: Option<Fix>,
+    attempted: Option<(Instant, f64)>,
+    sending: Option<Flight>,
     status: Option<&'static str>,
+}
+
+struct Flight {
+    // Dropping this token revokes permission to disclose a fix still in negotiation.
+    _consent: Arc<()>,
+    worker: thread::JoinHandle<Result<Fix, &'static str>>,
 }
 
 impl Geolocation {
     fn records(&self) -> bool {
         matches!(self.mode, GeoMode::Record | GeoMode::Both)
     }
-    fn pushes(&self) -> bool {
+    pub fn pushes(&self) -> bool {
         matches!(self.mode, GeoMode::Push | GeoMode::Both)
     }
     pub fn busy(&self) -> bool {
-        self.waiting.is_some() || self.sending.is_some()
+        self.pending.is_some() || self.sending.is_some()
     }
     pub fn view(&self) -> GeoScreen {
         use GeoMode::*;
@@ -89,7 +96,7 @@ impl Geolocation {
             modes: [
                 (Off, "Off"),
                 (Push, "Push to Camera"),
-                (Record, "Record for Import"),
+                (Record, "Record and Tag Later"),
                 (Both, "Both"),
             ]
             .into_iter()
@@ -112,60 +119,45 @@ impl Geolocation {
                 selected: self.power == power,
             })
             .collect(),
-            can_push: self.pushes(),
-            busy: self.busy(),
-            recording: self.records() && self.authorized,
+            tracking: self.authorized,
             status: self.status.map(str::to_owned),
         }
     }
-    fn sampling(&self) -> Device {
+    fn settings(&self) -> Sampling {
         let (accuracy_m, distance_m) = match self.power {
             GeoPower::Saver => (1000, 200),
             GeoPower::Balanced => (100, 50),
             GeoPower::Detailed => (10, 10),
         };
-        Device::Track(
-            (self.authorized && (self.records() || self.waiting.is_some())).then_some(Sampling {
-                accuracy_m,
-                distance_m: if self.waiting.is_some() {
-                    0
-                } else {
-                    distance_m
-                },
-                background: self.records(),
-            }),
-        )
+        Sampling {
+            accuracy_m,
+            distance_m,
+            background: true,
+        }
+    }
+    fn sampling(&self) -> Device {
+        Device::Track(self.authorized.then(|| self.settings()))
     }
     pub fn select(&mut self, mode: GeoMode, service: &Transfers) -> Device {
-        self.cancel();
+        self.pending = None;
+        self.acknowledged = None;
+        self.attempted = None;
+        self.sending = None;
         self.mode = mode;
+        self.status = self.pushes().then_some("Waiting for location");
         if !self.records() {
-            self.authorized = false;
             service.track.lock().unwrap().clear();
         }
-        if self.records() && !self.authorized {
-            Device::RequestLocation
-        } else {
-            self.sampling()
+        if mode == GeoMode::Off {
+            self.authorized = false;
+        } else if !self.authorized {
+            return Device::RequestLocation;
         }
+        self.sampling()
     }
     pub fn power(&mut self, power: GeoPower) -> Device {
         self.power = power;
         self.sampling()
-    }
-    pub fn cancel(&mut self) {
-        self.waiting = None;
-        // Dropping the sole strong reference revokes any pending disclosure.
-        self.sending = None;
-        self.status = None;
-    }
-    pub fn send(&mut self) -> Option<Device> {
-        if !self.pushes() || self.busy() {
-            return None;
-        }
-        self.waiting = Some(Instant::now());
-        self.status = Some("Getting location…");
-        Some(Device::RequestLocation)
     }
     pub fn permission(&mut self, granted: bool, service: &Transfers) -> Option<Device> {
         if self.mode == GeoMode::Off {
@@ -179,53 +171,90 @@ impl Geolocation {
         self.authorized = true;
         Some(self.sampling())
     }
-    pub fn sample(&mut self, fix: Fix, service: &Transfers) -> Option<Device> {
+    pub fn sample(&mut self, fix: Fix, service: &Transfers) {
         if !self.authorized || !fix.usable() {
-            return None;
+            return;
         }
         if self.records() {
             service.record(fix.clone());
         }
-        let start = self.waiting?;
-        if start.elapsed() >= WAIT {
-            return self.tick();
+        if self.pushes()
+            && self.pending.as_ref().is_none_or(|f| f.time < fix.time)
+            && self.attempted.is_none_or(|(_, t)| t < fix.time)
+            && fresh(&fix, OffsetDateTime::now_utc())
+        {
+            self.pending = Some(fix);
         }
-        if !fresh(&fix, OffsetDateTime::now_utc()) {
+    }
+
+    // Let the provider pace movement. Coalesce bursts while a previous connection
+    // finishes and never replay a failed or interrupted write with the same fix.
+    fn next_update(&mut self, now: Instant, utc: OffsetDateTime) -> Option<Fix> {
+        if self.sending.is_some()
+            || self
+                .attempted
+                .is_some_and(|(at, _)| now.duration_since(at) < Duration::from_secs(10))
+        {
             return None;
         }
-        self.waiting = None;
+        let fix = self.pending.take()?;
+        if !fresh(&fix, utc)
+            || self
+                .acknowledged
+                .as_ref()
+                .is_some_and(|last| last.distance_m(&fix) < f64::from(self.settings().distance_m))
+        {
+            return None;
+        }
+        self.attempted = Some((now, fix.time));
+        Some(fix)
+    }
+    pub fn tick(&mut self) {
+        if self
+            .sending
+            .as_ref()
+            .is_some_and(|flight| flight.worker.is_finished())
+        {
+            let flight = self.sending.take().unwrap();
+            self.status = Some(match flight.worker.join() {
+                Ok(Ok(fix)) => {
+                    self.acknowledged = Some(fix);
+                    "Camera acknowledged location"
+                }
+                Ok(Err(message)) => message,
+                Err(_) => "Location transfer failed",
+            });
+        }
+        let Some(fix) = self.next_update(Instant::now(), OffsetDateTime::now_utc()) else {
+            return;
+        };
         let consent = Arc::new(());
         let permit = Arc::downgrade(&consent);
         match thread::Builder::new()
             .spawn(move || futures_lite::future::block_on(push(fix, permit)))
         {
             Ok(worker) => {
-                self.sending = Some((consent, worker));
+                self.sending = Some(Flight {
+                    _consent: consent,
+                    worker,
+                });
                 self.status = Some("Sending location…");
             }
             Err(_) => self.status = Some("Couldn’t start location transfer"),
         }
-        Some(self.sampling())
-    }
-    pub fn tick(&mut self) -> Option<Device> {
-        if self.waiting.is_some_and(|start| start.elapsed() >= WAIT) {
-            self.waiting = None;
-            self.status = Some("No recent location available");
-            return Some(self.sampling());
-        }
-        if self
-            .sending
-            .as_ref()
-            .is_some_and(|(_, worker)| worker.is_finished())
-        {
-            let (_, worker) = self.sending.take().unwrap();
-            self.status = Some(worker.join().unwrap_or("Location transfer failed"));
-        }
-        None
     }
 }
 
 impl Fix {
+    fn distance_m(&self, other: &Self) -> f64 {
+        let half_lat = (other.latitude - self.latitude).to_radians() / 2.;
+        let half_lon = (other.longitude - self.longitude).to_radians() / 2.;
+        let a = half_lat.sin().powi(2)
+            + self.latitude.to_radians().cos()
+                * other.latitude.to_radians().cos()
+                * half_lon.sin().powi(2);
+        12_742_000. * a.sqrt().min(1.).asin()
+    }
     pub(crate) fn usable(&self) -> bool {
         (0.0..=5000.0).contains(&self.accuracy)
             && (-90.0..=90.0).contains(&self.latitude)
@@ -234,7 +263,6 @@ impl Fix {
     }
 }
 
-const WAIT: Duration = Duration::from_secs(30);
 // Fix.time uses the Foundation epoch on every bridge.
 const REFERENCE: f64 = 978_307_200.;
 fn fresh(fix: &Fix, now: OffsetDateTime) -> bool {
@@ -260,19 +288,33 @@ fn encode(fix: &Fix, now: OffsetDateTime) -> Option<LegacyLocation> {
     LegacyLocation::from_degrees(fix.latitude, fix.longitude, &stamp).ok()
 }
 
-async fn push(fix: Fix, permit: Weak<()>) -> &'static str {
-    let Ok(mut link) = native::open(
-        Ipv4Addr::new(192, 168, 0, 1),
-        None,
+// A UDP connect resolves the route without sending a datagram. Only attempt
+// Camera Remote on its local subnet, never on a paired delivery peer address.
+const CAMERA: Ipv4Addr = Ipv4Addr::new(192, 168, 0, 1);
+fn camera_route() -> Option<Ipv4Addr> {
+    let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket
+        .connect((CAMERA, fujimod_fuji_wireless::PTP_PORT))
+        .ok()?;
+    let std::net::IpAddr::V4(local) = socket.local_addr().ok()?.ip() else {
+        return None;
+    };
+    matches!(local.octets(), [192, 168, 0, 2..=254]).then_some(local)
+}
+
+async fn push(fix: Fix, permit: Weak<()>) -> Result<Fix, &'static str> {
+    const WAITING: &str = "Waiting for X70 Wi-Fi";
+    let local = camera_route().ok_or(WAITING)?;
+    let mut link = native::open(
+        CAMERA,
+        Some(local),
         "FujiMod",
         Purpose::Geotag,
         Duration::from_secs(6),
         pending(),
     )
     .await
-    else {
-        return "Join the X70 Wi-Fi network and try again";
-    };
+    .map_err(|_| WAITING)?;
     // The legacy greeting is a name, not an authenticated pairing.
     let x70 = link
         .camera
@@ -280,7 +322,7 @@ async fn push(fix: Fix, permit: Weak<()>) -> &'static str {
         .split(|c: char| !c.is_ascii_alphanumeric())
         .any(|word| word.eq_ignore_ascii_case("X70"));
     let result = if !x70 {
-        "Expected an X70 on camera Wi-Fi"
+        Err(WAITING)
     } else {
         let access = Access {
             polls: 60,
@@ -294,9 +336,9 @@ async fn push(fix: Fix, permit: Weak<()>) -> &'static str {
             })
             .await;
         match answer {
-            Ok(()) => "Camera acknowledged location",
-            Err(fujimod_fuji_wireless::Error::Canceled) => "Location expired",
-            Err(_) => "Camera didn’t confirm location",
+            Ok(()) => Ok(fix),
+            Err(fujimod_fuji_wireless::Error::Canceled) => Err("Location expired"),
+            Err(_) => Err("Camera didn’t confirm location"),
         }
     };
     let _ = link.session.close(Duration::from_secs(2)).await;
@@ -340,55 +382,93 @@ mod tests {
     }
 
     #[test]
-    fn push_requires_tap_and_stops_on_timeout_without_import_history() {
-        let mut geo = Geolocation::default();
-        let service = Transfers::default();
-        assert!(geo.send().is_none());
-        assert!(matches!(
-            geo.select(GeoMode::Push, &service),
-            Device::Track(None)
-        ));
-        assert!(matches!(geo.send(), Some(Device::RequestLocation)));
-        assert!(geo.send().is_none());
-        assert!(matches!(
-            geo.permission(true, &service),
-            Some(Device::Track(Some(Sampling {
-                background: false,
-                distance_m: 0,
-                ..
-            })))
-        ));
-        geo.sample(approximate(1.), &service);
-        assert!(service.closest(1.).is_none());
-        assert!(geo.waiting.is_some());
-        geo.waiting = Some(Instant::now() - WAIT);
-        assert!(matches!(geo.tick(), Some(Device::Track(None))));
-        assert!(!geo.busy());
-        geo.send();
-        geo.select(GeoMode::Off, &service);
-        assert!(geo.permission(true, &service).is_none());
-        assert!(!geo.busy());
+    fn modes_control_background_recording_and_push_independently() {
+        use GeoMode::*;
+        for (mode, record, push) in [
+            (Off, false, false),
+            (Push, false, true),
+            (Record, true, false),
+            (Both, true, true),
+        ] {
+            let mut geo = Geolocation::default();
+            let service = Transfers::default();
+            let request = geo.select(mode, &service);
+            assert_eq!(matches!(request, Device::RequestLocation), mode != Off);
+            let action = geo.permission(true, &service);
+            assert_eq!(
+                matches!(
+                    action,
+                    Some(Device::Track(Some(Sampling {
+                        background: true,
+                        ..
+                    })))
+                ),
+                mode != Off
+            );
+            let utc = OffsetDateTime::now_utc();
+            let fix = approximate(utc.unix_timestamp() as f64 - REFERENCE - 1.);
+            geo.sample(fix.clone(), &service);
+            assert_eq!(service.closest(fix.time).is_some(), record);
+            assert_eq!(geo.next_update(Instant::now(), utc).is_some(), push);
+            geo.sample(
+                Fix {
+                    time: fix.time + 0.5,
+                    ..fix.clone()
+                },
+                &service,
+            );
+            geo.select(Off, &service);
+            assert!(!geo.busy());
+            assert!(service.closest(fix.time).is_none());
+            assert!(geo.permission(true, &service).is_none());
+        }
     }
 
     #[test]
-    fn both_keeps_recording_when_push_expires_and_revocation_erases_track() {
+    fn movement_coalesces_and_record_only_cancels_pending_pushes() {
         let mut geo = Geolocation::default();
         let service = Transfers::default();
-        assert!(matches!(
-            geo.select(GeoMode::Record, &service),
-            Device::RequestLocation
-        ));
-        assert!(geo.send().is_none());
-        assert!(matches!(
-            geo.permission(true, &service),
-            Some(Device::Track(Some(Sampling {
-                background: true,
-                distance_m: 50,
-                accuracy_m: 100
-            })))
-        ));
-        geo.sample(approximate(1.), &service);
         geo.select(GeoMode::Both, &service);
+        geo.permission(true, &service);
+        let utc = OffsetDateTime::now_utc();
+        let start = Instant::now();
+        let t = utc.unix_timestamp() as f64 - REFERENCE - 30.;
+        geo.sample(approximate(t), &service);
+        geo.acknowledged = geo.next_update(start, utc);
+        assert!(geo.acknowledged.is_some());
+        geo.sample(approximate(t + 1.), &service);
+        assert!(
+            geo.next_update(start + Duration::from_secs(11), utc)
+                .is_none()
+        );
+        for i in [2., 4., 3.] {
+            geo.sample(
+                Fix {
+                    latitude: -45.51,
+                    ..approximate(t + i)
+                },
+                &service,
+            );
+        }
+        let later = start + Duration::from_secs(12);
+        assert_eq!(geo.next_update(later, utc).unwrap().time, t + 4.);
+        geo.sample(
+            Fix {
+                latitude: -45.52,
+                ..approximate(t + 6.)
+            },
+            &service,
+        );
+        assert!(geo.next_update(later, utc).is_none());
+        assert!(geo.busy());
+        geo.select(GeoMode::Record, &service);
+        assert!(
+            geo.next_update(later + Duration::from_secs(12), utc)
+                .is_none()
+        );
+        assert!(service.closest(t).is_some());
+        geo.select(GeoMode::Push, &service);
+        assert!(service.closest(t).is_none());
         assert!(matches!(
             geo.power(GeoPower::Saver),
             Device::Track(Some(Sampling {
@@ -397,21 +477,7 @@ mod tests {
                 ..
             }))
         ));
-        geo.send();
-        geo.waiting = Some(Instant::now() - WAIT);
-        assert!(matches!(
-            geo.tick(),
-            Some(Device::Track(Some(Sampling {
-                background: true,
-                ..
-            })))
-        ));
-        assert!(service.closest(1.).is_some());
-        assert!(matches!(
-            geo.permission(false, &service),
-            Some(Device::Track(None))
-        ));
-        assert!(service.closest(1.).is_none());
+        geo.permission(false, &service);
         assert_eq!(geo.mode, GeoMode::Off);
     }
 }

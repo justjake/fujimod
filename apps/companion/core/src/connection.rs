@@ -39,7 +39,6 @@ pub enum Connect {
     LocationPermission(bool),
     Geotag(crate::geolocation::GeoMode),
     GeoPower(crate::geolocation::GeoPower),
-    SendLocation,
     Sample(Fix),
     Browse(GalleryAction),
     Retry(String),
@@ -295,7 +294,7 @@ impl Connection {
                 }
             }
             InspectCamera(id) if self.paired.as_ref() == Some(&id) || self.stock.contains(&id) => {
-                if self.camera().as_ref() != Some(&id) && self.geo.busy() {
+                if self.camera().as_ref() != Some(&id) && self.geo.pushes() {
                     tasks.push(self.geo.select(crate::geolocation::GeoMode::Off, service));
                 }
                 self.inspected = Some(id);
@@ -418,6 +417,9 @@ impl Connection {
                 }
             }
             Forget if self.idle() => {
+                if self.geo.pushes() {
+                    tasks.push(self.geo.select(crate::geolocation::GeoMode::Off, service));
+                }
                 if let Some(id) = self.camera() {
                     if self.paired.as_ref() == Some(&id) {
                         tasks.push(Device::Forget);
@@ -494,9 +496,11 @@ impl Connection {
             }
             Geotag(mode) => tasks.push(self.geo.select(mode, service)),
             GeoPower(power) => tasks.push(self.geo.power(power)),
-            SendLocation => tasks.extend(self.geo.send()),
             LocationPermission(granted) => tasks.extend(self.geo.permission(granted, service)),
-            Sample(f) => tasks.extend(self.geo.sample(f, service)),
+            Sample(f) => {
+                self.geo.sample(f, service);
+                self.geo.tick();
+            }
             Browse(a) if self.run == Run::Running => tasks.push(Device::Gallery(a)),
             Check => tasks.push(Device::Check),
             Retry(token)

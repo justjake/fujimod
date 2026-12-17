@@ -66,7 +66,7 @@ impl Screen {
             ("pcAutoSave".into(), i64::from(!c.paired)),
             ("code".into(), i64::from(c.code)),
             ("enabled".into(), i64::from(c.enabled)),
-            ("tracking".into(), i64::from(c.geo.recording)),
+            ("tracking".into(), i64::from(c.geo.tracking)),
             (
                 "issue".into(),
                 i64::from(c.issue.is_some() || self.issue.is_some()),
@@ -164,7 +164,6 @@ impl Connect {
             Self::Failure(_) => "Connect.failure",
             Self::LocationPermission(_) => "Connect.locationPermission",
             Self::GeoPower(_) => "Connect.geoPower",
-            Self::SendLocation => "Connect.sendLocation",
             Self::Geotag(_) => "Connect.geotag",
             Self::Sample(_) => "Connect.sample",
             Self::Browse(input) => input.diagnostic_name(),
