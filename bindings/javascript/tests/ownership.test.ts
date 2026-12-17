@@ -188,7 +188,34 @@ try {
     }
     assert.ok(recorded.some((e) => e?.sessionOwner?.kind === 'local'));
     assert.ok(recorded.some((e) => e?.sessionOwner?.kind === 'remote'));
+    // A page reload after a disconnected owner can leave FF80 open on the
+    // camera. Only an unshared local acquisition may reclaim, once.
+    const controlsSince = (start: number) =>
+      fixture.log
+        .slice(start)
+        .filter(([kind]) => kind === 'control')
+        .map(([, code]) => code);
+    const refused = /already has an open service session/;
+    let start = fixture.log.length;
+    fixture.state.refusedOpens = 1;
+    await assert.rejects(usb.Session.open(device, selection, limits, options), refused);
+    assert.deepEqual(controlsSince(start), [0xc0]);
+    assert.equal(device.status.fenced, false);
+    start = fixture.log.length;
+    fixture.state.refusedOpens = 2;
+    await assert.rejects(acquire(), refused);
+    assert.deepEqual(controlsSince(start), [0xc0, 0x1d, 0xc0]);
+    assert.equal(device.status.fenced, false);
+    start = fixture.log.length;
+    fixture.state.refusedOpens = 1;
+    await read();
+    assert.deepEqual(controlsSince(start), [0xc0, 0x1d, 0xc0, 0xd0, 0xd1, 0xc4]);
     device.share().free();
+    start = fixture.log.length;
+    fixture.state.refusedOpens = 1;
+    await assert.rejects(acquire(), refused);
+    assert.deepEqual(controlsSince(start), [0xc0]);
+    assert.equal(device.status.fenced, false);
     assert.equal((await request('remote', open)).error, null);
     const beforeInvalid = fixture.log.length;
     assert.match(

@@ -50,6 +50,7 @@ export function installWebUsb() {
     interfaceDelay: number;
     interfaceChanging: boolean;
     hangControl?: number;
+    refusedOpens: number;
     pieces: Uint8Array[];
     memory: Map<string, number>;
     configuration: Map<string, number>;
@@ -67,6 +68,7 @@ export function installWebUsb() {
       interfaceDelay: 0,
       interfaceChanging: false,
       hangControl: undefined,
+      refusedOpens: 0,
       pieces: [],
       memory: new Map(),
       configuration: new Map(),
@@ -202,11 +204,18 @@ export function installWebUsb() {
         token = v.getUint16(10);
       assert.equal(bytes.length, 12);
       assert.equal(bytes[1], 0);
-      assert.equal(token, kind === 0xc0 ? 0 : 0x1234);
+      assert.equal(token, kind === 0xc0 || kind === 0x1d ? 0 : 0x1234);
       log.push(['control', kind, size, offset]);
       state.kind = kind;
       if (kind === state.hangControl) return new Promise(() => {});
-      if (kind === 0xc0) state.pending = new Uint8Array([0x34, 0x12, 0, 0, 0, 0, 1, 0]);
+      if (kind === 0x1d) {
+        assert.equal(size, 0);
+        assert.equal(offset, 0);
+        state.pending = Uint8Array.of(0x29, 0);
+      } else if (kind === 0xc0 && state.refusedOpens > 0) {
+        state.refusedOpens--;
+        state.pending = Uint8Array.of(0, 0, 0, 0, 0, 0, 1, 0);
+      } else if (kind === 0xc0) state.pending = new Uint8Array([0x34, 0x12, 0, 0, 0, 0, 1, 0]);
       else if (kind === 0xc2 || kind === 0xc4) state.pending = new Uint8Array([0xaa, 0xbb]);
       else if (kind === 0xe1)
         state.pending = Uint8Array.from({ length: size }, (_, i) => (offset + i) & 255);
