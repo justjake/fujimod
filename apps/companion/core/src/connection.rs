@@ -470,6 +470,12 @@ impl Connection {
                     .move_pairing(&mut self.slots, kind, &from, &to, create)
                 {
                     self.select(to, service, &mut tasks);
+                    if matches!(kind, PairingKind::Sync) {
+                        // The old profile may have learned its name from another protocol.
+                        self.directory
+                            .current_mut()
+                            .learn_from_imports(&service.archive.lock().unwrap());
+                    }
                     self.remote_wifi = None;
                 }
             }
@@ -710,15 +716,7 @@ impl Connection {
                 if self.status.phase == Phase::Complete || matches!(event, Ended) {
                     let archive = service.archive.lock().unwrap();
                     for entry in &mut self.directory.entries {
-                        if !entry.manual
-                            && let Some(record) = archive.items.iter().rev().find(|r| {
-                                r.model.is_some()
-                                    && (entry.sync.as_ref() == Some(&r.item.camera)
-                                        || entry.playback.as_ref() == Some(&r.item.camera))
-                            })
-                        {
-                            entry.learn(record.model.as_deref().unwrap());
-                        }
+                        entry.learn_from_imports(&archive);
                     }
                 }
                 let mut monitor = service.monitor();
@@ -1205,6 +1203,7 @@ mod tests {
         c.update(move_to(PairingKind::Sync, "key", "second", true), &service);
         assert_eq!(c.target().as_deref(), Some("172.20.10.4"));
         assert_eq!(c.review_sources(), ["remote:second", "key"]);
+        assert_eq!(c.directory.current().name(), "Camera");
         assert_eq!(c.slots[1].sync, "key");
         assert_eq!(c.slots[0].sync, "second");
         c.update(Connect::InspectCamera("key".into()), &service);

@@ -165,15 +165,14 @@ impl CameraDirectory {
                 std::mem::swap(&mut a.sync, &mut b.sync);
                 dst.sync = src.sync.take();
                 dst.peer = src.peer.take();
-                if let Some(name) = &src.reported {
-                    dst.learn(name);
-                }
             }
             PairingKind::Playback => {
                 let name = src.playback.take().unwrap();
                 dst.learn(&name);
                 dst.playback = Some(name);
-                std::mem::swap(&mut src.address, &mut dst.address);
+                if dst.address.is_empty() {
+                    dst.address = std::mem::take(&mut src.address);
+                }
             }
             PairingKind::Remote => {
                 std::mem::swap(&mut a.remote, &mut b.remote);
@@ -206,6 +205,24 @@ impl CameraDirectory {
 }
 
 impl CameraEntry {
+    pub fn learn_from_imports(&mut self, archive: &crate::transfer::Archive) {
+        if self.manual {
+            return;
+        }
+        if let Some(name) = archive
+            .items
+            .iter()
+            .rev()
+            .filter(|r| {
+                self.sync.as_ref() == Some(&r.item.camera)
+                    || self.playback.as_ref() == Some(&r.item.camera)
+            })
+            .find_map(|r| r.model.as_deref())
+        {
+            self.learn(name);
+        }
+    }
+
     pub fn learn(&mut self, name: &str) {
         if name.trim().is_empty() || self.manual {
             return;
