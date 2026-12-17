@@ -1,5 +1,6 @@
 //! Decisions about receiving, independent of worker and OS lifetimes.
-use crate::profiles::{BodyOption, CameraDirectory};
+use crate::bodies::BodyOption;
+use crate::profiles::CameraDirectory;
 use crate::{Phase, Transfers, View, browse::GalleryAction};
 use crux_core::capability::Operation;
 use facet::Facet;
@@ -894,7 +895,7 @@ impl Connection {
             bodies: self
                 .search
                 .as_deref()
-                .map(crate::profiles::catalog)
+                .map(crate::bodies::catalog)
                 .unwrap_or_default(),
             can_select_camera: self.can_select(),
             activity,

@@ -10,6 +10,17 @@ The instructions below describe the current build. For the next design, see
 [Moving the prototype into Crux](#moving-the-prototype-into-crux), the
 [product specification](SPEC.md) and the [binding decision](BRIDGE.md).
 
+## Camera models
+
+The shared [product catalog](../web/data/cameras.json) supplies the website and
+Companion. Crux embeds it for offline use. The picker sorts by announcement month
+and derives illustration names from the display name by replacing spaces with
+hyphens. Each model needs a matching [camera illustration](../web/src/ui/camera-illustrations/).
+
+Record the highest Wi-Fi standard in `wifi`, the Bluetooth LE version in
+`bluetooth_le`, and the preferred Fujifilm app in `preferred_app`. Omit unknown
+fields. App compatibility and radio capabilities are independent.
+
 ## Developer Preview
 
 [Build a feature across both shells](CONTRIBUTING.md) · [Android setup](#android-library)
