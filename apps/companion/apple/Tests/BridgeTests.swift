@@ -66,11 +66,14 @@ import XCTest
     }
     XCTAssertEqual(workers, [Receive(address: "192.168.1.6", camera: "X70", paired: true)])
     XCTAssertEqual(try app.view().connection.camera, "paired")
-    XCTAssertEqual(try app.view().connection.cameras.map(\.id), ["paired", "X70"])
-    XCTAssertNil(try app.view().connection.stockCamera)
-    let switching = try app.update(.connection(.inspectCamera("X70")))
-    XCTAssertFalse(switching.contains { if case .device = $0.effect { true } else { false } })
+    XCTAssertEqual(try app.view().connection.cameras.map(\.id), ["paired"])
     XCTAssertEqual(try app.view().connection.stockCamera, "X70")
+    let switching = try app.update(.connection(.addCamera("new")))
+    XCTAssertTrue(switching.contains { if case .device(.stop) = $0.effect { true } else { false } })
+    XCTAssertNil(try app.view().connection.stockCamera)
+    XCTAssertEqual(try app.view().connection.displayName, "Camera")
+    XCTAssertNil(try app.view().connection.illustration)
+    _ = try app.update(.connection(.ended))
     XCTAssertEqual(try app.view().connection.primary, "Pause")
   }
 
@@ -78,6 +81,10 @@ import XCTest
     for saved in [nil, false, true] as [Bool?] {
       let app = AppCore()
       let effects = try app.update(.connection(.launch(Launch(camera: nil, paired: nil, resume: saved))))
+      let screen = try app.view().connection
+      XCTAssertEqual(screen.cameras.map(\.name), ["Camera"])
+      XCTAssertNil(screen.illustration)
+      XCTAssertNil(screen.stockCamera)
       let access = effects.filter { if case .authorize = $0.effect { true } else { false } }
       XCTAssertEqual(access.count, saved == false ? 0 : 1)
       if let request = access.first {
