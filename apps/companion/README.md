@@ -215,7 +215,15 @@ uploads. Local connection history works either way.
 Companion listens when you open it. Allow Photos additions and local
 network access. **Pause** and **Resume** control all cameras. An explicit
 pause persists across launches. The app remembers multiple PC AUTO SAVE
-cameras alongside one QR pairing.
+cameras alongside QR pairings.
+
+On iPhone, **Destination Name** defaults to the hotspot name saved when
+generating the pairing QR code, or `iPhone-` and six receiver ID characters
+if unavailable. Tap the name to set one for all cameras. **Use Default Name**
+resumes following the hotspot. Companion replaces spaces with hyphens and
+limits the destination to 26 printable ASCII characters. The Wi-Fi name
+in the QR code stays unchanged. Register the new destination on the camera
+after changing names.
 
 1. Enable Personal Hotspot on the iPhone or use a shared trusted network.
    In PC AUTO SAVE SETTING on the camera, select the same network and

@@ -3,15 +3,35 @@ import SwiftUI
 
 struct PCImportPanel: View {
   @EnvironmentObject private var session: Session
-  let destination: String
   let camera: ReceiverCamera?
+  @State private var destination = ""
+  @State private var editingDestination = false
   @State private var address = ""
   @State private var editing = false
 
   var body: some View {
     let v = session.view.connection
     let peer = v.delivery.peer ?? "Automatic"
-    LabeledContent("Destination Name", value: destination)
+    Button {
+      destination = v.destination
+      editingDestination = true
+    } label: {
+      LabeledContent("Destination Name") {
+        Text(verbatim: v.destination).foregroundStyle(.tint)
+      }
+    }
+    .accessibilityLabel("Destination Name")
+    .accessibilityValue(v.destination)
+    .disabled(!v.canReconfigure || v.reviewing)
+    .alert("Destination Name", isPresented: $editingDestination) {
+      TextField(v.automaticDestination, text: $destination)
+        .keyboardType(.asciiCapable).textInputAutocapitalization(.never).autocorrectionDisabled()
+      Button("Save") { session.connect(.editDestination(destination)) }
+      if v.customDestination != nil {
+        Button("Use Default Name") { session.connect(.editDestination(nil)) }
+      }
+      Button("Cancel", role: .cancel) {}
+    }
     Button {
       address = v.delivery.address
       editing = true
