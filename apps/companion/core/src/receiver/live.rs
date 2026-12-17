@@ -474,7 +474,7 @@ async fn receive(
             return Err("Too many REC messages".into());
         }
         let message = session
-            .read_observed(stream, record, |count| {
+            .read(stream, record, |count| {
                 let received = status.bytes + count as u32;
                 if received < photo.size
                     && progress_at.elapsed() >= crate::transfer::PROGRESS_INTERVAL
@@ -1020,7 +1020,7 @@ mod tests {
                 stream.write_all(&salt[..32]).unwrap();
                 stream.read_exact(&mut salt[32..]).unwrap();
                 let session = Session::new(&key, &salt);
-                assert_eq!(session.read(&mut stream, 0).unwrap(), None);
+                assert_eq!(session.read(&mut stream, 0, |_| {}).unwrap(), None);
                 let offer = live_protocol::Offer {
                     filename: "DSCF0001.JPG".into(),
                     capture_date: "20261212T111213".into(),
@@ -1031,13 +1031,13 @@ mod tests {
                     .send(&mut stream, 1, Some(Body::Offer(offer)))
                     .unwrap();
                 assert_eq!(
-                    session.read(&mut stream, 2).unwrap(),
+                    session.read(&mut stream, 2, |_| {}).unwrap(),
                     Some(Body::Decision(Decision::Want as i32))
                 );
                 let jpeg = Body::Jpeg(image.to_vec().into());
                 session.send(&mut stream, 3, Some(jpeg)).unwrap();
                 assert_eq!(
-                    session.read(&mut stream, u32::MAX).unwrap(),
+                    session.read(&mut stream, u32::MAX, |_| {}).unwrap(),
                     Some(Body::Decision(Decision::Stored as i32))
                 );
             });
@@ -1100,7 +1100,7 @@ mod tests {
                     stream.read_exact(&mut salt[32..]).unwrap();
                     let session =
                         Session::new(if attempt == 0 { &[8; 32] } else { &[7; 32] }, &salt);
-                    let proof = session.read(&mut stream, 0);
+                    let proof = session.read(&mut stream, 0, |_| {});
                     if attempt == 0 {
                         assert!(proof.is_err());
                         return;
@@ -1134,7 +1134,7 @@ mod tests {
                     session
                         .send(&mut stream, 1, Some(Body::Offer(offer)))
                         .unwrap();
-                    let reply = session.read(&mut stream, 2).unwrap();
+                    let reply = session.read(&mut stream, 2, |_| {}).unwrap();
                     if attempt == 6 {
                         assert_eq!(reply, Some(Body::Decision(Decision::Stored as i32)));
                         return;
@@ -1172,12 +1172,12 @@ mod tests {
                     }
                     if attempt == 4 {
                         assert_eq!(
-                            session.read(&mut stream, u32::MAX).unwrap(),
+                            session.read(&mut stream, u32::MAX, |_| {}).unwrap(),
                             Some(Body::Decision(Decision::Stored as i32))
                         );
                     }
                     if attempt == 3 {
-                        assert!(session.read(&mut stream, u32::MAX).is_err());
+                        assert!(session.read(&mut stream, u32::MAX, |_| {}).is_err());
                     }
                     // Disconnect without reading the final acknowledgment on attempt 5.
                 });

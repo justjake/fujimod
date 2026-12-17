@@ -78,22 +78,16 @@ impl Session {
         Ok(())
     }
 
-    pub fn read(&self, stream: &mut impl Read, record: u32) -> Result<Option<Body>> {
-        let wire = read_frame(stream)?;
-        if tagged(record) {
-            self.verify(stream, record, &wire)?;
-        }
-        Ok(Frame::decode(wire)?.body)
-    }
-
-    pub fn read_observed(
+    pub fn read(
         &self,
         stream: &mut impl Read,
         record: u32,
         mut observed: impl FnMut(usize),
     ) -> Result<Option<Body>> {
         if tagged(record) {
-            return self.read(stream, record);
+            let wire = read_frame(stream)?;
+            self.verify(stream, record, &wire)?;
+            return Ok(Frame::decode(wire)?.body);
         }
         let mut wire = frame_buffer(stream)?;
         let mut filled = 0;
@@ -191,7 +185,7 @@ mod tests {
             let mut input = &wire[..];
             let mut reads = Vec::new();
             let decoded = session
-                .read_observed(&mut ShortReads(&mut input), 3, |bytes| reads.push(bytes))
+                .read(&mut ShortReads(&mut input), 3, |bytes| reads.push(bytes))
                 .unwrap();
             assert_eq!(decoded, Some(body));
             assert_eq!(reads, expected);
@@ -256,11 +250,11 @@ mod tests {
             let mut wire = Vec::new();
             session.send(&mut wire, record, body.clone()).unwrap();
             assert_eq!(&wire[1 + wire[0] as usize..], &tag);
-            assert_eq!(session.read(&mut &wire[..], record).unwrap(), body);
+            assert_eq!(session.read(&mut &wire[..], record, |_| {}).unwrap(), body);
             wire[1] ^= 1;
             assert_eq!(
                 session
-                    .read(&mut &wire[..], record)
+                    .read(&mut &wire[..], record, |_| {})
                     .unwrap_err()
                     .to_string(),
                 "Invalid transfer record"
@@ -289,11 +283,11 @@ mod tests {
         assert_eq!(wire, [5, 10, 3, 97, 98, 99, 4, 18, 2, 8, 1]);
         let mut input = wire.as_slice();
         assert!(matches!(
-            session.read(&mut input, 3).unwrap(),
+            session.read(&mut input, 3, |_| {}).unwrap(),
             Some(Body::Jpeg(_))
         ));
         assert!(matches!(
-            session.read(&mut input, u32::MAX - 1).unwrap(),
+            session.read(&mut input, u32::MAX - 1, |_| {}).unwrap(),
             Some(Body::Advisory(_))
         ));
         assert!(input.is_empty());
@@ -307,14 +301,17 @@ mod tests {
             ([0x80; 3], "Invalid REC length"),
         ] {
             assert_eq!(
-                session.read(&mut &prefix[..], 3).unwrap_err().to_string(),
+                session
+                    .read(&mut &prefix[..], 3, |_| {})
+                    .unwrap_err()
+                    .to_string(),
                 error
             );
         }
         let mut wire = vec![];
         send_unknown_advisory(&mut wire).unwrap();
         assert_eq!(
-            session.read(&mut &wire[..], 3).unwrap(),
+            session.read(&mut &wire[..], 3, |_| {}).unwrap(),
             Some(Body::Advisory(Advisory::default()))
         );
     }

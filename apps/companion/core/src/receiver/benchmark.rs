@@ -190,11 +190,14 @@ mod tests {
             assert_eq!(events.len(), 3); // accepted, benchmark started, outcome
             let mut wire = peer.output.as_slice();
             if received > 0 {
-                assert_eq!(session.read(&mut wire, 2).unwrap(), Some(Body::Decision(1)));
+                assert_eq!(
+                    session.read(&mut wire, 2, |_| {}).unwrap(),
+                    Some(Body::Decision(1))
+                );
             }
             if result.is_ok() {
                 assert_eq!(
-                    session.read(&mut wire, u32::MAX).unwrap(),
+                    session.read(&mut wire, u32::MAX, |_| {}).unwrap(),
                     Some(Body::Decision(3))
                 );
             }

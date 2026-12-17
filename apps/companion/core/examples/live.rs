@@ -13,7 +13,7 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn reply(stream: &mut TcpStream, session: &Session, record: u32) -> Result<Decision> {
-    match session.read(stream, record)? {
+    match session.read(stream, record, |_| {})? {
         Some(Body::Decision(value)) => Ok(Decision::try_from(value)?),
         _ => Err("Invalid reply".into()),
     }
@@ -71,7 +71,7 @@ fn main() -> Result<()> {
     let key: [u8; 32] = pairing[..32].try_into()?;
     let session = Session::new(&key, &challenges);
     pairing.fill(0);
-    if session.read(&mut stream, 0)?.is_some() {
+    if session.read(&mut stream, 0, |_| {})?.is_some() {
         return Err("Invalid proof".into());
     }
     let offer = Offer {
