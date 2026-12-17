@@ -158,8 +158,9 @@ private struct CameraHome: View {
   }
 
   @ViewBuilder private func controls(_ v: ConnectionScreen) -> some View {
-    let sync = v.cameras.first(where: { $0.sync })
-    let playback = v.cameras.first(where: { !$0.sync && $0.id == v.pcSection })
+    let selected = v.cameras.first { $0.id == v.camera }
+    let sync = selected?.sync
+    let playback = selected?.playback
     let failure = sync == nil ? nil : log.pairingFailure
     Section {
       VStack(spacing: 6) {
@@ -186,41 +187,50 @@ private struct CameraHome: View {
       .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 4)
       .listRowBackground(Color.clear)
     }
-    Section {
-      if let pair = v.setup.first(where: { $0.event == .pair }) {
-        Button { session.connect(pair.event) } label: {
-          Label(pair.title, systemImage: "qrcode")
-        }.disabled(!pair.enabled)
+    if sync != nil || !v.paired {
+      Section {
+        if let pair = v.setup.first(where: { $0.event == .pair }) {
+          Button { session.connect(pair.event) } label: {
+            Label(pair.title, systemImage: "qrcode")
+          }.disabled(!pair.enabled)
+        }
+        if let failure {
+          VStack(alignment: .leading, spacing: 6) {
+            Text(failure.message).font(.headline)
+            Text("Pair again with a QR code to resume transfers.").foregroundStyle(.secondary)
+            if let report = log.row(log.screen.reportIndex),
+               let count = report.fields["depth"], (1...64).contains(count) {
+              Label(count == 1 ? "1 photo queued" : "\(count) photos queued", systemImage: "photo.stack")
+                .font(.subheadline.weight(.medium)).padding(.top, 3)
+            }
+          }.fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
+          DisclosureGroup("How to Pair Again") {
+            Text("1. Tap Forget in Fujimod Sync, then Show Pairing QR Code.")
+            Text("2. On the camera, open Companion App Setup → Scan QR Code. Scan the code and choose Pair.")
+            Text("3. Tap Save Pairing on this iPhone.")
+            Text("Pairing again clears the transfer queue. The photos stay on the SD card.")
+              .foregroundStyle(.secondary)
+          }.font(.subheadline)
+        }
+        TransferDetails(camera: sync)
+        if let sync { forget(sync, in: v) }
+      } header: {
+        Text("Fujimod Sync").font(.headline).foregroundStyle(.primary).textCase(nil)
+      } footer: {
+        Text("Continuously sync photos as you shoot. Works with Personal Hotspot. Requires custom firmware.")
       }
-      if let failure {
-        VStack(alignment: .leading, spacing: 6) {
-          Text(failure.message).font(.headline)
-          Text("Pair again with a QR code to resume transfers.").foregroundStyle(.secondary)
-          if let report = log.row(log.screen.reportIndex),
-             let count = report.fields["depth"], (1...64).contains(count) {
-            Label(count == 1 ? "1 photo queued" : "\(count) photos queued", systemImage: "photo.stack")
-              .font(.subheadline.weight(.medium)).padding(.top, 3)
-          }
-        }.fixedSize(horizontal: false, vertical: true).padding(.vertical, 4)
-        DisclosureGroup("How to Pair Again") {
-          Text("1. Tap Forget in Fujimod Sync, then Show Pairing QR Code.")
-          Text("2. On the camera, open Companion App Setup → Scan QR Code. Scan the code and choose Pair.")
-          Text("3. Tap Save Pairing on this iPhone.")
-          Text("Pairing again clears the transfer queue. The photos stay on the SD card.")
-            .foregroundStyle(.secondary)
-        }.font(.subheadline)
-      }
-      TransferDetails(camera: sync)
-      if let sync { forget(sync, in: v) }
-    } header: {
-      Text("Fujimod Sync").font(.headline).foregroundStyle(.primary).textCase(nil)
-    } footer: {
-      Text("Continuously sync photos as you shoot. Works with Personal Hotspot. Requires custom firmware.")
     }
     Section {
       PCImportPanel(destination: session.destination, camera: playback)
       TransferDetails(camera: playback)
-      if let playback { forget(playback, in: v) }
+      if let playback {
+        if let paired = v.cameras.first(where: { $0.sync != nil }) {
+          Button(sync == nil ? "Link to " + paired.name : "Separate Cameras") {
+            session.linkPlayback(sync: paired.id, playback: playback.id, linked: sync == nil)
+          }.disabled(!v.canReconfigure)
+        }
+        forget(playback, in: v)
+      }
     } header: {
       Text("PC Auto Save").font(.headline).foregroundStyle(.primary).textCase(nil)
     } footer: {

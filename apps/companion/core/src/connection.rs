@@ -24,7 +24,10 @@ pub enum Connect {
     Launch(Launch),
     Start,
     Stop,
-    DecideRegistration { id: u64, allow: bool },
+    DecideRegistration {
+        id: u64,
+        allow: bool,
+    },
     Pair,
     ShowCode,
     SavePairing,
@@ -46,6 +49,11 @@ pub enum Connect {
     Expired(u64),
     RestoreCameras(Vec<String>),
     InspectCamera(String),
+    LinkPlayback {
+        sync: String,
+        playback: String,
+        linked: bool,
+    },
     RestorePeer(String),
     EditAddress(String),
     RestoreAddress(String),
@@ -142,11 +150,18 @@ pub struct ReceiverCamera {
     activity: crate::activity::ActivityScreen,
 }
 #[derive(Serialize, Facet)]
+pub struct CameraProfile {
+    id: String,
+    name: String,
+    sync: Option<ReceiverCamera>,
+    playback: Option<ReceiverCamera>,
+    playback_active: bool,
+}
+#[derive(Serialize, Facet)]
 pub struct ConnectionScreen {
-    pub cameras: Vec<ReceiverCamera>,
+    pub cameras: Vec<CameraProfile>,
     pub showing_paired: bool,
     pub stock_camera: Option<String>,
-    pc_section: Option<String>,
     can_reconfigure: bool,
     activity: crate::activity::ActivityScreen,
     pc_photo: Option<crate::delivery::PhotoTransfer>,
@@ -188,6 +203,8 @@ pub struct Connection {
     generation: u64,
     paired: Option<String>,
     stock: Vec<String>,
+    sync_model: Option<String>,
+    playback_link: Option<(String, bool)>,
     inspected: Option<String>,
     receiving_stock: bool,
     activities: std::collections::BTreeMap<String, crate::activity::Activity>,
@@ -242,9 +259,39 @@ impl Connection {
             previous.1.as_deref(),
         )
     }
+    // A pairing key is a receipt namespace, not a hardware ID. Group only the
+    // presentation. Neither authorization nor deduplication uses this hint.
+    fn linked_playback(&self) -> Option<&String> {
+        self.paired.as_ref()?;
+        if let Some((name, linked)) = &self.playback_link {
+            return self.stock.iter().find(|n| *linked && *n == name);
+        }
+        let model = self.sync_model.as_deref().unwrap_or("X70");
+        let mut candidates = self.stock.iter().filter(|name| {
+            name.strip_prefix("FUJIFILM-")
+                .and_then(|n| n.rsplit_once('-'))
+                .is_some_and(|(body, suffix)| {
+                    body.eq_ignore_ascii_case(model)
+                        && suffix.len() == 4
+                        && suffix.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+        });
+        let first = candidates.next()?;
+        candidates.next().is_none().then_some(first)
+    }
+    fn playback(&self) -> Option<String> {
+        let id = self.camera()?;
+        if self.paired.as_ref() == Some(&id) {
+            self.linked_playback().cloned()
+        } else {
+            Some(id)
+        }
+    }
     pub fn camera(&self) -> Option<String> {
         self.inspected
-            .clone()
+            .as_ref()
+            .filter(|id| Some(*id) != self.linked_playback())
+            .cloned()
             .or_else(|| self.paired.clone())
             .or_else(|| self.stock.first().cloned())
     }
@@ -267,8 +314,7 @@ impl Connection {
                 ))
     }
     pub fn review_camera(&self) -> Option<String> {
-        self.camera()
-            .filter(|id| self.stock.contains(id) && self.run == Run::Running)
+        self.playback().filter(|_| self.run == Run::Running)
     }
     pub fn grant(&mut self, id: u64, allowed: bool) -> Vec<Device> {
         if self.run != Run::Permission || self.attempt != id {
@@ -304,6 +350,14 @@ impl Connection {
                     tasks.push(self.geo.select(crate::geolocation::GeoMode::Off, service));
                 }
                 self.inspected = Some(id);
+            }
+            LinkPlayback {
+                sync,
+                playback,
+                linked,
+            } if self.paired.as_ref() == Some(&sync) && self.stock.contains(&playback) => {
+                self.playback_link = Some((playback, linked));
+                self.inspected = Some(sync);
             }
             RestoreCameras(names) if !self.launched => {
                 for name in names {
@@ -457,6 +511,13 @@ impl Connection {
                         tasks.push(Device::Forget);
                     } else {
                         self.stock.retain(|name| name != &id);
+                        if self
+                            .playback_link
+                            .as_ref()
+                            .is_some_and(|(name, _)| name == &id)
+                        {
+                            self.playback_link = None;
+                        }
                         service.registrations.restore(self.stock.clone());
                         if self.inspected.as_ref() == Some(&id) {
                             self.inspected = None;
@@ -473,6 +534,8 @@ impl Connection {
                 }
             }
             Forgotten => {
+                self.playback_link = None;
+                self.sync_model = None;
                 if let Some(id) = self.paired.take() {
                     service.monitor().forget(&id);
                     self.activities.remove(&id);
@@ -492,6 +555,17 @@ impl Connection {
             Failure(s) => self.issue = Some(s),
             Refresh | Ended => {
                 self.status = service.receiver();
+                if let Some(id) = &self.paired {
+                    self.sync_model = service
+                        .archive
+                        .lock()
+                        .unwrap()
+                        .items
+                        .iter()
+                        .rev()
+                        .filter(|r| &r.item.camera == id)
+                        .find_map(|r| r.model.clone());
+                }
                 let mut monitor = service.monitor();
                 self.receiving_stock = monitor.receiving_stock;
                 self.signals = std::mem::take(&mut monitor.signals);
@@ -588,10 +662,11 @@ impl Connection {
         } else {
             ("Resume", Connect::Start)
         };
+        let playback = self.playback();
         let g = s
             .gallery
             .as_ref()
-            .filter(|_| active && self.camera().as_ref() == Some(&s.camera));
+            .filter(|_| active && playback.as_ref() == Some(&s.camera));
         let mut history = vec![];
         let archive = service.archive.lock().unwrap();
         if let Some(page) = history_page {
@@ -629,31 +704,37 @@ impl Connection {
         let camera = self.camera();
         let showing_paired = self.paired.is_some() && self.paired == camera;
         let monitors = service.monitor();
+        let linked = self.linked_playback();
+        let endpoint = |id: &String, name: String, sync: bool| {
+            let source = monitors.for_camera(id).map(|m| &m.view);
+            ReceiverCamera {
+                sync,
+                current: source.and_then(|v| v.current.clone()),
+                issue: source.and_then(|v| v.issue.clone()),
+                last_contact_ms: source.and_then(|v| v.last_contact_ms),
+                id: id.clone(),
+                name,
+                activity: self.activities.get(id).cloned().unwrap_or_default().view(),
+            }
+        };
         let cameras: Vec<_> = self
             .paired
             .iter()
-            .chain(self.stock.iter())
+            .chain(self.stock.iter().filter(|id| Some(*id) != linked))
             .map(|id| {
-                let name = if self.paired.as_ref() == Some(id) {
-                    archive
-                        .items
-                        .iter()
-                        .rev()
-                        .filter(|r| &r.item.camera == id)
-                        .find_map(|r| r.model.clone())
-                        .unwrap_or_else(|| "X70".into())
+                let sync = self.paired.as_ref() == Some(id);
+                let name = if sync {
+                    self.sync_model.clone().unwrap_or_else(|| "X70".into())
                 } else {
                     id.clone()
                 };
-                let source = monitors.for_camera(id).map(|m| &m.view);
-                ReceiverCamera {
-                    sync: self.paired.as_ref() == Some(id),
-                    current: source.and_then(|v| v.current.clone()),
-                    issue: source.and_then(|v| v.issue.clone()),
-                    last_contact_ms: source.and_then(|v| v.last_contact_ms),
+                let pc = if sync { linked } else { Some(id) };
+                CameraProfile {
                     id: id.clone(),
+                    sync: sync.then(|| endpoint(id, name.clone(), true)),
+                    playback: pc.map(|p| endpoint(p, p.clone(), false)),
+                    playback_active: !sync || pc == Some(&monitors.active),
                     name,
-                    activity: self.activities.get(id).cloned().unwrap_or_default().view(),
                 }
             })
             .collect();
@@ -694,7 +775,11 @@ impl Connection {
                 enabled: self.idle(),
             });
         }
-        let current = camera.as_deref().unwrap_or_default();
+        let current = if playback.as_ref() == Some(&monitors.active) {
+            monitors.active.as_str()
+        } else {
+            camera.as_deref().unwrap_or_default()
+        };
         let monitor = monitors.for_camera(current);
         let visible = monitors.active.is_empty() || monitors.active == current;
         let mut delivery = monitor.map(|m| m.view.clone()).unwrap_or_default();
@@ -706,16 +791,12 @@ impl Connection {
                 .cloned()
                 .or_else(|| m.last_stock.clone())
         });
-        let pc_section = camera
-            .clone()
-            .filter(|_| !showing_paired)
-            .or_else(|| {
-                self.stock
-                    .iter()
-                    .find(|name| **name == monitors.active)
-                    .cloned()
-            })
-            .or_else(|| self.stock.first().cloned());
+        let activity = self
+            .activities
+            .get(current)
+            .cloned()
+            .unwrap_or_default()
+            .view();
         drop(monitors);
         let status = if !visible && self.run == Run::Running {
             "Listening"
@@ -758,14 +839,13 @@ impl Connection {
             ),
         };
         ConnectionScreen {
-            activity: selected.map(|c| c.activity.clone()).unwrap_or_default(),
+            activity,
             cameras,
             showing_paired,
             pc_photo,
             signals: self.signals.clone(),
             delivery,
-            stock_camera: camera.clone().filter(|_| !showing_paired),
-            pc_section,
+            stock_camera: playback,
             can_reconfigure: self.can_reconfigure(),
             headline: match status {
                 "Idle" if self.issue.is_none() && s.error.is_empty() => "Paused",
@@ -873,6 +953,82 @@ mod tests {
         assert_eq!(c.camera().as_deref(), Some("X70"));
         assert!(c.target().is_none());
     }
+    const PLAYBACK: &str = "FUJIFILM-X70-1C93";
+
+    #[test]
+    fn one_camera_keeps_both_transports_and_opens_its_playback_gallery() {
+        let service = Transfers::default();
+        let mut c = Connection::default();
+        let (_, grant) = c.update(
+            Connect::Launch(Launch {
+                paired: Some("sync".into()),
+                camera: Some(PLAYBACK.into()),
+                resume: Some(true),
+            }),
+            &service,
+        );
+        c.grant(grant.unwrap().attempt, true);
+        assert_eq!(c.review_camera().as_deref(), Some(PLAYBACK));
+        service.monitor().activate(PLAYBACK);
+        service.monitor().receiving_stock = true;
+        service.observe(crate::Event::Connecting(PLAYBACK.into()));
+        service.observe(crate::Event::Browse(crate::browse::Event::Open(1)));
+        c.update(Connect::Refresh, &service);
+        let view = c.view(&service, None);
+        assert!(view.reviewing);
+        assert_eq!(view.cameras.len(), 1);
+        let profile = &view.cameras[0];
+        assert_eq!(profile.name, "X70");
+        assert_eq!(profile.sync.as_ref().unwrap().id, "sync");
+        assert_eq!(profile.playback.as_ref().unwrap().id, PLAYBACK);
+        assert!(profile.playback_active);
+        assert_eq!(view.status, "Choosing photos");
+        c.update(Connect::Ended, &service);
+        c.update(Connect::Forgotten, &service);
+        assert_eq!(c.camera().as_deref(), Some(PLAYBACK));
+        assert_eq!(service.registrations.known(), [PLAYBACK]);
+    }
+
+    #[test]
+    fn ambiguous_names_stay_separate_and_manual_links_do_not_change_trust() {
+        let service = Transfers::default();
+        let mut c = Connection::default();
+        let names = vec![
+            PLAYBACK.to_string(),
+            "FUJIFILM-X70-ABCD".into(),
+            "Studio".into(),
+        ];
+        c.update(Connect::RestoreCameras(names.clone()), &service);
+        c.update(
+            Connect::Launch(Launch {
+                paired: Some("sync".into()),
+                camera: None,
+                resume: Some(false),
+            }),
+            &service,
+        );
+        assert_eq!(c.view(&service, None).cameras.len(), 4);
+        for (linked, count) in [(true, 3), (false, 4), (true, 3)] {
+            c.update(
+                Connect::LinkPlayback {
+                    sync: "sync".into(),
+                    playback: "Studio".into(),
+                    linked,
+                },
+                &service,
+            );
+            assert_eq!(c.view(&service, None).cameras.len(), count);
+            assert_eq!(c.playback().as_deref(), linked.then_some("Studio"));
+            assert_eq!(service.registrations.known(), names);
+        }
+        c.update(Connect::InspectCamera(PLAYBACK.into()), &service);
+        assert_eq!(c.playback().as_deref(), Some(PLAYBACK));
+        assert!(!c.view(&service, None).showing_paired);
+        c.update(Connect::Forget("Studio".into()), &service);
+        assert!(c.playback_link.is_none());
+        assert_eq!(c.paired.as_deref(), Some("sync"));
+    }
+
     #[test]
     fn reopening_the_qr_preserves_the_key_and_separate_playback_camera() {
         let service = Transfers::default();
@@ -892,9 +1048,9 @@ mod tests {
         assert!(auth.is_none());
         let view = c.view(&service, None);
         assert!(!view.pairing);
-        assert_eq!(view.pc_section.as_deref(), Some("X70"));
-        assert!(view.cameras[0].sync);
-        assert!(!view.cameras[1].sync);
+        assert!(view.stock_camera.is_none());
+        assert!(view.cameras[0].sync.is_some());
+        assert!(view.cameras[1].playback.is_some());
         assert_eq!(view.camera.as_deref(), Some("sync"));
     }
 
@@ -987,7 +1143,7 @@ mod tests {
             first
                 .cameras
                 .iter()
-                .map(|cam| cam.activity.depth)
+                .map(|cam| cam.playback.as_ref().unwrap().activity.depth)
                 .collect::<Vec<_>>(),
             [2, 5]
         );
