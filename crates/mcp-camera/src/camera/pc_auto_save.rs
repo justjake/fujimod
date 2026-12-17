@@ -519,7 +519,7 @@ fn run_import(body: &str, version: &str, firmware: &str, trial: Trial) {
     if trial == Trial::Hotspot {
         let mut schedule = boot::patch::Schedule::from_path(
             Some(std::path::Path::new("patch.toml")),
-            &[0x01000000..0x02000000],
+            &[0x00390000..0x00400000, 0x008a0000..0x02000000],
         )
         .unwrap();
         assert_eq!(
