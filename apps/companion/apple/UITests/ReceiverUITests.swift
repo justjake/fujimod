@@ -87,7 +87,7 @@ import XCTest
     app.launch()
     let picker = app.navigationBars.buttons["Camera"].firstMatch
     XCTAssertTrue(app.staticTexts["X70"].waitForExistence(timeout: 10))
-    XCTAssertFalse(picker.exists)
+    XCTAssertTrue(picker.exists)
     capture("OneCamera")
     app.swipeUp()
     XCTAssertTrue(app.buttons["Check Camera Connection"].waitForExistence(timeout: 4))
@@ -96,32 +96,54 @@ import XCTest
     app.terminate()
     app.launch()
     XCTAssertTrue(app.staticTexts["X70"].waitForExistence(timeout: 10))
-    XCTAssertFalse(picker.exists)
+    XCTAssertTrue(picker.exists)
     app.tabBars.buttons["Review"].firstMatch.tap()
     XCTAssertTrue(app.staticTexts["Receiving paused"].waitForExistence(timeout: 4))
-    XCTAssertFalse(picker.exists)
+    XCTAssertTrue(picker.exists)
     capture("OneCameraReview")
   }
 
   func testCameraSelection() {
     let app = XCUIApplication()
     app.launchArguments = ["-LiveTestPeer", "YES", "-receive", "NO", "-RemoteDiagnostics", "NO",
-                           "-camera", "X100T"]
+                           "-camera", "X70"]
     app.launch()
     let picker = app.navigationBars.buttons["Camera"].firstMatch
     XCTAssertTrue(picker.waitForExistence(timeout: 10))
     XCTAssertTrue(app.staticTexts["X70"].exists)
-    XCTAssertFalse(app.buttons["Register Camera"].exists)
-    capture("Multiple")
     picker.tap()
-    let other = app.buttons["X100T"].firstMatch
-    XCTAssertTrue(other.waitForExistence(timeout: 4))
+    let add = app.buttons["Add Camera"].firstMatch
+    XCTAssertTrue(add.waitForExistence(timeout: 4))
     capture("Picker")
-    other.tap()
-    XCTAssertTrue(app.staticTexts["X100T"].waitForExistence(timeout: 4))
-    XCTAssertTrue(app.buttons["Resume"].exists)
+    add.tap()
+    let body = app.buttons["Choose Camera Body"]
+    XCTAssertTrue(body.waitForExistence(timeout: 4))
+    XCTAssertTrue(app.staticTexts["X70"].waitForNonExistence(timeout: 4))
+    XCTAssertEqual(body.value as? String, "Automatic")
+    capture("Generic")
+    body.tap()
+    let search = app.searchFields.firstMatch
+    XCTAssertTrue(search.waitForExistence(timeout: 4))
+    capture("Bodies")
+    search.tap()
+    search.typeText("x100")
+    let model = app.buttons["Body-X100VI"].firstMatch
+    XCTAssertTrue(model.waitForExistence(timeout: 4))
+    XCTAssertTrue(app.buttons["Body-X70"].waitForNonExistence(timeout: 4))
+    capture("Search")
+    model.tap()
+    XCTAssertTrue(app.staticTexts["X100VI"].waitForExistence(timeout: 4))
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(app.staticTexts["X100VI"].waitForExistence(timeout: 10))
     capture("Selected")
-    XCTAssertFalse(app.switches["Choose Photos"].exists)
+    picker.tap()
+    let other = app.buttons["X70"].firstMatch
+    XCTAssertTrue(other.waitForExistence(timeout: 4))
+    capture("Multiple")
+    other.tap()
+    XCTAssertTrue(app.staticTexts["X70"].waitForExistence(timeout: 4))
+    XCTAssertTrue(app.buttons["Resume"].exists)
     app.tabBars.buttons["Review"].firstMatch.tap()
     XCTAssertTrue(app.staticTexts["Receiving paused"].waitForExistence(timeout: 4))
     XCTAssertTrue(app.buttons["Resume"].exists)
