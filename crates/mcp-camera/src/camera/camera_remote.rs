@@ -1,0 +1,87 @@
+//! Stock Wireless Communication, with the X70 itself hosting the network.
+//! No PC AUTO SAVE registration, access point fixture or firmware patches.
+use super::*;
+use fujimod_emulator_devices::Device;
+use fujimod_emulator_parts_wifi::sdhci::SdioHost;
+use fujimod_fuji_wireless::{
+    Client, PTP_PORT,
+    client::{CameraSession, Purpose},
+    connect_camera_remote,
+};
+use futures_lite::{future::block_on, io::AssertAsync};
+use std::{
+    net::{Ipv4Addr, TcpListener, TcpStream},
+    time::Duration,
+};
+
+fn phone(camera: &Camera) -> Value {
+    camera
+        .session
+        .nodes
+        .values()
+        .find_map(|&id| {
+            camera
+                .session
+                .board
+                .inspect_device::<SdioHost, _>(id, |host| {
+                    Ok(host.fingerprint()?["module"]["endpoint"]["phone"].take())
+                })
+                .ok()
+        })
+        .expect("SDIO phone")
+}
+
+#[test]
+fn x70_stock_camera_remote() {
+    if !Library::from_env().is_ok_and(|lib| lib.firmwares().iter().any(|row| row.id == "x70-110")) {
+        eprintln!("skipped: the library holds no openable x70-110");
+        return;
+    }
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let request = OpenRequest {
+        camera: serde_json::from_value(json!({
+            "body":"x70", "firmware":"1.10", "boot_cache":false,
+            "phone":{"address":[2,0,0,0,0,9],"bridge":[{"host_port":port,"camera_port":PTP_PORT}]}
+        }))
+        .unwrap(),
+        base: PathBuf::from("/requests"),
+    };
+    let (mut camera, _) = Camera::open(request).unwrap();
+    camera
+        .press("wifi_button", crate::PressAction::Press, None, 5000)
+        .unwrap();
+    let state = phone(&camera);
+    let lease = &state["dhcp"]["Bound"];
+    assert_eq!(lease["server"], json!([192, 168, 0, 1]), "{state}");
+    let ip: [u8; 4] = serde_json::from_value(lease["address"].clone()).unwrap();
+    assert!(matches!(ip, [192, 168, 0, 2..=254]));
+    let peer = std::thread::spawn(move || {
+        block_on(async move {
+            let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let client = Client::camera_remote("Fujimod", Ipv4Addr::from(ip)).unwrap();
+            let (session, camera) = connect_camera_remote(AssertAsync::new(stream), &client)
+                .await
+                .unwrap();
+            assert!(camera.name.contains("X70"), "{}", camera.name);
+            let mut control = CameraSession::new(session, Purpose::Remote);
+            control.close(Duration::from_secs(3)).await.unwrap();
+        })
+    });
+    for _ in 0..100 {
+        if peer.is_finished() {
+            break;
+        }
+        camera.run_for(0.15).unwrap();
+    }
+    assert!(peer.is_finished(), "{}", phone(&camera));
+    peer.join().unwrap();
+    camera.run_for(1.0).unwrap();
+    eprintln!("phone after check: {}", phone(&camera));
+}
