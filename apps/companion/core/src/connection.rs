@@ -935,17 +935,17 @@ impl Connection {
             (_, Some(name)) => (
                 name,
                 Some(
-                    "Start PC AUTO SAVE from the camera’s playback menu to select photos here."
+                    "Join the camera’s Wi-Fi network or start PC AUTO SAVE from playback."
                         .into(),
                 ),
             ),
             (_, None) if !self.stock.is_empty() => (
                 "Select a camera".into(),
-                Some("Choose a PC AUTO SAVE camera to browse its photos.".into()),
+                Some("Join the camera’s Wi-Fi network or choose a PC AUTO SAVE camera.".into()),
             ),
             (_, None) => (
-                "No camera photos".into(),
-                Some("Set up PC AUTO SAVE on the camera to browse its photos.".into()),
+                "Connect to a camera".into(),
+                Some("Start Wireless Communication on the camera and join its Wi-Fi network.".into()),
             ),
         };
         ConnectionScreen {

@@ -25,14 +25,23 @@ struct Review: View {
               session.connect(.browse(.toggle(handle: image.handle)))
             } label: {
               Thumbnail(key: image.key, name: image.filename, preview: image.preview)
-                .overlay(alignment: .topTrailing) {
-                  if image.saved || image.selected {
-                    Image(
-                      systemName: image.saved ? "checkmark.icloud.fill" : "checkmark.circle.fill"
-                    ).padding(6)
-                  }
-                }
-            }.disabled(image.saved)
+            }
+            .disabled(image.saved)
+            .accessibilityValue(image.saved ? "Imported" : image.selected ? "Selected" : "")
+            .overlay(alignment: .topTrailing) {
+              if image.saved {
+                Label("Imported", systemImage: "checkmark")
+                  .font(.caption2.weight(.semibold))
+                  .foregroundStyle(.white)
+                  .padding(.horizontal, 7).padding(.vertical, 4)
+                  .background(.black.opacity(0.72), in: Capsule())
+                  .padding(5).accessibilityHidden(true).allowsHitTesting(false)
+              } else if image.selected {
+                Image(systemName: "checkmark.circle.fill")
+                  .font(.title3).foregroundStyle(.white, .blue)
+                  .padding(5).accessibilityHidden(true).allowsHitTesting(false)
+              }
+            }
           }
         }
         HStack {
