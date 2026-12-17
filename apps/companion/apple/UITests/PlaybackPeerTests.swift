@@ -172,7 +172,7 @@
       capture("Frame")
       app.swipeUp()
       XCTAssertTrue(info.wait(for: \.isSelected, toEqual: true, timeout: 4))
-      XCTAssertTrue(app.staticTexts["Camera rating"].isHittable)
+      XCTAssertTrue(app.staticTexts["Camera only"].isHittable)
       capture("Info")
       app.swipeDown()
       XCTAssertTrue(info.wait(for: \.isSelected, toEqual: false, timeout: 4))
