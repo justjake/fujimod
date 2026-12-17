@@ -50,14 +50,20 @@ pub enum ReviewEdit {
 // transfer receipt in response to a curation action.
 #[derive(Default, Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub(crate) struct Marks {
-    pub rating: u8,
+    pub rating: Option<u8>,
     pub flagged: bool,
     pub rejected: bool,
 }
 impl Marks {
-    fn apply(&mut self, edit: ReviewEdit) {
+    fn apply(&mut self, edit: ReviewEdit, camera_rating: Option<u8>) {
         match edit {
-            ReviewEdit::Rate(n) if n <= 5 => self.rating = if n == self.rating { 0 } else { n },
+            ReviewEdit::Rate(n) if n <= 5 => {
+                self.rating = Some(if Some(n) == self.rating.or(camera_rating) {
+                    0
+                } else {
+                    n
+                })
+            }
             ReviewEdit::Rate(_) => (),
             ReviewEdit::Flag => {
                 self.flagged = !self.flagged;
@@ -73,7 +79,7 @@ impl Marks {
         fs::read(folder.join(format!("{key}.marks")))
             .ok()
             .and_then(|data| serde_json::from_slice::<Self>(&data).ok())
-            .filter(|m| m.rating <= 5 && !(m.flagged && m.rejected))
+            .filter(|m| m.rating.unwrap_or_default() <= 5 && !(m.flagged && m.rejected))
             .unwrap_or_default()
     }
     fn store(&self, folder: &std::path::Path, key: &str) -> std::io::Result<()> {
@@ -95,6 +101,7 @@ pub(super) struct Item {
     pub(crate) height: u32,
     pub(crate) protected: bool,
     pub(crate) marks: Marks,
+    pub(crate) shooting: Option<Box<crate::shooting::Shooting>>,
 }
 #[derive(Default, Clone, Serialize)]
 pub(super) struct Gallery {
@@ -253,7 +260,10 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
             let selected = std::mem::take(&mut g.selected);
             source.completed += remote::download(session, source, inbox, shell, selected).await?;
             for item in &mut g.items {
-                item.saved |= inbox.saved(camera, &item.photo);
+                if !item.saved && inbox.saved(camera, &item.photo) {
+                    item.saved = true;
+                    item.shooting = inbox.saved_shooting(&item.id).or(item.shooting.take());
+                }
             }
             g.done = false;
             dispatch(shell, Event::Resume(g));
@@ -307,6 +317,16 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
             let receipt = inbox.review_receipt(camera, &photo);
             let saved = receipt.is_some();
             let id = receipt.unwrap_or_else(|| stage::id(camera, &photo));
+            let shooting = if saved {
+                inbox.saved_shooting(&id)
+            } else {
+                None
+            }
+            .or_else(|| {
+                bytes
+                    .as_deref()
+                    .and_then(|data| crate::shooting::read(data).1)
+            });
             let mut preview = false;
             if let Some(data) =
                 bytes.filter(|data| data.starts_with(&[0xff, 0xd8]) && data.len() <= MAX_PREVIEW)
@@ -319,6 +339,7 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
                 shell,
                 Event::Add(Item {
                     handle,
+                    shooting,
                     marks: Marks::load(inbox.folder, &id),
                     width: info.width,
                     height: info.height,
@@ -334,7 +355,8 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
         match actions.recv_timeout(Duration::from_millis(350)) {
             Ok(Action::Mark { key, edit }) => {
                 if let Some(item) = g.items.iter_mut().find(|i| i.id == key) {
-                    item.marks.apply(edit);
+                    item.marks
+                        .apply(edit, item.shooting.as_ref().and_then(|s| s.rating));
                     item.marks.store(inbox.folder, &item.id).map_err(|e| {
                         Error::Destination(format!("Could not save photo marks: {e}"))
                     })?;
@@ -491,11 +513,32 @@ mod tests {
             },
             saved,
             preview: false,
+            shooting: None,
             marks: Marks::default(),
             width: 0,
             height: 0,
             protected: false,
         }
+    }
+
+    #[test]
+    fn local_edits_survive_reopen_without_changing_camera_rating() {
+        let folder = std::env::temp_dir().join(format!("review-marks-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let mut m = Marks::default();
+        m.apply(ReviewEdit::Flag, Some(4));
+        assert_eq!(m.rating, None);
+        m.apply(ReviewEdit::Rate(4), Some(4));
+        assert_eq!(m.rating, Some(0));
+        m.apply(ReviewEdit::Rate(5), Some(4));
+        m.apply(ReviewEdit::Reject, Some(4));
+        assert_eq!(m.rating, Some(5));
+        assert!(m.rejected && !m.flagged);
+        m.store(&folder, "a").unwrap();
+        assert_eq!(Marks::load(&folder, "a"), m);
+        assert_eq!(Marks::load(&folder, "b"), Marks::default());
+        fs::remove_file(folder.join("a.marks")).unwrap();
+        fs::remove_dir(folder).unwrap();
     }
 
     #[test]

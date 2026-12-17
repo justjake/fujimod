@@ -131,6 +131,10 @@ impl<'a> Inbox<'a> {
         Err(fail("Couldn’t read the interrupted import."))
     }
 
+    pub(super) fn saved_shooting(&self, key: &str) -> Option<Box<crate::shooting::Shooting>> {
+        committed(&self.folder.join(format!("{key}.saved")))?.shooting
+    }
+
     // Review can show imports through other endpoints linked to this camera.
     // Keep automatic sender acknowledgments scoped to their own endpoint.
     pub(super) fn review_receipt(&self, camera: &str, photo: &Photo) -> Option<String> {
