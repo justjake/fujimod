@@ -79,7 +79,11 @@ impl Session {
     }
 
     pub fn read(&self, stream: &mut impl Read, record: u32) -> Result<Option<Body>> {
-        self.read_observed(stream, record, |_| {})
+        let wire = read_frame(stream)?;
+        if tagged(record) {
+            self.verify(stream, record, &wire)?;
+        }
+        Ok(Frame::decode(wire)?.body)
     }
 
     pub fn read_observed(
@@ -88,6 +92,9 @@ impl Session {
         record: u32,
         mut observed: impl FnMut(usize),
     ) -> Result<Option<Body>> {
+        if tagged(record) {
+            return self.read(stream, record);
+        }
         let mut wire = frame_buffer(stream)?;
         let mut filled = 0;
         while filled < wire.len() {
@@ -98,17 +105,12 @@ impl Session {
                 Err(e) => return Err(e.into()),
             }
             if filled < wire.len()
-                && !tagged(record)
                 && let Some(bytes) = jpeg_prefix(&wire[..filled], wire.len())
             {
                 observed(bytes);
             }
         }
-        let wire = Bytes::from(wire);
-        if tagged(record) {
-            self.verify(stream, record, &wire)?;
-        }
-        Ok(Frame::decode(wire)?.body)
+        Ok(Frame::decode(Bytes::from(wire))?.body)
     }
 
     pub fn verify(&self, stream: &mut impl Read, record: u32, wire: &[u8]) -> Result<()> {

@@ -271,7 +271,7 @@ impl Monitor {
         p.status = "Receiving".into();
         if let Some((time, previous)) = self.sample {
             let elapsed = now.saturating_duration_since(time);
-            if elapsed >= Duration::from_millis(250) && bytes > previous {
+            if elapsed >= crate::transfer::PROGRESS_INTERVAL && bytes > previous {
                 let secs = elapsed.as_secs_f64();
                 let rate = f64::from(bytes - previous) / secs;
                 self.rate = if self.rate == 0. {
