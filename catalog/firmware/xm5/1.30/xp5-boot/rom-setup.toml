@@ -1,0 +1,19 @@
+# What this firmware's mask ROM starts (ROM, SD card, setup) add to the shared ROM-start fragment.
+# There is no card hand-off: an SD card start of this firmware runs the boot ROM. Without it, the
+# stock startup card's loader sends its first SD command to a host the ROM has not set up.
+
+# 0xff90e000 bit 0 is set on this serial-NAND body: setup samples it at 0xff810a34 into hand-off
+# word +0x140, and a camera capture of the hand-off holds 1 there. Clear, setup takes the
+# serial-NOR controller path and waits at 0xff812418..0xff812420 for state bit 4 of 0xff90a0e0 to
+# clear, which a serial-NAND controller does not do. The boot-source selection (bits 2:1) is
+# assumed to leave the bit as wired; the SD card chord's straps are not measured.
+flash_type_strap = 1
+
+# Power controller reset registers for this firmware's ROM and SD card starts. The X-M5 1.30 reset
+# stage has the X-E5 1.12 wake-cause code at the same addresses: it reads register 0x10 and folds
+# its bits into the wake cause (0x3a50..0x3a7c: bit0->0, bit1->1, bit4->2, bit6->3, bit2->4,
+# bit5->7), then clears wake-cause bit 2 while the word at 0x17240 is zero (0x29cc) and stores it
+# at 0x1eb40. Register 0x10 = 0x0002 gives wake cause 2, as for the X-E5. Scripted values.
+[power_controller_registers]
+"0" = 0x8202
+"10" = 0x0002
