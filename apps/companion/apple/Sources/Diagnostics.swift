@@ -130,13 +130,11 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber, @unchecked Sendabl
     }
   }
   private static var now: Int { Int(Date().timeIntervalSince1970 * 1000) }
-  func record(_ event: String, _ fields: [String: Int] = [:]) {
-    let time = Self.now
-    if ConnectionEvent.phone[event] != nil || event.hasPrefix("receiver.") || event == "camera.Report" {
-      let item = ConnectionEvent(id: UUID(), date: Date(timeIntervalSince1970: Double(time) / 1000),
-                                 session: sessionID, event: event, fields: fields)
-      DispatchQueue.main.async { ConnectionLog.shared.append(item) }
-    }
+  func record(_ event: String, _ fields: [String: Int] = [:], at timestamp: Int64? = nil) {
+    let time = timestamp.map(Int.init) ?? Self.now
+    let item = Signal(id: UUID().uuidString, timeMs: Int64(time), session: Int64(sessionID),
+                      event: event, fields: fields.mapValues(Int64.init))
+    DispatchQueue.main.async { ConnectionLog.shared.append(item) }
     queue.async {
       guard self.enabled else { return }
       if event == "screen" {
@@ -242,63 +240,6 @@ final class Diagnostics: NSObject, MXMetricManagerSubscriber, @unchecked Sendabl
   }
 }
 
-extension CompanionTypes.Event {
-  var diagnosticName: String {
-    switch self {
-    case .inspect(let x): return x.diagnosticName
-    case .photo(_, let x): return x.diagnosticName
-    case .pulse: return "Event.pulse"
-    case .navigate: return "Event.navigate"
-    case .selectCamera: return "Event.selectCamera"
-    case .openLibrary: return "Event.openLibrary"
-    case .back: return "Event.back"
-    case .library(let x): return x.diagnosticName
-    case .connection(let x): return x.diagnosticName
-    case .history: return "Event.history"
-    case .historyPage: return "Event.historyPage"
-    case .apply: return "Event.apply"
-    case .resetStudio: return "Event.resetStudio"
-    case .refreshCamera: return "Event.refreshCamera"
-    case .assetResult: return "Event.assetResult"
-    case .completed: return "Event.completed"
-    case .refreshed: return "Event.refreshed"
-    case .permission: return "Event.permission"
-    }
-  }
-}
-
-extension CompanionTypes.Connect {
-  var diagnosticName: String {
-    switch self {
-    case .launch: return "Connect.launch"
-    case .start: return "Connect.start"
-    case .stop: return "Connect.stop"
-    case .register: return "Connect.register"
-    case .pair: return "Connect.pair"
-    case .showCode: return "Connect.showCode"
-    case .savePairing: return "Connect.savePairing"
-    case .cancelPairing: return "Connect.cancelPairing"
-    case .forget: return "Connect.forget"
-    case .code: return "Connect.code"
-    case .paired: return "Connect.paired"
-    case .forgotten: return "Connect.forgotten"
-    case .refresh: return "Connect.refresh"
-    case .ended: return "Connect.ended"
-    case .failure: return "Connect.failure"
-    case .locationPermission: return "Connect.locationPermission"
-    case .geotag: return "Connect.geotag"
-    case .sample: return "Connect.sample"
-    case .browse(let x): return x.diagnosticName
-    case .retry: return "Connect.retry"
-    case .check: return "Connect.check"
-    case .expired: return "Connect.expired"
-    case .restorePeer: return "Connect.restorePeer"
-    case .editAddress: return "Connect.editAddress"
-    case .selectStock: return "Connect.selectStock"
-    }
-  }
-}
-
 extension CompanionTypes.Device {
   var diagnosticName: String {
     switch self {
@@ -307,6 +248,7 @@ extension CompanionTypes.Device {
     case .restore: return "Device.restore"
     case .check: return "Device.check"
     case .rememberPeer: return "Device.rememberPeer"
+    case .rememberAddress: return "Connect.editAddress"
     case .remember: return "Device.remember"
     case .resume: return "Device.resume"
     case .code: return "Device.code"
@@ -332,91 +274,6 @@ extension CompanionTypes.Effect {
     case .device(let x): return x.diagnosticName
     case .file: return "Effect.file"
     case .asset: return "Effect.asset"
-    }
-  }
-}
-
-extension CompanionTypes.GalleryAction {
-  var diagnosticName: String {
-    switch self {
-    case .choose: return "GalleryAction.choose"
-    case .toggle: return "GalleryAction.toggle"
-    case .next: return "GalleryAction.next"
-    case .previous: return "GalleryAction.previous"
-    case .download: return "GalleryAction.download"
-    case .done: return "GalleryAction.done"
-    }
-  }
-}
-
-extension CompanionTypes.PhotoInput {
-  var diagnosticName: String {
-    switch self {
-    case .filter: return "PhotoInput.filter"
-    case .select: return "PhotoInput.select"
-    case .selectVisible: return "PhotoInput.selectVisible"
-    case .tap: return "PhotoInput.tap"
-    case .close: return "PhotoInput.close"
-    case .rate: return "PhotoInput.rate"
-    case .flag: return "PhotoInput.flag"
-    case .reject: return "PhotoInput.reject"
-    case .protect: return "PhotoInput.protect"
-    case .download: return "PhotoInput.download"
-    case .pause: return "PhotoInput.pause"
-    }
-  }
-}
-
-extension CompanionTypes.Inspect {
-  var diagnosticName: String {
-    switch self {
-    case .open: return "Inspect.open"
-    case .load: return "Inspect.load"
-    case .cancel: return "Inspect.cancel"
-    case .set: return "Inspect.set"
-    case .remove: return "Inspect.remove"
-    case .close: return "Inspect.close"
-    }
-  }
-}
-
-extension CompanionTypes.LibraryEvent {
-  var diagnosticName: String {
-    switch self {
-    case .loaded: return "LibraryEvent.loaded"
-    case .imported: return "LibraryEvent.imported"
-    case .failure: return "LibraryEvent.failure"
-    case .search: return "LibraryEvent.search"
-    case .filter: return "LibraryEvent.filter"
-    case .open: return "LibraryEvent.open"
-    case .new: return "LibraryEvent.new"
-    case .edit: return "LibraryEvent.edit"
-    case .remix: return "LibraryEvent.remix"
-    case .cancel: return "LibraryEvent.cancel"
-    case .change: return "LibraryEvent.change"
-    case .save: return "LibraryEvent.save"
-    case .saved: return "LibraryEvent.saved"
-    case .close: return "LibraryEvent.close"
-    }
-  }
-}
-
-extension CompanionTypes.Tab {
-  var diagnosticName: String {
-    switch self {
-    case .camera: return "Tab.camera"
-    case .record: return "Tab.record"
-    case .review: return "Tab.review"
-    case .settings: return "Tab.settings"
-    }
-  }
-}
-
-extension CompanionTypes.SettingsRoute {
-  var diagnosticName: String {
-    switch self {
-    case .library: return "SettingsRoute.library"
-    case .detail: return "SettingsRoute.detail"
     }
   }
 }

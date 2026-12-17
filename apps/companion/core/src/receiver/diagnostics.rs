@@ -95,7 +95,7 @@ impl Detail {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Connection<'a>(u32, Option<&'a crate::Transfers>);
+pub(super) struct Connection<'a>(u32, Option<&'a crate::Transfers>, Option<&'a dyn Fn()>);
 
 #[cfg(test)]
 thread_local! {
@@ -104,7 +104,29 @@ thread_local! {
 }
 
 impl<'a> Connection<'a> {
-    pub const LISTENER: Self = Self(0, None);
+    pub fn listener(core: Option<&'a crate::Transfers>) -> Self {
+        Self(0, core, None)
+    }
+    pub fn notify(mut self, refresh: &'a dyn Fn()) -> Self {
+        self.2 = Some(refresh);
+        self
+    }
+    fn record(self, event: &str, fields: &[(&str, i64)]) {
+        if let Some(core) = self.1 {
+            let mut monitor = core.monitor();
+            if event == "camera.Report" {
+                monitor.report = true;
+            }
+            let mut values =
+                std::collections::BTreeMap::from([("connection".to_string(), i64::from(self.0))]);
+            values.extend(
+                fields
+                    .iter()
+                    .map(|(name, value)| (name.to_string(), *value)),
+            );
+            monitor.record(event, values);
+        }
+    }
     #[cfg(test)]
     pub fn accepted() -> Self {
         Self::new(None)
@@ -115,7 +137,7 @@ impl<'a> Connection<'a> {
         while id == 0 {
             id = NEXT.fetch_add(1, Ordering::Relaxed);
         }
-        let conn = Self(id, core);
+        let conn = Self(id, core, None);
         conn.ok(Stage::Accepted);
         conn
     }
@@ -129,13 +151,15 @@ impl<'a> Connection<'a> {
         self.emit(stage, Detail::classify(error), value);
     }
     pub fn emit(self, stage: Stage, detail: Detail, value: u32) {
-        #[cfg(target_os = "ios")]
-        {
-            unsafe extern "C" {
-                fn fm_delivery_diagnostic(connection: u32, stage: u32, detail: u32, value: u32);
-            }
-            // SAFETY: the iOS host accepts copied scalar values synchronously.
-            unsafe { fm_delivery_diagnostic(self.0, stage as u32, detail as u32, value) };
+        if self.1.is_some() {
+            self.record(
+                &format!("receiver.{stage:?}"),
+                &[
+                    ("stage", stage as i64),
+                    ("detail", detail as i64),
+                    ("value", value.into()),
+                ],
+            );
         }
         #[cfg(test)]
         EVENTS.with_borrow_mut(|log| log.push((self.0, stage, detail, value)));
@@ -169,30 +193,18 @@ impl<'a> Connection<'a> {
         received: u32,
         elapsed: std::time::Duration,
     ) {
-        #[cfg(target_os = "ios")]
-        {
-            unsafe extern "C" {
-                fn fm_benchmark_diagnostic(
-                    connection: u32,
-                    stage: u32,
-                    detail: u32,
-                    expected: u32,
-                    received: u32,
-                    elapsed_us: u64,
-                );
-            }
-            // SAFETY: no payload or pointers cross the synchronous scalar callback.
-            unsafe {
-                fm_benchmark_diagnostic(
-                    self.0,
-                    Stage::Benchmark as u32,
-                    detail as u32,
-                    expected,
-                    received,
-                    elapsed.as_micros() as u64,
-                )
-            };
-        }
+        let us = i64::try_from(elapsed.as_micros()).unwrap_or(i64::MAX);
+        self.record(
+            "receiver.Benchmark",
+            &[
+                ("stage", Stage::Benchmark as i64),
+                ("detail", detail as i64),
+                ("value", expected.into()),
+                ("bytes", received.into()),
+                ("elapsedUs", us),
+                ("speed", i64::from(received) * 1000 / us.max(1)),
+            ],
+        );
         #[cfg(test)]
         EVENTS.with_borrow_mut(|log| log.push((self.0, Stage::Benchmark, detail, received)));
         if let Some(core) = self.1 {
@@ -224,21 +236,18 @@ impl<'a> Connection<'a> {
         let failure = a.last_failure.unwrap_or_default();
         let joins = a.wifi_joins.unwrap_or_default();
         let attempt = a.attempt.unwrap_or_default();
-        #[cfg(target_os = "ios")]
-        {
-            unsafe extern "C" {
-                fn fm_camera_report(
-                    connection: u32,
-                    depth: u32,
-                    retries: u32,
-                    last_failure: u32,
-                    wifi_joins: u32,
-                    attempt: u32,
-                );
-            }
-            let id = self.0;
-            // SAFETY: the iOS host accepts copied scalar values synchronously.
-            unsafe { fm_camera_report(id, depth, retries, failure, joins, attempt) };
+        self.record(
+            "camera.Report",
+            &[
+                ("depth", depth.into()),
+                ("retries", retries.into()),
+                ("lastFailure", failure.into()),
+                ("joins", joins.into()),
+                ("attempt", attempt.into()),
+            ],
+        );
+        if let Some(refresh) = self.2 {
+            refresh();
         }
         #[cfg(test)]
         REPORTS.with_borrow_mut(|log| log.push([self.0, depth, retries, failure, joins, attempt]));

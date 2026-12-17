@@ -43,7 +43,7 @@ pub struct AssetResult {
 }
 #[derive(Serialize, Default, Facet, Clone)]
 pub struct Inspector {
-    key: Option<String>,
+    pub(crate) key: Option<String>,
     asset: Option<String>,
     busy: bool,
     editable: bool,

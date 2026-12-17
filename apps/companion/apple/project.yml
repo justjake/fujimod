@@ -11,7 +11,6 @@ settings:
     SWIFT_VERSION: '5.0'
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     ARCHS: arm64
-    DEVELOPMENT_TEAM: ''
 targetTemplates:
   CompanionApp:
     type: application
@@ -70,6 +69,13 @@ targets:
   Companion:
     templates: [CompanionApp]
     platform: iOS
+    configFiles: &localSettings
+      Debug: Companion.xcconfig
+      Release: Companion.xcconfig
+    postBuildScripts:
+      - name: Configure internal diagnostics
+        basedOnDependencyAnalysis: false
+        script: /bin/sh "$SRCROOT/configure-diagnostics.sh"
     sources:
       - Sources
       - Shared
@@ -79,6 +85,9 @@ targets:
     settings:
       base:
         INFOPLIST_FILE: DeviceInfo.plist
+        CODE_SIGN_STYLE: Automatic
+        PRODUCT_BUNDLE_IDENTIFIER: $(COMPANION_ID)
+        SUPPORTS_MACCATALYST: NO
         TARGETED_DEVICE_FAMILY: '1,2'
   CompanionMac:
     templates: [CompanionApp]
@@ -91,6 +100,7 @@ targets:
       base:
         COMBINE_HIDPI_IMAGES: YES
   DeliveryWidget:
+    configFiles: *localSettings
     type: app-extension
     platform: iOS
     deploymentTarget: '18.0'
@@ -108,7 +118,7 @@ targets:
       base:
         SWIFT_VERSION: '5.0'
         CODE_SIGN_STYLE: Automatic
-        PRODUCT_BUNDLE_IDENTIFIER: com.fujimod.companion.delivery
+        PRODUCT_BUNDLE_IDENTIFIER: $(COMPANION_ID).delivery
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
         TARGETED_DEVICE_FAMILY: '1,2'
@@ -146,6 +156,8 @@ schemes:
       targets: [CompanionTests, CompanionUITests]
     run:
       config: Debug
+    archive:
+      config: Release
   CompanionMac:
     build:
       targets:

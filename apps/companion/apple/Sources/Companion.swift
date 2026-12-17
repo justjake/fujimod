@@ -35,7 +35,7 @@ struct Root: View {
         if !paired { TransferStatus.shared.reset() }
       }
       .onChange(of: session.view.connection.displayName, initial: true) { _, name in
-        TransferStatus.shared.camera = name == "Fujimod" ? "X70" : name
+        TransferStatus.shared.camera = name
       }
   }
 
@@ -92,7 +92,6 @@ struct CameraPicker: View {
 
 private struct CameraHome: View {
   @ObservedObject private var log = ConnectionLog.shared
-  @ObservedObject private var pc = PCImport.shared
   #if DEBUG && targetEnvironment(simulator)
   @State private var reviewHistory = UserDefaults.standard.bool(forKey: "ShowHistory")
   #endif
@@ -105,11 +104,6 @@ private struct CameraHome: View {
     List { controls(v) }
       .listSectionSpacing(16)
       .scrollDismissesKeyboard(.immediately)
-      #if DEBUG && targetEnvironment(simulator)
-      .onAppear {
-        if UserDefaults.standard.bool(forKey: "PCPreview") && session.view.connection.paired { session.selectMode(.pcAutoSave) }
-      }
-      #endif
       .toolbar {
         ToolbarItem(placement: .topBarTrailing) {
           Text("Build " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"))
@@ -138,57 +132,39 @@ private struct CameraHome: View {
     return result
   }()
 
-  private func artwork(_ v: ConnectionScreen) -> String? {
-    let model = (v.illustration ?? v.displayName).uppercased()
-      .replacingOccurrences(of: ".PNG", with: "")
-      .filter { $0.isLetter || $0.isNumber }
-    for name in ["X70", "X100T"] where model == name || model == "FUJIFILM" + name {
-      return name
-    }
-    return model.contains("X70") || (session.hasQR && (model == "FUJIMOD" || v.camera == nil)) ? "X70" : nil
-  }
-
   @ViewBuilder private func controls(_ v: ConnectionScreen) -> some View {
     let failure = v.paired ? log.pairingFailure : nil
     Section {
       VStack(spacing: 6) {
-        if let name = artwork(v),
+        if let name = v.illustration,
            let art = Self.images[name] {
           Image(uiImage: art).renderingMode(.original).resizable().scaledToFit()
             .frame(height: 112)
             .shadow(color: .black.opacity(0.18), radius: 8, y: 5)
             .padding(.bottom, 4).accessibilityHidden(true)
         }
-        Text(!v.paired && v.camera == nil && session.hasQR ? "X70" : (v.paired && v.displayName == "Fujimod" ? "X70" : v.displayName)).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+        Text(v.displayName).font(.title2.bold()).accessibilityAddTraits(.isHeader)
         if failure != nil {
           Label("Pairing Failed", systemImage: "exclamationmark.triangle.fill")
             .font(.headline).foregroundStyle(.orange)
         } else {
-          Text(session.switching ? "Switching…" : (!v.paired ? pc.status(v.status) : v.status)).font(.subheadline).foregroundStyle(.secondary)
+          Text(v.headline).font(.subheadline).foregroundStyle(.secondary)
         }
       }
       .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 4)
       .listRowBackground(Color.clear)
     }
-    if session.hasQR {
-      Picker("Transfer Mode", selection: Binding(get: { session.mode }, set: session.selectMode)) {
-        Text("Fujimod").tag(TransferMode.fujimod)
-        Text("PC AUTO SAVE").tag(TransferMode.pcAutoSave)
-      }.pickerStyle(.segmented)
-        .disabled(!session.switching && (!v.enabled || ["Importing", "Connecting", "Choosing photos"].contains(v.status)))
-        .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
-    }
     Section {
       ConnectionLink()
       Button(v.primary) { session.connect(v.action) }
-        .disabled(!v.enabled || session.switching)
+        .disabled(!v.enabled)
     }
     Section {
       if let failure {
         VStack(alignment: .leading, spacing: 6) {
           Text(failure.message).font(.headline)
           Text("Pair again with a QR code to resume transfers.").foregroundStyle(.secondary)
-          if let report = log.history.first(where: { $0.isReport }),
+          if let report = log.row(log.screen.reportIndex),
              let count = report.fields["depth"], (1...64).contains(count) {
             Label(count == 1 ? "1 photo queued" : "\(count) photos queued", systemImage: "photo.stack")
               .font(.subheadline.weight(.medium)).padding(.top, 3)
@@ -201,14 +177,17 @@ private struct CameraHome: View {
           Text("Pairing again clears the transfer queue. The photos stay on the SD card.")
             .foregroundStyle(.secondary)
         }.font(.subheadline)
-      } else if !v.paired {
-        PCImportPanel(destination: session.destination, editable: v.canSetup, progress: v.progress)
-      } else {
+      } else if v.pcPhoto != nil {
+        PCProgress(progress: v.progress)
+      } else if v.paired {
         TransferDetails(delivery: v.delivery)
       }
       if let issue = v.issue ?? v.delivery.issue { Text(issue).foregroundStyle(.orange) }
     }
     Section {
+      DisclosureGroup("PC AUTO SAVE") {
+        PCImportPanel(destination: session.destination, editable: v.canSetup)
+      }
       if v.canChoose {
         Toggle(
           "Choose Photos",
@@ -223,7 +202,7 @@ private struct CameraHome: View {
           } else {
             Text(item.title)
           }
-        }.disabled(!v.canSetup)
+        }.disabled(!item.enabled)
       }
     }
     Section {

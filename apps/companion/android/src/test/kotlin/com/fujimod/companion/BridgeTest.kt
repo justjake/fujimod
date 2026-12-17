@@ -55,4 +55,36 @@ class BridgeTest {
             assertEquals("Start Receiving", core.view.connection.primary)
         }
     }
+
+    @Test fun oneWorkerListensForPairedAndStockCameras() {
+        CompanionCore().use { core ->
+            fun send(input: Connect) = core.update(Event.Connection(input))
+            send(Connect.RestoreAddress("192.168.1.4"))
+            val grant = send(Connect.Launch(Launch("X70", "paired", true))).single { it.effect is Effect.Authorize }
+            val tasks = core.resolve(grant.id, Grant(true).bincodeSerialize())
+            val worker = tasks.map { (it.effect as Effect.Device).value }.filterIsInstance<Device.Receive>().single()
+            assertTrue(worker.value.paired)
+            assertEquals("X70", worker.value.camera)
+            assertEquals("192.168.1.4", worker.value.address)
+            assertTrue(core.view.connection.paired)
+        }
+    }
+
+    @Test fun sharedTimelineRequiresMatchingEvidenceAndClearsOnAuthentication() {
+        CompanionCore().use { core ->
+            fun record(event: String, connection: Long, detail: Long = 0): TimelineScreen {
+                val signal = Signal(event, 1000, 1, event, mapOf(
+                    "connection" to connection, "detail" to detail, "lastFailure" to 8L))
+                core.update(Event.Timeline(TimelineInput.Record(signal)))
+                return requireNotNull(core.view.timeline)
+            }
+            assertNull(record("camera.Report", 1).alert)
+            assertNull(record("receiver.ReadOffer", 2, 3).alert)
+            record("camera.Report", 3)
+            val failed = record("receiver.ReadOffer", 3, 3)
+            assertEquals("phoneRejected", failed.alert)
+            assertTrue(failed.rows.first().errors)
+            assertNull(record("receiver.Authenticated", 4).alert)
+        }
+    }
 }

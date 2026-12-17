@@ -1,5 +1,7 @@
+pub(crate) mod telemetry;
 use crate::inspection::{AssetResult, AssetTask, Inspect, Inspector};
 use crate::preview::{Album, CameraPreview, PhotoInput};
+use crate::timeline::{Timeline, TimelineInput, TimelineScreen};
 use crate::{
     Transfers,
     connection::{Access, Connect, Connection, ConnectionScreen, Device, Grant},
@@ -65,6 +67,7 @@ impl Operation for WriteSetting {
 #[derive(Serialize, Deserialize, Facet, Debug, Clone)]
 #[repr(C)]
 pub enum Event {
+    Timeline(TimelineInput),
     Inspect(Inspect),
     Photo {
         camera: String,
@@ -173,6 +176,9 @@ struct Body {
 }
 #[derive(Default)]
 pub struct Model {
+    timeline: Option<Timeline>,
+    diagnostic_event: Option<String>,
+    pc_event: Option<String>,
     tab: Tab,
     inspector: Inspector,
     cameras: Vec<Body>,
@@ -206,6 +212,10 @@ pub struct Favorite {
 
 #[derive(Serialize, Facet)]
 pub struct Screen {
+    timeline: Option<TimelineScreen>,
+    diagnostic_event: Option<String>,
+    pc_event: Option<String>,
+    metrics: std::collections::BTreeMap<String, i64>,
     preview: Option<CameraPreview>,
     ticking: bool,
     destinations: Vec<Destination>,
@@ -275,7 +285,24 @@ impl App for Companion {
     type ViewModel = Screen;
     type Effect = Effect;
     fn update(&self, event: Event, m: &mut Model) -> Command<Effect, Event> {
+        m.diagnostic_event = match &event {
+            Event::Pulse
+            | Event::Connection(Connect::Sample(_) | Connect::Refresh | Connect::Code(_)) => None,
+            _ => event.diagnostic_name().map(str::to_owned),
+        };
+        m.pc_event = None;
         match event {
+            Event::Timeline(input) => {
+                return if m
+                    .timeline
+                    .get_or_insert_with(Default::default)
+                    .update(input)
+                {
+                    render::render()
+                } else {
+                    Command::done()
+                };
+            }
             Event::Inspect(input) if m.history.is_some() && !self.studio => {
                 return m.inspector.update(input, &self.transfers);
             }
@@ -356,7 +383,9 @@ impl App for Companion {
                         cmd = cmd.and(Command::notify_shell(f).build());
                     }
                 }
+                let previous = m.connection.pc_state();
                 let (tasks, authorize) = m.connection.update(e, &self.transfers);
+                m.pc_event = m.connection.pc_change(&previous).map(str::to_owned);
                 for task in tasks {
                     cmd = cmd.and(Command::notify_shell(task).build());
                 }
@@ -460,7 +489,11 @@ impl App for Companion {
     fn view(&self, m: &Model) -> Screen {
         let body = m.cameras.get(m.selected);
         let slots = body.map_or(&[][..], |b| b.slots.as_slice());
-        Screen {
+        let mut screen = Screen {
+            timeline: m.timeline.as_ref().map(Timeline::view),
+            diagnostic_event: m.diagnostic_event.clone(),
+            pc_event: m.pc_event.clone(),
+            metrics: Default::default(),
             preview: body.map(|c| c.album.view(&c.name)),
             ticking: m.cameras.iter().any(|c| c.album.running()),
             destinations: [
@@ -517,7 +550,9 @@ impl App for Companion {
             apply: m.action(),
             can_reset: self.studio && !m.cameras.iter().any(|body| body.pending),
             needs_refresh: body.is_some_and(|c| c.uncertain),
-        }
+        };
+        screen.metrics = screen.diagnostics();
+        screen
     }
 }
 
@@ -669,6 +704,7 @@ mod tests {
         let service = Arc::new(Transfers::default());
         let core = Core::new_with(Companion::new(service.clone(), false), Model::default());
         let size = || bincode::serialized_size(&core.view()).unwrap();
+        let _ = core.process_event(Event::Navigate(Tab::Camera));
         let empty = size();
         for i in 0..1200 {
             service.archive.lock().unwrap().items.push(Receipt {

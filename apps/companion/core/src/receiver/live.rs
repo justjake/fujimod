@@ -88,19 +88,19 @@ impl Trace {
 const PORT: u16 = 55743;
 pub(super) struct Listener<'a> {
     socket: TcpListener,
-    camera: &'a str,
+    camera: String,
     key: &'a [u8; 32],
     folder: &'a Path,
     trace: Option<Trace>,
 }
 
 impl<'a> Listener<'a> {
-    pub(super) fn bind(opts: &'a Options) -> Result<Option<Self>> {
-        let (Some(key), Some(camera)) = (&opts.live_key, opts.camera.as_deref()) else {
+    pub(super) fn bind(opts: &'a Options, core: Option<&crate::Transfers>) -> Result<Option<Self>> {
+        let Some(key) = &opts.live_key else {
             return Ok(None);
         };
-        if camera.is_empty() || key == &[0; 32] {
-            Connection::LISTENER.emit(Stage::Bind, Detail::InvalidPairing, 0);
+        if key == &[0; 32] {
+            Connection::listener(core).emit(Stage::Bind, Detail::InvalidPairing, 0);
             return Err("Invalid transfer pairing".into());
         }
         let endpoint = match opts.loopback_port {
@@ -108,13 +108,13 @@ impl<'a> Listener<'a> {
             None => (Ipv4Addr::UNSPECIFIED, PORT),
         };
         let socket = TcpListener::bind(endpoint)
-            .inspect_err(|e| Connection::LISTENER.error(Stage::Bind, e, 0))?;
+            .inspect_err(|e| Connection::listener(core).error(Stage::Bind, e, 0))?;
         socket
             .set_nonblocking(true)
-            .inspect_err(|e| Connection::LISTENER.error(Stage::Bind, e, 0))?;
+            .inspect_err(|e| Connection::listener(core).error(Stage::Bind, e, 0))?;
         Ok(Some(Self {
             socket,
-            camera,
+            camera: crate::pairing::identity(key),
             key,
             folder: &opts.folder,
             trace: opts.trace.then(|| Trace::open(&opts.folder).ok()).flatten(),
@@ -147,7 +147,7 @@ impl<'a> Listener<'a> {
                 if error.kind() == io::ErrorKind::Interrupted {
                     return Ok(());
                 }
-                Connection::LISTENER.error(Stage::Poll, &error, 0);
+                Connection::listener(Some(shell.core)).error(Stage::Poll, &error, 0);
                 return Err(error.into());
             }
         }
@@ -173,11 +173,13 @@ impl<'a> Listener<'a> {
             Ok(value) => value,
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(()),
             Err(e) => {
-                Connection::LISTENER.error(Stage::Accept, &e, 0);
+                Connection::listener(Some(shell.core)).error(Stage::Accept, &e, 0);
                 return Err(e.into());
             }
         };
-        let conn = Connection::new(Some(shell.core));
+        let notify = || shell.refresh();
+        let conn = Connection::new(Some(shell.core)).notify(&notify);
+        shell.refresh();
         trace(Step::Accepted);
         conn.run(Stage::ConfigureSocket, || {
             stream.set_nonblocking(false)?;
@@ -212,7 +214,7 @@ impl<'a> Listener<'a> {
         };
         trace(Step::Authenticated);
         shell.core.monitor().live_offer(
-            crate::stage::id(self.camera, &photo),
+            crate::stage::id(&self.camera, &photo),
             photo.size,
             depth.into(),
             Instant::now(),
@@ -221,7 +223,7 @@ impl<'a> Listener<'a> {
             Ok(stream.set_read_timeout(Some(DEADLINE))?)
         })
         .inspect_err(|_| shell.core.monitor().interrupted())?;
-        shell.event(Event::Connecting(self.camera.into()));
+        shell.event(Event::Connecting(self.camera.clone()));
         let mut inbox = conn
             .run(Stage::OpenInbox, || Ok(Inbox::new(self.folder, shell)?))
             .inspect_err(|_| shell.core.monitor().interrupted())?;
@@ -229,7 +231,7 @@ impl<'a> Listener<'a> {
             &mut stream,
             &session,
             depth,
-            self.camera,
+            &self.camera,
             photo,
             &mut inbox,
             shell,
@@ -644,7 +646,7 @@ mod tests {
             .unwrap_or(vec![7; 32]);
         let listener = Listener {
             socket: TcpListener::bind((Ipv4Addr::LOCALHOST, 55743)).unwrap(),
-            camera: "X70",
+            camera: "X70".into(),
             key: key.as_slice().try_into().unwrap(),
             folder: &folder,
             trace: None,
@@ -914,22 +916,115 @@ mod tests {
     }
 
     #[test]
-    fn live_only_requires_an_explicit_pairing() {
+    fn live_listener_requires_an_explicit_pairing() {
         let mut opts = Options {
             folder: ".".into(),
             name: "FUJI".into(),
             camera: Some("X70".into()),
             guid: [0; 16],
             live_key: None,
-            live_only: true,
             loopback_port: None,
             direct: None,
             trace: false,
         };
-        assert!(opts.live_only);
-        assert!(Listener::bind(&opts).unwrap().is_none());
+        assert!(Listener::bind(&opts, None).unwrap().is_none());
         opts.live_key = Some([0; 32]);
-        assert!(Listener::bind(&opts).is_err());
+        assert!(Listener::bind(&opts, None).is_err());
+    }
+
+    #[test]
+    fn paired_photo_commits_while_waiting_for_pc_auto_save() {
+        use fujimod_fuji_wireless::discovery::{Purpose, listener};
+        use std::net::SocketAddrV4;
+
+        let folder = std::env::temp_dir().join(format!("rec-direct-{}", std::process::id()));
+        fs::create_dir(&folder).unwrap();
+        let key = [7; 32];
+        let opts = Options {
+            folder: folder.clone(),
+            name: "FUJI".into(),
+            camera: Some("stock name".into()),
+            guid: [0; 16],
+            live_key: Some(key),
+            loopback_port: Some(0),
+            direct: Some(Ipv4Addr::LOCALHOST.to_string()),
+            trace: false,
+        };
+        let mut sink = Sink {
+            allow: true,
+            photos: vec![],
+            folder: folder.clone(),
+        };
+        let canceled = AtomicBool::new(false);
+        let shell = Shell {
+            context: std::ptr::from_mut(&mut sink).cast(),
+            callback: publish,
+            core: &Transfers::default(),
+            canceled: &canceled,
+        };
+        let live = Listener::bind(&opts, Some(shell.core)).unwrap().unwrap();
+        let address = live.socket.local_addr().unwrap();
+        let local = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0);
+        // Drop the temporary listener so PC AUTO SAVE keeps retrying NOTIFY.
+        let notify = TcpListener::bind(local).unwrap();
+        let mut pc = listener::Listener::bind_at(
+            Purpose::Import,
+            &opts.name,
+            local,
+            notify.local_addr().unwrap().port(),
+        )
+        .unwrap();
+        drop(notify);
+        let ip = opts.direct.as_deref().unwrap().parse().unwrap();
+        let (_tx, actions) = std::sync::mpsc::channel();
+        let image = [0xff, 0xd8, 0xff, 0xd9];
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                struct Stop<'a>(&'a AtomicBool);
+                impl Drop for Stop<'_> {
+                    fn drop(&mut self) {
+                        self.0.store(true, std::sync::atomic::Ordering::Release);
+                    }
+                }
+                let _stop = Stop(&canceled);
+                let mut stream = TcpStream::connect(address).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(4)))
+                    .unwrap();
+                let mut salt = [1; 64];
+                stream.write_all(&salt[..32]).unwrap();
+                stream.read_exact(&mut salt[32..]).unwrap();
+                let session = Session::new(&key, &salt);
+                assert_eq!(session.read(&mut stream, 0).unwrap(), None);
+                let offer = live_protocol::Offer {
+                    filename: "DSCF0001.JPG".into(),
+                    capture_date: "20261212T111213".into(),
+                    size: image.len() as u32,
+                    depth: 1,
+                };
+                session
+                    .send(&mut stream, 1, Some(Body::Offer(offer)))
+                    .unwrap();
+                assert_eq!(
+                    session.read(&mut stream, 2).unwrap(),
+                    Some(Body::Decision(Decision::Want as i32))
+                );
+                let jpeg = Body::Jpeg(image.to_vec().into());
+                session.send(&mut stream, 3, Some(jpeg)).unwrap();
+                assert_eq!(
+                    session.read(&mut stream, u32::MAX).unwrap(),
+                    Some(Body::Decision(Decision::Stored as i32))
+                );
+            });
+            super::super::known_camera(&mut pc, ip, Some(&live), &opts, &shell, &actions).unwrap();
+            assert!(shell.stopped());
+        });
+        assert_eq!(sink.photos, [image]);
+        let receipts = stage::history(&folder);
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts[0].item.camera, crate::pairing::identity(&key));
+        assert_eq!(receipts[0].item.photo.filename, "DSCF0001.JPG");
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
@@ -943,7 +1038,7 @@ mod tests {
         };
         let listener = Listener {
             socket: TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap(),
-            camera: "X70",
+            camera: "X70".into(),
             key: &[7; 32],
             folder: &folder,
             trace: None,

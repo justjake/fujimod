@@ -1,0 +1,3 @@
+// Copy to Local.xcconfig next to project.yml and uncomment the settings you need.
+// DEVELOPMENT_TEAM = YOURTEAMID
+// COMPANION_DIAGNOSTICS_PLIST[config=Release][sdk=iphoneos*] = $(SRCROOT)/Diagnostics.local.plist

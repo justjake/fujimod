@@ -2,10 +2,6 @@ import CompanionTypes
 import Photos
 import SwiftUI
 
-enum TransferMode: Hashable {
-  case fujimod, pcAutoSave
-}
-
 @MainActor final class Session: ObservableObject {
   @Published private(set) var view: Screen
   private let core: AppCore
@@ -14,42 +10,7 @@ enum TransferMode: Hashable {
   private let location = LocationAdapter()
   private let runtime = TransferRuntime()
   private var worker: Worker?
-  @Published private(set) var hasQR = false
-  // The control tracks the last tap while Crux drains the current receiver.
-  // Repeated taps update the destination without submitting a second stop.
-  @Published private var requestedMode: TransferMode?
-  var switching: Bool { requestedMode != nil }
-  var mode: TransferMode { requestedMode ?? (view.connection.paired ? .fujimod : .pcAutoSave) }
   var destination: String { "FUJI-" + guid.uuidString.prefix(6) }
-  private var resumeQR = false
-  private var interrupted: Connect?
-
-  func selectMode(_ target: TransferMode) {
-    guard hasQR, mode != target else { return }
-    if switching { requestedMode = target; return }
-    let current = view.connection
-    guard current.enabled else { return }
-    if current.paired { resumeQR = worker != nil }
-    requestedMode = target
-    if worker != nil {
-      interrupted = current.status == "Registering" || current.camera == nil ? .register : .start
-      connect(.stop)
-    } else {
-      if !current.canSetup { connect(.stop) }
-      finishSwitch()
-    }
-  }
-
-  private func finishSwitch() {
-    guard let target = requestedMode else { return }
-    let stock = target == .pcAutoSave
-    let changed = stock == view.connection.paired
-    if changed { connect(.selectStock(stock)) }
-    let resume: Connect? = changed ? (!stock && resumeQR ? .start : nil) : interrupted
-    interrupted = nil
-    requestedMode = nil
-    if let resume { connect(resume) }
-  }
   private var pairing: TransferPairing
   let entry = PairingEntry()
   let assets = PhotoAdapter()
@@ -117,13 +78,13 @@ enum TransferMode: Hashable {
         }
       #endif
       let profile = try pairing.exists() ? pairing.identity() : nil
-      hasQR = profile != nil
       var resume = profile == nil ? defaults.bool(forKey: "receive") : state.receive
       Diagnostics.shared.record("pairingRestore", ["paired": profile == nil ? 0 : 1,
         "restored": local == nil ? 1 : 0, "enabled": resume ? 1 : 0])
       #if DEBUG && targetEnvironment(simulator)
         if defaults.bool(forKey: "LiveTestPeer") { resume = defaults.bool(forKey: "receive") }
       #endif
+      if let address = defaults.string(forKey: "PCAddress") { connect(.restoreAddress(address)) }
       if let peer = defaults.string(forKey: "LastPeer") { connect(.restorePeer(peer)) }
       connect(
         .launch(
@@ -146,14 +107,7 @@ enum TransferMode: Hashable {
     #endif
   }
   func recipe(_ input: LibraryEvent) { send(.library(input)) }
-  func connect(_ input: Connect) {
-    if case .editAddress(let value) = input { defaults.set(value, forKey: "PCAddress") }
-    send(.connection(input))
-    if !view.connection.paired && view.connection.canSetup && view.connection.delivery.address.isEmpty,
-      let saved = defaults.string(forKey: "PCAddress"), !saved.isEmpty {
-      send(.connection(.editAddress(saved)))
-    }
-  }
+  func connect(_ input: Connect) { send(.connection(input)) }
   func importRecipe(_ url: URL) { Task { recipe(await files.read(url)) } }
   func send(_ event: CompanionTypes.Event) {
     switch event {
@@ -164,7 +118,7 @@ enum TransferMode: Hashable {
         hasFix = true
         Diagnostics.shared.record("locationFix")
       }
-    default: Diagnostics.shared.record(event.diagnosticName)
+    default: break
     }
     do { try consume(core.update(event)) } catch {
       preconditionFailure("Crux update failed: \(error)")
@@ -177,28 +131,14 @@ enum TransferMode: Hashable {
   }
   private func consume(_ requests: [Request]) throws {
     if requests.contains(where: { if case .render = $0.effect { true } else { false } }) {
-      let prior = view.connection
       view = try core.view()
       let next = view.connection
-      if next.paired {
-        TransferStatus.shared.render(next.delivery)
-      } else {
-        PCImport.shared.render(next.delivery)
+      if let name = view.diagnosticEvent { Diagnostics.shared.record(name) }
+      if let name = view.pcEvent { Diagnostics.shared.record(name) }
+      for sample in next.signals {
+        Diagnostics.shared.record(sample.event, sample.fields.mapValues(Int.init), at: sample.timeMs)
       }
-      if !next.paired && !switching {
-        if next.issue != nil && prior.issue != next.issue {
-          Diagnostics.shared.record("pc.failed")
-        } else if next.status != prior.status {
-          switch next.status {
-          case "Registered": Diagnostics.shared.record("pc.registered")
-          case "Connecting": Diagnostics.shared.record("pc.connecting")
-          case "Choosing photos": Diagnostics.shared.record("pc.browsing")
-          case "Import complete": Diagnostics.shared.record("pc.complete")
-          case "Transfer failed": Diagnostics.shared.record("pc.failed")
-          default: break
-          }
-        }
-      }
+      TransferStatus.shared.render(next.activity)
       reportScreen()
       if view.ticking && clock == nil {
         clock = Task { [weak self] in
@@ -264,51 +204,8 @@ enum TransferMode: Hashable {
     }
   }
   func reportScreen() {
-    let c = view.connection
-    let phases = [
-      "Stopping", "Waiting for Photos access", "Idle", "Listening", "Registering", "Registered",
-      "Connecting", "Choosing photos", "Importing", "Import complete", "Transfer failed",
-      "Starting",
-    ]
-    func bit(_ b: Bool) -> Int { b ? 1 : 0 }
-    var values = [String: Int]()
-    values[view.tab.diagnosticName] = 1
-    if let route = view.settingsPath.last { values[route.diagnosticName] = 1 }
-    values[c.action.diagnosticName] = 1
-    values["phase"] = phases.firstIndex(of: c.status) ?? -1
-    values["progress"] = c.progress.isFinite ? Int(min(1, max(0, c.progress)) * 100) : 0
-    values["pairing"] = bit(c.pairing)
-    values["paired"] = bit(c.paired)
-    values["pcAutoSave"] = bit(!c.paired)
-    values["code"] = bit(c.code)
-    values["enabled"] = bit(c.enabled)
-    values["tracking"] = bit(c.tracking)
-    values["issue"] = bit(c.issue != nil || view.issue != nil)
-    if let phase = phases.indices.first(where: { phases[$0] == c.status }) {
-      values[
-        [
-          "stopping", "photosPermission", "idle", "listening", "registering", "registered",
-          "connecting", "choosingPhotos", "importing", "complete", "failed", "starting",
-        ][phase]] = 1
-    }
-    let issues = [
-      "Allow access to add photos in Settings.": "photosDenied",
-      "Check the hotspot password.": "passwordInvalid",
-      "Check the hotspot name and password.": "hotspotInvalid",
-      "Background time expired": "backgroundExpired", "Location access denied": "locationDenied",
-      "Camera is busy.": "cameraBusy",
-    ]
-    if let message = c.issue { values[issues[message] ?? "otherError"] = 1 }
-    values["historyVisible"] = bit(view.history != nil)
-    values["photoDetail"] = bit(view.inspector.key != nil)
-    values["history"] = c.history.count
-    values["recovery"] = c.recovery.count
-    values["gallery"] = c.gallery.count
-    values["selected"] = Int(c.selected)
-    values["choosing"] = bit(c.choose)
-    values["worker"] = bit(worker != nil)
-    values["ticking"] = bit(view.ticking)
-    values["settingsDepth"] = view.settingsPath.count
+    var values = view.metrics.mapValues(Int.init)
+    values["worker"] = worker == nil ? 0 : 1
     Diagnostics.shared.record("screen", values)
   }
   private func rememberReceiver(_ enabled: Bool) {
@@ -319,7 +216,9 @@ enum TransferMode: Hashable {
     switch device {
     case .receive(let request):
       requestLocalNetworkAccess()
-      if request.paired { TransferStatus.shared.enable() }
+      if request.paired {
+        TransferStatus.shared.enable { [weak self] wifi in self?.connect(.route(wifi)) }
+      }
       do {
         let key = request.paired ? try pairing.key() : nil
         let receiver = Worker(core: core) { [weak self] input in
@@ -330,13 +229,14 @@ enum TransferMode: Hashable {
               if request.paired { TransferStatus.shared.stop() }
             }
             self.connect(input)
-            if case .ended = input, self.switching { self.finishSwitch() }
           }
         }
         worker = receiver
         let camera = request.camera
         let address = request.address
-        if !request.paired { PCImport.shared.begin(register: camera == nil) }
+        if camera != nil || !request.paired {
+          Diagnostics.shared.record("pc.listen", ["registering": camera == nil ? 1 : 0])
+        }
         DispatchQueue.global(qos: .utility).async { [guid] in
           receiver.run(camera: camera, guid: guid, key: key, address: address)
         }
@@ -345,6 +245,7 @@ enum TransferMode: Hashable {
         #endif
       } catch {
         if request.paired { TransferStatus.shared.stop() }
+        TransferStatus.shared.stop()
         Diagnostics.shared.record("receiveError", ["code": (error as NSError).code])
         connect(.failure(error.localizedDescription))
         connect(.ended)
@@ -358,11 +259,11 @@ enum TransferMode: Hashable {
       else {
         return connect(.failure("Camera is busy."))
       }
+    case .rememberAddress(let address): defaults.set(address, forKey: "PCAddress")
     case .rememberPeer(let ip):
       defaults.set(ip.isEmpty ? nil : ip, forKey: "LastPeer")
     case .remember(let name): defaults.set(name, forKey: "camera")
     case .resume(let enabled):
-      if switching { return }
       #if DEBUG && targetEnvironment(simulator)
         if defaults.bool(forKey: "LiveTestPeer") { return }
       #endif
@@ -380,7 +281,6 @@ enum TransferMode: Hashable {
       do {
         try entry.save(in: pairing)
         connect(.paired(try pairing.identity()))
-        hasQR = true
       } catch {
         Diagnostics.shared.record("pairingError", ["code": (error as NSError).code])
         connect(.failure(error.localizedDescription))
@@ -390,7 +290,6 @@ enum TransferMode: Hashable {
       do {
         try pairing.forget()
         rememberReceiver(false)
-        hasQR = false
         connect(.forgotten)
       } catch {
         Diagnostics.shared.record("pairingError", ["code": (error as NSError).code])

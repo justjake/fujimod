@@ -73,6 +73,19 @@ pub unsafe extern "C" fn fm_pairing_qr(
     }
 }
 
+// Use a distinct receipt namespace even when PC AUTO SAVE has the same camera name.
+pub(crate) fn identity(key: &[u8; 32]) -> String {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::new()
+        .chain_update(b"FujiMod receipt scope")
+        .chain_update(key)
+        .finalize();
+    format!(
+        "{:032x}",
+        u128::from_be_bytes(hash[..16].try_into().unwrap())
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -35,7 +35,7 @@ pub struct DeliveryScreen {
     pub history: Vec<ConnectionEntry>,
 }
 
-fn timestamp() -> u64 {
+pub(crate) fn timestamp() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -45,6 +45,12 @@ fn timestamp() -> u64 {
 #[derive(Default)]
 pub(crate) struct Monitor {
     pub view: DeliveryScreen,
+    pub last_stock: Option<PhotoTransfer>,
+    pub report: bool,
+    pub receiving_stock: bool,
+    stock_start: Option<Instant>,
+    last_sample: Option<Instant>,
+    pub signals: Vec<Diagnostic>,
     sample: Option<(Instant, u32)>,
     rate: f64,
     paused: bool,
@@ -52,7 +58,59 @@ pub(crate) struct Monitor {
     pending: Option<String>,
 }
 
+#[derive(Clone, Debug, Serialize, Facet)]
+pub struct Diagnostic {
+    pub event: String,
+    pub time_ms: i64,
+    pub fields: std::collections::BTreeMap<String, i64>,
+}
 impl Monitor {
+    // A stalled shell must not grow the receiver without bound.
+    pub fn record(&mut self, event: &str, fields: std::collections::BTreeMap<String, i64>) {
+        if self.signals.len() >= 128 {
+            self.signals.drain(..64);
+        }
+        self.signals.push(Diagnostic {
+            event: event.to_owned(),
+            time_ms: timestamp() as i64,
+            fields,
+        });
+    }
+    fn pc_sample(&mut self, p: &fujimod_fuji_wireless::import::Progress, now: Instant) {
+        if p.bytes == 0 || self.stock_start.is_none() {
+            self.stock_start = Some(now);
+            self.last_sample = None;
+        }
+        if p.bytes != p.size
+            && self
+                .last_sample
+                .is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(1))
+        {
+            return;
+        }
+        self.last_sample = Some(now);
+        let elapsed = now
+            .saturating_duration_since(self.stock_start.unwrap_or(now))
+            .as_micros() as i64;
+        let speed = self
+            .view
+            .current
+            .as_ref()
+            .and_then(|x| x.kilobytes_per_second)
+            .unwrap_or_default();
+        self.record(
+            "pc.progress",
+            std::collections::BTreeMap::from([
+                ("bytes".into(), p.bytes.into()),
+                ("expected".into(), p.size.into()),
+                ("elapsedUs".into(), elapsed),
+                ("speed".into(), speed.into()),
+            ]),
+        );
+        if p.bytes == p.size {
+            self.stock_start = None;
+        }
+    }
     pub fn history(&mut self, title: &str, detail: impl Into<String>) {
         self.view.history.truncate(31);
         self.view.history.insert(
@@ -91,6 +149,7 @@ impl Monitor {
     }
 
     pub fn live_offer(&mut self, id: String, size: u32, depth: u32, now: Instant) {
+        self.receiving_stock = false;
         // The peer may have missed our last STORED and still include it in depth.
         if self.last_receipt.take().as_ref() == Some(&id)
             && let Some(p) = &mut self.view.current
@@ -178,7 +237,15 @@ impl Monitor {
         if p.size == 0 {
             return;
         }
+        self.pc_sample(p, now);
         if p.bytes == p.size {
+            self.last_stock = Some(PhotoTransfer {
+                received: p.size,
+                size: p.size,
+                photo_progress: 1.0,
+                status: "Last photo".into(),
+                ..self.view.current.clone().unwrap_or_default()
+            });
             self.contacted();
             self.acknowledged(false);
             return;
