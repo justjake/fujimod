@@ -29,7 +29,20 @@ struct Root: View {
         TransferStatus.shared.foreground()
       }
       .onOpenURL { url in
-        if url == DeliveryActivity.cameraURL { session.send(.navigate(.camera)) }
+        switch url {
+        case DeliveryActivity.cameraURL:
+          session.send(.navigate(.camera))
+        case DeliveryActivity.hotspotURL:
+          // Settings may reject this undocumented route or open its top level.
+          let hotspot = URL(string: "App-Prefs:root=INTERNET_TETHERING")!
+          UIApplication.shared.open(hotspot) { opened in
+            if !opened {
+              UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!)
+            }
+          }
+        default:
+          break
+        }
       }
       .onChange(of: session.view.connection.paired) { _, paired in
         if !paired { TransferStatus.shared.reset() }
