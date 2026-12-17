@@ -364,7 +364,7 @@ impl Connection {
             RemoteWifi(address) => {
                 self.remote_wifi = address
                     .map(std::net::Ipv4Addr::from)
-                    .filter(|local| fujimod_fuji_wireless::camera_remote_local(*local));
+                    .filter(|local| crate::camera_remote::candidate(*local));
             }
             ConfirmImports(confirm) => service
                 .confirm_imports

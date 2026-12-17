@@ -38,6 +38,9 @@ struct PhoneWiFi: Equatable {
 
   var cameraCandidate: Bool {
     guard connected, !hosting, let address, let ip = IPv4Address(address) else { return false }
+    #if DEBUG && targetEnvironment(simulator)
+    if address == "127.0.0.1" && UserDefaults.standard.bool(forKey: "CameraRemotePeer") { return true }
+    #endif
     let bytes = ip.rawValue
     guard bytes.prefix(2).elementsEqual([192, 168]) else { return false }
     // Stock X70 chooses the third octet from its millisecond clock.
@@ -106,6 +109,12 @@ struct PhoneWiFi: Equatable {
 
   func start() {
     guard monitor == nil else { return }
+    #if DEBUG && targetEnvironment(simulator)
+    if UserDefaults.standard.bool(forKey: "CameraRemotePeer") {
+      update(PhoneWiFi(address: "127.0.0.1", connected: true))
+      return
+    }
+    #endif
     let route = NWPathMonitor(requiredInterfaceType: .wifi)
     monitor = route
     route.pathUpdateHandler = { [weak self, weak route] path in

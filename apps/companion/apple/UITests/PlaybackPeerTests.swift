@@ -4,6 +4,37 @@ import XCTest
 // Run with the camera example in gallery mode, offering four new JPEGs
 // after the simulator reports Listening. This test owns the discovery ports.
 @MainActor final class PlaybackPeerTests: XCTestCase {
+  // Launch alongside the ignored x70_companion_review_peer firmware test.
+  func testStockCameraRemote() throws {
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-CameraRemotePeer", "YES", "-receive", "YES", "-RemoteDiagnostics", "NO",
+      "-PCImportAutomatically", "NO", "-ShowTab", "2",
+    ]
+    app.launch()
+    let review = app.tabBars.buttons["Review"].firstMatch
+    XCTAssertTrue(review.waitForExistence(timeout: 10))
+    if !review.isSelected { review.tap() }
+    let photo = app.buttons.matching(NSPredicate(format: "label CONTAINS 'DSCF0001'")).firstMatch
+    guard photo.waitForExistence(timeout: 24) else {
+      capture("RemoteConnection")
+      return XCTFail("Missing Camera Remote photo")
+    }
+    capture("RemoteReview")
+    photo.tap()
+    let download = app.buttons["Import 1"]
+    XCTAssertTrue(download.waitForExistence(timeout: 5))
+    capture("RemoteSelection")
+    download.tap()
+    XCTAssertTrue(app.staticTexts["Import complete"].waitForExistence(timeout: 15))
+    capture("RemoteImport")
+    app.tabBars.buttons["Camera"].firstMatch.tap()
+    review.tap()
+    XCTAssertTrue(photo.waitForExistence(timeout: 24))
+    XCTAssertFalse(photo.isEnabled)
+    capture("RemoteSaved")
+  }
+
   func testReviewAfterConnecting() throws {
     let app = XCUIApplication()
     app.launchArguments = [
