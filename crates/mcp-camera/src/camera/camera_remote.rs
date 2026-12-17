@@ -1,5 +1,5 @@
 //! Stock Wireless Communication, with the X70 itself hosting the network.
-//! No PC AUTO SAVE registration, access point fixture or firmware patches.
+//! No PC AUTO SAVE registration, PC listener or firmware patches.
 use super::*;
 use fujimod_emulator_devices::Device;
 use fujimod_emulator_parts_wifi::sdhci::SdioHost;
@@ -27,7 +27,7 @@ fn phone(camera: &Camera) -> Value {
                     let mut endpoint = host.fingerprint()?["module"]["endpoint"].take();
                     let mut state = endpoint["phone"].take();
                     state["networks"] = endpoint["networks"].take();
-                    state["commands"] = endpoint["commands"].take();
+                    state["history"] = endpoint["history"].take();
                     Ok(state)
                 })
                 .ok()
@@ -46,9 +46,16 @@ fn x70_stock_camera_remote() {
         .local_addr()
         .unwrap()
         .port();
+    let nearby = json!({
+        "ssid": "Neighbor", "bssid": [2, 0, 0, 0, 0, 1],
+        "channel": 6, "rcpi": 80, "gateway": [192, 168, 4, 1],
+        "dns_servers": [[192, 168, 4, 1], [192, 168, 4, 1]],
+        "hostname": "neighbor.test", "host": [192, 168, 4, 3],
+        "host_port": 443, "local_port": 18443
+    });
     let request = OpenRequest {
         camera: serde_json::from_value(json!({
-            "body":"x70", "firmware":"1.10", "boot_cache":false,
+            "body":"x70", "firmware":"1.10", "boot_cache":false, "access_point":nearby,
             "phone":{"address":[2,0,0,0,0,9],"bridge":[{"host_port":port,"camera_port":PTP_PORT}]}
         }))
         .unwrap(),
