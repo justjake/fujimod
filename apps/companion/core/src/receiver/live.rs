@@ -967,13 +967,22 @@ mod tests {
         let local = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0);
         // Drop the temporary listener so PC AUTO SAVE keeps retrying NOTIFY.
         let notify = TcpListener::bind(local).unwrap();
-        let mut pc = listener::Listener::bind_at(
-            Purpose::Import,
-            &opts.name,
-            local,
-            notify.local_addr().unwrap().port(),
-        )
-        .unwrap();
+        let mut pc = super::super::Ports {
+            register: listener::Listener::bind_at(
+                Purpose::Register,
+                &opts.name,
+                local,
+                notify.local_addr().unwrap().port(),
+            )
+            .unwrap(),
+            import: listener::Listener::bind_at(
+                Purpose::Import,
+                &opts.name,
+                local,
+                notify.local_addr().unwrap().port(),
+            )
+            .unwrap(),
+        };
         drop(notify);
         let ip = opts.direct.as_deref().unwrap().parse().unwrap();
         let (_tx, actions) = std::sync::mpsc::channel();
@@ -1016,7 +1025,8 @@ mod tests {
                     Some(Body::Decision(Decision::Stored as i32))
                 );
             });
-            super::super::known_camera(&mut pc, ip, Some(&live), &opts, &shell, &actions).unwrap();
+            pc.listen(Some(ip), Some(&live), &opts, &shell, &actions)
+                .unwrap();
             assert!(shell.stopped());
         });
         assert_eq!(sink.photos, [image]);

@@ -9,6 +9,7 @@ mod browse;
 mod pairing;
 mod preview;
 mod receiver;
+mod registration;
 #[cfg(target_os = "macos")]
 pub use receiver::benchmark_once;
 mod shooting;

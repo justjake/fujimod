@@ -23,7 +23,7 @@ pub enum Connect {
     Launch(Launch),
     Start,
     Stop,
-    Register,
+    DecideRegistration { id: u64, allow: bool },
     Pair,
     ShowCode,
     SavePairing,
@@ -147,7 +147,7 @@ pub struct ConnectionScreen {
     pub(crate) display_name: String,
     pub(crate) illustration: Option<String>,
     pub(crate) setup: Vec<CameraControl>,
-    registration: Option<CameraControl>,
+    registration: Option<crate::registration::Registration>,
     pub(crate) status: String,
     pub(crate) issue: Option<String>,
     pub(crate) tracking: bool,
@@ -169,8 +169,6 @@ pub struct Connection {
     generation: u64,
     paired: Option<String>,
     stock: Option<String>,
-    pending_registration: bool,
-    registering: bool,
     receiving_stock: bool,
     activity: crate::activity::Activity,
     pub(crate) signals: Vec<crate::delivery::Diagnostic>,
@@ -192,7 +190,6 @@ impl Connection {
             Run::Idle => "Idle",
             Run::Running => match self.status.phase {
                 Phase::Listening => "Listening",
-                Phase::Registering => "Registering",
                 Phase::Registered => "Registered",
                 Phase::Connecting => "Connecting",
                 Phase::Browsing => "Choosing photos",
@@ -212,7 +209,8 @@ impl Connection {
         )
     }
     pub(crate) fn pc_change(&self, previous: &(&str, Option<String>)) -> Option<&'static str> {
-        if self.paired.is_some() && !self.registering && !self.receiving_stock {
+        if self.paired.is_some() && self.status.phase != Phase::Registered && !self.receiving_stock
+        {
             return None;
         }
         let (status, issue) = self.pc_state();
@@ -236,14 +234,6 @@ impl Connection {
     fn idle(&self) -> bool {
         self.run == Run::Idle && !self.pairing
     }
-    fn can_register(&self) -> bool {
-        self.idle()
-            || (self.run == Run::Running
-                && !self.registering
-                && matches!(self.status.phase, Phase::Listening | Phase::Complete)
-                && !self.status.choose)
-    }
-
     pub fn grant(&mut self, id: u64, allowed: bool) -> Vec<Device> {
         if self.run != Run::Permission || self.attempt != id {
             return vec![];
@@ -254,7 +244,6 @@ impl Connection {
             return vec![];
         }
         self.run = Run::Running;
-        self.registering = false;
         vec![
             Device::Resume(true),
             Device::Receive(Receive {
@@ -275,7 +264,7 @@ impl Connection {
                 self.stock = l.camera.filter(|v| !v.trim().is_empty());
                 self.paired = l.paired;
                 tasks.push(Device::Restore(None));
-                if l.resume && self.camera().is_some() {
+                if l.resume {
                     let (more, auth) = self.update(Start, service);
                     tasks.extend(more);
                     return (tasks, auth);
@@ -293,7 +282,7 @@ impl Connection {
                 self.address = value.chars().take(64).collect();
                 tasks.push(Device::RememberAddress(self.address.clone()));
             }
-            Start if self.idle() && self.camera().is_some() => {
+            Start if self.idle() => {
                 {
                     let mut monitor = service.monitor();
                     monitor.last_stock = None;
@@ -304,7 +293,6 @@ impl Connection {
                 service.monitor().view.issue = None;
                 self.attempt += 1;
                 self.run = Run::Permission;
-                self.registering = false;
                 self.receiving_stock = false;
                 return (
                     tasks,
@@ -313,26 +301,8 @@ impl Connection {
                     }),
                 );
             }
-            Register if self.can_register() && self.run == Run::Running => {
-                self.pending_registration = true;
-                self.run = Run::Stopping;
-                tasks.push(Device::Stop);
-            }
-            Register if self.idle() => {
-                {
-                    let mut monitor = service.monitor();
-                    monitor.last_stock = None;
-                    monitor.receiving_stock = false;
-                }
-                self.issue = None;
-                service.monitor().view.issue = None;
-                self.run = Run::Running;
-                self.registering = true;
-                tasks.push(Device::Receive(Receive {
-                    address: self.target(),
-                    camera: None,
-                    paired: false,
-                }));
+            DecideRegistration { id, allow } if self.run == Run::Running => {
+                service.registrations.decide(id, allow);
             }
             Stop if self.run == Run::Permission || self.run == Run::Running => {
                 tasks.push(Device::Resume(false));
@@ -409,29 +379,12 @@ impl Connection {
                     monitor.stop();
                 }
                 drop(monitor);
-                if self.registering
-                    && self.status.phase == Phase::Registered
-                    && self.run == Run::Running
-                {
-                    self.stock = Some(self.status.camera.clone());
-                    tasks.push(Device::Remember(self.status.camera.clone()));
+                if let Some(camera) = service.registrations.take_completed() {
+                    self.stock = Some(camera.clone());
+                    tasks.push(Device::Remember(camera));
                 }
                 if matches!(event, Ended) {
-                    if std::mem::take(&mut self.pending_registration) {
-                        self.run = Run::Idle;
-                        let (more, access) = self.update(Register, service);
-                        tasks.extend(more);
-                        return (tasks, access);
-                    }
-                    let registered = self.registering
-                        && self.status.phase == Phase::Registered
-                        && self.run == Run::Running;
                     self.run = Run::Idle;
-                    if registered {
-                        let (mut more, auth) = self.update(Start, service);
-                        tasks.append(&mut more);
-                        return (tasks, auth);
-                    }
                 }
             }
             Expired(id) if self.background == Some(id) => {
@@ -495,10 +448,8 @@ impl Connection {
         let active = self.run != Run::Idle;
         let (primary, action) = if active {
             ("Stop", Connect::Stop)
-        } else if self.camera().is_some() {
-            ("Start Receiving", Connect::Start)
         } else {
-            ("Register Camera", Connect::Register)
+            ("Start Receiving", Connect::Start)
         };
         let g = s.gallery.as_ref().filter(|_| active);
         let mut history = vec![];
@@ -576,17 +527,6 @@ impl Connection {
                 enabled: self.idle(),
             });
         }
-        let registration = self.camera().is_some().then(|| CameraControl {
-            title: if self.stock.is_some() {
-                "Register Another Camera"
-            } else {
-                "Register Camera"
-            }
-            .into(),
-            event: Connect::Register,
-            destructive: false,
-            enabled: self.can_register(),
-        });
         if self.paired.is_some() {
             setup.push(CameraControl {
                 title: "Forget Camera".into(),
@@ -620,8 +560,9 @@ impl Connection {
             delivery,
             stock_camera: self.stock.clone(),
             headline: match status {
-                "Registering" => "Waiting for camera registration",
-                "Listening" if self.paired.is_none() => "Ready for playback import",
+                "Listening" if self.paired.is_none() && self.stock.is_some() => {
+                    "Ready for playback import"
+                }
                 "Idle" if self.paired.is_none() && self.status.phase == Phase::Complete => {
                     "Last transfer"
                 }
@@ -629,7 +570,11 @@ impl Connection {
             }
             .into(),
             setup,
-            registration,
+            registration: if self.run == Run::Running {
+                service.registrations.prompt()
+            } else {
+                None
+            },
             display_name,
             illustration,
             status: status.into(),
@@ -650,7 +595,10 @@ impl Connection {
             choose: s.choose,
             can_choose: self.run == Run::Running
                 && self.stock.is_some()
-                && matches!(s.phase, Phase::Listening | Phase::Complete),
+                && matches!(
+                    s.phase,
+                    Phase::Listening | Phase::Registered | Phase::Complete
+                ),
             gallery: g
                 .map(|g| {
                     g.items
@@ -718,37 +666,33 @@ mod tests {
         assert!(c.target().is_none());
     }
     #[test]
-    fn registration_while_listening_resumes_both_after_one_stop() {
-        let service = Transfers::default();
-        let mut c = Connection::default();
-        let (_, a) = c.update(
-            Connect::Launch(Launch {
-                camera: None,
-                paired: Some("key".into()),
-                resume: true,
-            }),
-            &service,
-        );
-        assert!(
-            matches!(&c.grant(a.unwrap().attempt,true)[1],Device::Receive(r) if r.paired && r.camera.is_none())
-        );
-        service.observe(crate::Event::Listen(false));
-        c.update(Connect::Refresh, &service);
-        assert!(matches!(
-            &c.update(Connect::Register, &service).0[..],
-            [Device::Stop]
-        ));
-        assert!(c.update(Connect::Register, &service).0.is_empty());
-        assert!(
-            matches!(&c.update(Connect::Ended,&service).0[..],[Device::Receive(r)] if !r.paired && r.camera.is_none())
-        );
-        service.observe(crate::Event::Registered("X70".into()));
-        let (tasks, a) = c.update(Connect::Ended, &service);
-        assert!(matches!(&tasks[..],[Device::Remember(name)] if name=="X70"));
-        assert!(
-            matches!(&c.grant(a.unwrap().attempt,true)[1], Device::Receive(r) if r.paired && r.camera.as_deref()==Some("X70"))
-        );
-        c.status.phase = Phase::Importing;
-        assert!(!c.can_register());
+    fn first_launch_and_paired_launch_register_without_restarting() {
+        for paired in [None, Some("key".to_string())] {
+            let service = Transfers::default();
+            let mut c = Connection::default();
+            let (_, a) = c.update(
+                Connect::Launch(Launch {
+                    camera: None,
+                    paired: paired.clone(),
+                    resume: true,
+                }),
+                &service,
+            );
+            assert!(
+                matches!(&c.grant(a.unwrap().attempt,true)[1],Device::Receive(r) if r.paired == paired.is_some() && r.camera.is_none())
+            );
+            service.observe(crate::Event::Listen);
+            c.update(Connect::Refresh, &service);
+            service.observe(crate::Event::Registered("X70".into()));
+            // A fast camera can start importing before the UI refresh.
+            service.observe(crate::Event::Connecting("X70".into()));
+            let (tasks, a) = c.update(Connect::Refresh, &service);
+            assert!(matches!(&tasks[..],[Device::Remember(name)] if name=="X70"));
+            assert!(a.is_none());
+            assert!(c.update(Connect::Refresh, &service).0.is_empty());
+            assert_eq!(c.stock.as_deref(), Some("X70"));
+            assert_eq!(c.paired, paired);
+            assert!(c.run == Run::Running);
+        }
     }
 }
