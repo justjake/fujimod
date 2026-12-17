@@ -5,7 +5,7 @@ use crate::{camera_remote, transfer::RemoteRequest};
 use std::future::pending;
 use wifi::{
     client::{Access, Purpose},
-    gallery::{self, BatchItem, BatchLimits, BatchSelection, TransferSize},
+    gallery::{self, BatchItem, BatchLimits, BatchSelection},
 };
 
 const MAX_OBJECTS: usize = 1_000_000;
@@ -24,21 +24,8 @@ impl Source<'_> {
         session: &mut Connection<S>,
         handle: u32,
     ) -> Result<(Photo, Option<Vec<u8>>)> {
-        let profile = self.gallery.profile;
-        let info =
-            gallery::prepare_download(session, profile, handle, TransferSize::Original).await?;
-        let code = if profile == gallery::Profile::XApp {
-            gallery::GET_PREVIEW_THUMB
-        } else {
-            fujimod_ptp::GET_THUMB
-        };
-        let thumb = session.download_bounded(code, &[handle], MAX_PREVIEW).await;
-        gallery::finish_download(session, profile).await?;
-        let preview = match thumb {
-            Ok(data) => Some(data.data),
-            Err(fujimod_ptp::Error::Response { .. }) => None,
-            Err(err) => return Err(err.into()),
-        };
+        let (info, preview) =
+            gallery::original_preview(session, self.gallery.profile, handle, MAX_PREVIEW).await?;
         let photo = Photo::from(&info);
         self.originals.insert(handle, info);
         Ok((photo, preview))
