@@ -68,10 +68,12 @@ to Evergreen and reset the scenario to replay the initial offer.
 | X100VI        | Bluetooth and Wi-Fi on the camera hotspot | Off               |
 | X-T5          | Offline, with cached thumbnails           | Off               |
 
-Review groups a dozen photographs by date per camera. Tap a photo to rate,
-flag, reject or protect it. **Select** keeps a selection across filters.
-**Select All** adds the visible photos. The import count excludes previously
-saved photos. Try an import on X100T while the X70 transfer is active.
+Review groups a dozen photographs by date per camera. Tap a photo to rate
+or protect it. Tap **Select** to open the bottom bar. **Select All** adds
+every photo matching the current filter and keeps earlier selections.
+**Import** skips saved photos. **Trash** asks for confirmation and removes
+only unprotected samples from this camera. Reset Design Studio to restore them.
+Try an import on X100T while the X70 transfer is active.
 The [Studio album](core/src/preview.rs) advances in memory. No files are
 transferred or saved to a system photo library in these scenarios.
 
@@ -349,7 +351,7 @@ below describe the intended scope of the new tabs.
 | -------- | ----------------------------------------------------------------------------------------------------- |
 | Camera   | Pair and switch cameras, inspect connections and battery, set transfer and location behavior          |
 | Record   | Open live view directly, change drive mode, adjust exposure and shoot                                 |
-| Review   | Browse one camera, rate, flag, protect, select and import photos, inspect metadata and import history |
+| Review   | Browse one camera, rate, protect, select, import and delete photos, inspect metadata and import history |
 | Settings | Manage camera settings, C1–C7, the unified Library, custom films, Packs, sync, backup and restore     |
 
 ### 1. Establish the architecture

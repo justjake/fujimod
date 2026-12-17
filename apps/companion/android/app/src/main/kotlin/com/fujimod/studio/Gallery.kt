@@ -20,6 +20,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -122,22 +124,39 @@ internal fun Gallery(camera: CameraPreview, send: (PhotoInput) -> Unit) {
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                if (camera.transfer != null) Incoming(camera, send)
-                else {
-                    if (camera.selecting) {
-                        TextButton({ send(PhotoInput.SelectVisible) }) { Text("Select All") }
-                        Spacer(Modifier.weight(1f))
-                        Button({ send(PhotoInput.Download) }, enabled = camera.canImport) { Text(camera.importTitle) }
-                    } else {
-                        Spacer(Modifier.weight(1f))
-                        FilledTonalButton({ send(PhotoInput.Download) }, enabled = camera.canImport) {
-                            Text(camera.importTitle)
-                        }
-                        Spacer(Modifier.weight(1f))
+            if (camera.transfer != null) {
+                Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) { Incoming(camera, send) }
+            }
+            if (camera.selecting) {
+                var confirmingTrash by remember(camera.name) { mutableStateOf(false) }
+                val confirmation = camera.trashConfirmation
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton({ send(PhotoInput.SelectVisible) }, enabled = camera.days.isNotEmpty()) {
+                        Text("Select All")
+                    }
+                    Button({ send(PhotoInput.Download) }, enabled = camera.canImport) { Text(camera.importTitle) }
+                    IconButton({ confirmingTrash = true }, enabled = confirmation != null) {
+                        Icon(Icons.Default.Delete, "Trash")
                     }
                 }
+                if (confirmingTrash && confirmation != null) {
+                    AlertDialog(
+                        onDismissRequest = { confirmingTrash = false },
+                        title = { Text(confirmation) },
+                        confirmButton = {
+                            TextButton({
+                                confirmingTrash = false
+                                send(PhotoInput.Trash)
+                            }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                        },
+                        dismissButton = { TextButton({ confirmingTrash = false }) { Text("Cancel") } }
+                    )
+                }
+            } else if (camera.transfer == null) {
+                FilledTonalButton({ send(PhotoInput.Download) },
+                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 6.dp),
+                    enabled = camera.canImport) { Text(camera.importTitle) }
             }
         }
     }
@@ -155,8 +174,6 @@ private fun FrameTile(shot: Shot, selecting: Boolean, tap: () -> Unit) {
                     .padding(horizontal = 7.dp, vertical = 3.dp), style = MaterialTheme.typography.labelSmall)
                 Spacer(Modifier.weight(1f))
                 if (shot.protected) Icon(Icons.Default.Lock, "Protected", Modifier.size(17.dp))
-                if (shot.flagged) Text("⚑")
-                if (shot.rejected) Icon(Icons.Default.Close, "Rejected", Modifier.size(18.dp))
                 if (selecting) {
                     if (shot.selected) Icon(Icons.Default.CheckCircle, "Selected", tint = MaterialTheme.colorScheme.primary)
                     else Text("◯")
@@ -184,11 +201,7 @@ internal fun InspectShot(shot: Shot, send: (PhotoInput) -> Unit) {
                     tint = if (n <= shot.rating.toInt()) ratingColor else Color.Gray)
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            FilterChip(shot.flagged, { send(PhotoInput.Flag) }, label = { Text("Flag") })
-            FilterChip(shot.rejected, { send(PhotoInput.Reject) }, label = { Text("Reject") })
-            FilterChip(shot.protected, { send(PhotoInput.Protect) },
-                label = { Text(if (shot.protected) "Unprotect" else "Protect") })
-        }
+        FilterChip(shot.protected, { send(PhotoInput.Protect) },
+            label = { Text(if (shot.protected) "Unprotect" else "Protect") })
     }
 }
