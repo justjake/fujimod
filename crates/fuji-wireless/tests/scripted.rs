@@ -351,12 +351,18 @@ use fujimod_fuji_wireless::{
 };
 
 struct Store {
+    samples: Vec<u32>,
     saved: SavedList,
     bytes: Vec<u8>,
     fail: bool,
 }
 
 impl Destination for Store {
+    fn receiving(&mut self, p: fujimod_fuji_wireless::import::Progress) {
+        assert_eq!(p.saved, 0);
+        assert!(p.bytes < p.size);
+        self.samples.push(p.bytes);
+    }
     fn saved(&self, camera: &str, photo: &Photo) -> bool {
         self.saved.contains(camera, photo)
     }
@@ -407,6 +413,7 @@ fn resume_behind_a_saved_photo_and_record_only_after_publication() {
         saved.record("X100T", newer.clone());
         saved.record("X70", older.clone());
         let mut store = Store {
+            samples: Vec::new(),
             saved: serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap(),
             bytes: vec![1, 2],
             fail,
@@ -455,6 +462,64 @@ fn resume_behind_a_saved_photo_and_record_only_after_publication() {
     }
 }
 #[test]
+fn partial_reads_advance_only_the_display_until_the_response_is_validated() {
+    let photo = Photo {
+        filename: "DSCF0001.JPG".into(),
+        capture_date: "20261212T101500".into(),
+        size: 256 * 1024,
+    };
+    let remainder = vec![5; photo.size as usize - 2];
+    for response in [0x2001, 0x2002] {
+        let replies = [
+            acknowledgement("X70"),
+            ok(1),
+            container(2, 0x101b, 2, &remainder),
+            container(3, response, 2, &[]),
+        ]
+        .concat();
+        let sent = Arc::default();
+        let camera = Camera {
+            replies: Cursor::new(replies),
+            sent: Arc::clone(&sent),
+        };
+        let mut store = Store {
+            saved: Default::default(),
+            samples: vec![],
+            bytes: vec![1, 2],
+            fail: false,
+        };
+        let mut progress = fujimod_fuji_wireless::import::Progress {
+            total: 1,
+            ..Default::default()
+        };
+        let result = block_on(async {
+            let (mut session, _) = connect(camera, &client()).await.unwrap();
+            fujimod_fuji_wireless::import::receive_original(
+                &mut session,
+                1,
+                "X70",
+                &photo,
+                &mut store,
+                &mut progress,
+                &mut |_| true,
+            )
+            .await
+        });
+        assert!(store.samples.len() > 1);
+        assert!(store.samples[0] > 2);
+        assert!(store.samples.windows(2).all(|w| w[0] < w[1]));
+        let success = response == 0x2001;
+        assert_eq!(result.is_ok(), success);
+        assert_eq!(store.saved.contains("X70", &photo), success);
+        assert_eq!(progress.saved, u32::from(success));
+        assert_eq!(
+            store.bytes.len(),
+            if success { photo.size as usize } else { 2 }
+        );
+    }
+}
+
+#[test]
 fn cancellation_between_transactions_reports_interruption() {
     let sent = Arc::default();
     let stream = Camera {
@@ -462,6 +527,7 @@ fn cancellation_between_transactions_reports_interruption() {
         sent: Arc::clone(&sent),
     };
     let mut store = Store {
+        samples: Vec::new(),
         saved: Default::default(),
         bytes: vec![],
         fail: false,
