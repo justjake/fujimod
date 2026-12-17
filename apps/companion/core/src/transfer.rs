@@ -207,12 +207,7 @@ impl Shell<'_> {
 impl Transfers {
     pub fn record(&self, f: crate::connection::Fix) {
         let mut track = self.track.lock().unwrap();
-        if (0.0..=5000.0).contains(&f.accuracy)
-            && (-90.0..=90.0).contains(&f.latitude)
-            && (-180.0..=180.0).contains(&f.longitude)
-            && f.time.is_finite()
-            && track.back().is_none_or(|last| f.time - last.time >= 5.)
-        {
+        if f.usable() && track.back().is_none_or(|last| f.time - last.time >= 5.) {
             if track.len() == 18000 {
                 track.pop_front();
             }

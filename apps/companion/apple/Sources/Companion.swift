@@ -211,11 +211,7 @@ private struct CameraHome: View {
         }.disabled(!item.enabled)
       }
     }
-    Section {
-      Toggle(
-        "Geotag on Import",
-        isOn: Binding(get: { v.tracking }, set: { _ in session.connect(.geotag) }))
-    }
+    GeolocationSection(geo: v.geo, send: session.connect)
     Section {
       Toggle("Remote Diagnostics", isOn: $remote)
         .disabled(!Diagnostics.configured)

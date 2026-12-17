@@ -164,11 +164,7 @@ private struct CameraHome: View {
         }.disabled(!item.enabled)
       }
     }
-    Section {
-      Toggle(
-        "Geotag on Import",
-        isOn: Binding(get: { v.tracking }, set: { _ in session.connect(.geotag) }))
-    }
+    GeolocationSection(geo: v.geo, send: session.connect)
     if !v.recovery.isEmpty {
       Section("Interrupted Imports") {
         Button("Check Photos") { session.connect(.check) }

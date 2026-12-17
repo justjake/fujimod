@@ -12,6 +12,7 @@ pub struct Launch {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, Facet)]
 pub struct Fix {
+    /// Seconds since 2001-01-01 00:00:00 UTC.
     pub time: f64,
     pub latitude: f64,
     pub longitude: f64,
@@ -36,7 +37,9 @@ pub enum Connect {
     Ended,
     Failure(String),
     LocationPermission(bool),
-    Geotag,
+    Geotag(crate::geolocation::GeoMode),
+    GeoPower(crate::geolocation::GeoPower),
+    SendLocation,
     Sample(Fix),
     Browse(GalleryAction),
     Retry(String),
@@ -69,7 +72,7 @@ pub enum Device {
     Forget,
     Clear,
     RequestLocation,
-    Track(bool),
+    Track(Option<crate::geolocation::Sampling>),
     BeginTransfer(u64),
     EndTransfer(u64),
     Gallery(GalleryAction),
@@ -160,7 +163,7 @@ pub struct ConnectionScreen {
     registration: Option<crate::registration::Registration>,
     pub(crate) status: String,
     pub(crate) issue: Option<String>,
-    pub(crate) tracking: bool,
+    pub(crate) geo: crate::geolocation::GeoScreen,
     pub(crate) reviewing: bool,
     pub review_title: String,
     pub review_detail: Option<String>,
@@ -187,8 +190,7 @@ pub struct Connection {
     pairing: bool,
     restart_after_pairing: bool,
     code: bool,
-    location: bool,
-    tracking: bool,
+    pub(crate) geo: crate::geolocation::Geolocation,
     issue: Option<String>,
     status: View,
     launched: bool,
@@ -293,6 +295,9 @@ impl Connection {
                 }
             }
             InspectCamera(id) if self.paired.as_ref() == Some(&id) || self.stock.contains(&id) => {
+                if self.camera().as_ref() != Some(&id) && self.geo.busy() {
+                    tasks.push(self.geo.select(crate::geolocation::GeoMode::Off, service));
+                }
                 self.inspected = Some(id);
             }
             RestoreCameras(names) if !self.launched => {
@@ -487,26 +492,11 @@ impl Connection {
                 self.run = Run::Stopping;
                 tasks.push(Device::Stop);
             }
-            Geotag => {
-                self.location = !self.location;
-                if self.location {
-                    tasks.push(Device::RequestLocation)
-                } else {
-                    self.tracking = false;
-                    service.track.lock().unwrap().clear();
-                    tasks.push(Device::Track(false))
-                }
-            }
-            LocationPermission(granted) if self.location => {
-                self.location = granted;
-                self.tracking = granted;
-                if !granted {
-                    self.issue = Some("Location access denied".into());
-                    service.track.lock().unwrap().clear()
-                }
-                tasks.push(Device::Track(granted))
-            }
-            Sample(f) if self.tracking => service.record(f),
+            Geotag(mode) => tasks.push(self.geo.select(mode, service)),
+            GeoPower(power) => tasks.push(self.geo.power(power)),
+            SendLocation => tasks.extend(self.geo.send()),
+            LocationPermission(granted) => tasks.extend(self.geo.permission(granted, service)),
+            Sample(f) => tasks.extend(self.geo.sample(f, service)),
             Browse(a) if self.run == Run::Running => tasks.push(Device::Gallery(a)),
             Check => tasks.push(Device::Check),
             Retry(token)
@@ -745,7 +735,7 @@ impl Connection {
                         .then(|| service.listener_issue.lock().unwrap().clone())
                         .flatten()
                 }),
-            tracking: self.location,
+            geo: self.geo.view(),
             progress: if active && visible { s.fraction } else { 0. },
             reviewing: g.is_some(),
             review_title,

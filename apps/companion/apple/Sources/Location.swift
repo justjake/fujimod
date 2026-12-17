@@ -2,6 +2,7 @@ import Combine
 import CompanionTypes
 import CoreLocation
 import Foundation
+import SwiftUI
 
 extension Fix {
   init(_ point: CLLocation) {
@@ -24,8 +25,6 @@ final class LocationAdapter: NSObject, CLLocationManagerDelegate {
   override init() {
     super.init()
     manager.delegate = self
-    manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
-    manager.distanceFilter = kCLDistanceFilterNone
     #if os(iOS)
       manager.pausesLocationUpdatesAutomatically = false
     #endif
@@ -41,12 +40,18 @@ final class LocationAdapter: NSObject, CLLocationManagerDelegate {
       locationManagerDidChangeAuthorization(manager)
     }
   }
-  func track(_ enabled: Bool) {
+  func track(_ request: Sampling?) {
     #if os(iOS)
-      manager.allowsBackgroundLocationUpdates = enabled
-      manager.showsBackgroundLocationIndicator = enabled
+      manager.allowsBackgroundLocationUpdates = request?.background == true
+      manager.showsBackgroundLocationIndicator = request?.background == true
     #endif
-    if enabled { manager.startUpdatingLocation() } else { manager.stopUpdatingLocation() }
+    guard let request else {
+      manager.stopUpdatingLocation()
+      return
+    }
+    manager.desiredAccuracy = Double(request.accuracyM)
+    manager.distanceFilter = request.distanceM == 0 ? kCLDistanceFilterNone : Double(request.distanceM)
+    manager.startUpdatingLocation()
   }
   func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
     #if os(iOS)
@@ -67,5 +72,38 @@ final class LocationAdapter: NSObject, CLLocationManagerDelegate {
     Diagnostics.shared.record("locationError", ["code": (error as NSError).code])
     #endif
     send?(.failure(error.localizedDescription))
+  }
+}
+
+struct GeolocationSection: View {
+  let geo: GeoScreen
+  let send: (Connect) -> Void
+
+  private func choices(_ title: String, _ options: [GeoChoice]) -> some View {
+    Picker(
+      title,
+      selection: Binding(
+        get: { options.first(where: { $0.selected })?.title ?? "" },
+        set: { name in
+          if let option = options.first(where: { $0.title == name }) { send(option.event) }
+        })
+    ) {
+      ForEach(options, id: \.title) { option in Text(option.title).tag(option.title) }
+    }.pickerStyle(.menu)
+  }
+
+  var body: some View {
+    Section {
+      choices("Geolocation", geo.modes)
+      if !geo.power.isEmpty { choices("Location Accuracy", geo.power) }
+      if geo.canPush {
+        Button("Send Location to X70") { send(.sendLocation) }.disabled(geo.busy)
+      }
+      if let status = geo.status { Text(status).foregroundStyle(.secondary) }
+    } footer: {
+      if geo.recording {
+        Text("FujiMod records your location in the background, even when the screen is locked.")
+      }
+    }
   }
 }

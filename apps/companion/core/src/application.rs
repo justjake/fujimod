@@ -349,6 +349,9 @@ impl App for Companion {
                 for body in &mut m.cameras {
                     body.album.advance();
                 }
+                if let Some(task) = m.connection.geo.tick() {
+                    return render::render().and(Command::notify_shell(task).build());
+                }
             }
 
             Event::SelectCamera(id) => {
@@ -511,7 +514,7 @@ impl App for Companion {
             pc_event: m.pc_event.clone(),
             metrics: Default::default(),
             preview: body.map(|c| c.album.view(&c.name)),
-            ticking: m.cameras.iter().any(|c| c.album.running()),
+            ticking: m.connection.geo.busy() || m.cameras.iter().any(|c| c.album.running()),
             destinations: [
                 (Tab::Camera, "Camera", "camera"),
                 (Tab::Record, "Record", "record.circle"),
