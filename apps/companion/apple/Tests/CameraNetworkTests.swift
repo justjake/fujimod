@@ -55,6 +55,13 @@ import XCTest
     }
   }
 
+  func testStockX70ClockDerivedLeases() {
+    for octet in 0...255 {
+      let phone = PhoneWiFi(address: "192.168.\(octet).2", connected: true, netmask: 0xffff0000)
+      XCTAssertTrue(phone.cameraCandidate)
+    }
+  }
+
   func testAutomaticDiscoveryRetriesQuietlyUntilVerified() async {
     let now = ContinuousClock.now
     var attempts: [UInt32] = []
@@ -62,7 +69,7 @@ import XCTest
       attempts.append(local)
       return attempts.count == 1 ? (false, "Timed out") : (true, "FUJIFILM-X70")
     }
-    let wifi = PhoneWiFi(address: "192.168.0.3", connected: true)
+    let wifi = PhoneWiFi(address: "192.168.115.2", connected: true, netmask: 0xffff0000)
     network.update(wifi)
     await network.discover(available: false, now: now)
     XCTAssertTrue(attempts.isEmpty)
@@ -71,7 +78,7 @@ import XCTest
     XCTAssertFalse(network.verified)
     network.update(wifi)
     await network.discover(available: true, now: now + .seconds(59))
-    XCTAssertEqual(attempts, [0xc0a80003])
+    XCTAssertEqual(attempts, [0xc0a87302])
     await network.discover(available: true, now: now + .seconds(60))
     XCTAssertEqual(network.detected, "FUJIFILM-X70")
     XCTAssertNotNil(network.detectedAt)
@@ -97,13 +104,13 @@ import XCTest
     for wifi in [PhoneWiFi(), PhoneWiFi(address: "192.168.0.2", connected: false),
                  PhoneWiFi(address: "192.168.0.2", connected: true, hosting: true),
                  PhoneWiFi(address: "192.168.0.1", connected: true),
-                 PhoneWiFi(address: "192.168.1.2", connected: true)] {
+                 PhoneWiFi(address: "192.168.115.2", connected: true, netmask: 0xffffff00)] {
       network.update(wifi)
       await network.discover(available: true)
     }
     XCTAssertEqual(attempts, 0)
     changeRoute = { [weak network] in network?.update(PhoneWiFi()) }
-    network.update(PhoneWiFi(address: "192.168.0.2", connected: true))
+    network.update(PhoneWiFi(address: "192.168.0.2", connected: true, netmask: 0xffffff00))
     await network.discover(available: true)
     XCTAssertEqual(attempts, 1)
     XCTAssertFalse(network.verified)

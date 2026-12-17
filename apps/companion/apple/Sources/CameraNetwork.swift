@@ -34,6 +34,17 @@ struct PhoneWiFi: Equatable {
   var address: String?
   var connected = false
   var hosting = false
+  var netmask: UInt32?
+
+  var cameraCandidate: Bool {
+    guard connected, !hosting, let address, let ip = IPv4Address(address) else { return false }
+    let bytes = ip.rawValue
+    guard bytes.prefix(2).elementsEqual([192, 168]) else { return false }
+    // Stock X70 chooses the third octet from its millisecond clock.
+    // Only consider that lease when 192.168.0.1 is on this Wi-Fi subnet.
+    if netmask == 0xffff0000 && bytes[3] == 2 { return true }
+    return bytes[2] == 0 && (2...254).contains(bytes[3]) && netmask == 0xffffff00
+  }
 
   func label(verified: Bool) -> String {
     if hosting { return "Personal Hotspot" }
@@ -58,12 +69,14 @@ struct PhoneWiFi: Equatable {
       let ip = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
       let text = withUnsafeBytes(of: ip) { $0.map(String.init).joined(separator: ".") }
       // The usual iPhone tethering gateway and /28 prefix are a hint, not an SSID.
-      if text == "172.20.10.1", let mask = interface.ifa_netmask,
-         mask.withMemoryRebound(to: sockaddr_in.self, capacity: 1, { $0.pointee.sin_addr.s_addr.bigEndian }) == 0xfffffff0 {
+      let mask = interface.ifa_netmask?.withMemoryRebound(to: sockaddr_in.self, capacity: 1) {
+        $0.pointee.sin_addr.s_addr.bigEndian
+      }
+      if text == "172.20.10.1", mask == 0xfffffff0 {
         return Self(address: text, connected: true, hosting: true)
       }
       if wifi.contains(String(cString: interface.ifa_name)) {
-        state = Self(address: text, connected: true)
+        state = Self(address: text, connected: true, netmask: mask)
       }
     }
     return state
@@ -137,15 +150,16 @@ struct PhoneWiFi: Equatable {
   func discover(available: Bool, now: ContinuousClock.Instant = .now) async {
     guard available, !checking, !verified, !forgotten, !Task.isCancelled,
           retryAfter.map({ now >= $0 }) ?? true,
-          let address = wifi?.address, let ip = IPv4Address(address),
-          ip.rawValue.prefix(3).elementsEqual([192, 168, 0]),
-          (2...254).contains(ip.rawValue[3]) else { return }
+          wifi?.cameraCandidate == true else { return }
     _ = await check(automatic: true, now: now)
   }
 
   func check(automatic: Bool = false, now: ContinuousClock.Instant = .now) async -> String? {
     guard !checking else { return nil }
-    if !automatic { reset(); forgotten = false }
+    if !automatic {
+      reset()
+      forgotten = false
+    }
     guard let wifi, wifi.connected, !wifi.hosting, let address = wifi.address,
           let ip = IPv4Address(address) else {
       if !automatic { issue = "No camera Wi-Fi connection." }
@@ -176,7 +190,6 @@ struct PhoneWiFi: Equatable {
       let bytes = UnsafeBufferPointer(start: reply.data, count: reply.length)
       return (success, String(decoding: bytes, as: UTF8.self))
     }.value
-
   }
 }
 
