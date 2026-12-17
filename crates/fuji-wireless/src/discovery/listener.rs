@@ -150,12 +150,74 @@ impl Listener {
             &self.name,
             self.notify_port,
             deadline,
+            #[cfg(any(unix, windows))]
+            false,
             &mut canceled,
         )?;
+        let (request, callback_peer) = self.callback(
+            offer.camera,
+            deadline,
+            |peer, request| approve(&offer, peer, Some(request)),
+            canceled,
+        )?;
+        Ok(Camera {
+            offer,
+            request,
+            discovery_peer,
+            callback_peer,
+        })
+    }
+
+    /// Contact one known camera while it is looking for a PC. This does not
+    /// require receiving its UDP broadcast. Only failed TCP connects are
+    /// retried, never a NOTIFY or an accepted request. The caller selects the
+    /// address and must approve the camera identity before the reply is sent.
+    #[cfg(any(unix, windows))]
+    pub fn contact(
+        &mut self,
+        camera: Ipv4Addr,
+        timeout: Duration,
+        approve: impl FnMut(SocketAddr, &Request) -> bool,
+        mut canceled: impl FnMut() -> bool,
+    ) -> io::Result<Request> {
+        if camera.is_unspecified() || camera.is_multicast() || camera.is_broadcast() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected a camera unicast address",
+            ));
+        }
+        let deadline = Instant::now()
+            .checked_add(timeout)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "timeout overflow"))?;
+        check(deadline, &mut canceled)?;
+        let target = Discover {
+            camera,
+            purpose: self.purpose,
+            importer: None,
+        };
+        notify_camera(
+            &target,
+            &self.name,
+            self.notify_port,
+            deadline,
+            true,
+            &mut canceled,
+        )?;
+        self.callback(camera, deadline, approve, canceled)
+            .map(|(request, _)| request)
+    }
+
+    fn callback(
+        &self,
+        camera: Ipv4Addr,
+        deadline: Instant,
+        mut approve: impl FnMut(SocketAddr, &Request) -> bool,
+        mut canceled: impl FnMut() -> bool,
+    ) -> io::Result<(Request, SocketAddr)> {
         loop {
             check(deadline, &mut canceled)?;
             match self.listener.accept() {
-                Ok((mut stream, peer)) if peer.ip() == offer.camera => {
+                Ok((mut stream, peer)) if peer.ip() == camera => {
                     stream.set_nonblocking(true)?;
                     let request_bytes =
                         match message(&mut stream, Some(self.purpose), deadline, &mut canceled) {
@@ -178,7 +240,7 @@ impl Listener {
                     if request.purpose != self.purpose {
                         continue;
                     }
-                    if !approve(&offer, peer, Some(&request)) {
+                    if !approve(peer, &request) {
                         return Err(io::Error::new(
                             io::ErrorKind::PermissionDenied,
                             "camera callback not approved",
@@ -186,12 +248,7 @@ impl Listener {
                     }
                     check(deadline, &mut canceled)?;
                     send(&mut stream, request.answer(), deadline, &mut canceled)?;
-                    return Ok(Camera {
-                        offer,
-                        request,
-                        discovery_peer,
-                        callback_peer: peer,
-                    });
+                    return Ok((request, peer));
                 }
                 Ok(_) => (),
                 Err(e) if transient(&e) => pause(deadline, &mut canceled)?,
@@ -310,6 +367,7 @@ fn notify_camera(
     name: &str,
     port: u16,
     deadline: Instant,
+    retry_connect: bool,
     canceled: &mut impl FnMut() -> bool,
 ) -> io::Result<()> {
     use futures_lite::{
@@ -324,7 +382,33 @@ fn notify_camera(
             }
         },
         async {
-            let mut stream = async_net::TcpStream::connect((offer.camera, port)).await?;
+            let mut stream = loop {
+                let connect = async_net::TcpStream::connect((offer.camera, port));
+                if !retry_connect {
+                    break connect.await?;
+                }
+                let attempt = future::or(connect, async {
+                    futures_timer::Delay::new(Duration::from_secs(2)).await;
+                    Err(io::ErrorKind::TimedOut.into())
+                })
+                .await;
+                match attempt {
+                    Ok(stream) => break stream,
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::TimedOut
+                                | io::ErrorKind::ConnectionRefused
+                                | io::ErrorKind::HostUnreachable
+                                | io::ErrorKind::NetworkUnreachable
+                                | io::ErrorKind::AddrNotAvailable
+                        ) =>
+                    {
+                        futures_timer::Delay::new(Duration::from_secs(1)).await;
+                    }
+                    Err(e) => return Err(e),
+                }
+            };
             stream.write_all(&offer.notify(name)).await?;
             let mut bytes = Vec::new();
             let mut part = [0; 512];

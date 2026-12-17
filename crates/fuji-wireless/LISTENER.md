@@ -56,3 +56,13 @@ ignores that offer without contacting the peer. After parsing the callback,
 `approve(&Discover, peer, Some(&Request))` runs before its answer; denial returns
 PermissionDenied and closes without accepting registration/import. Both hooks
 must return promptly. Existing wait methods intentionally accept both stages.
+
+## Known camera address
+
+On native systems, call `Listener::contact` with a single camera IPv4 address,
+an overall timeout, a callback approval function and a cancellation function.
+This works without receiving UDP discovery. Start the matching registration
+or playback operation on the camera. Only the initial TCP connection is
+retried while the camera joins. After NOTIFY, the normal callback address,
+purpose and approval checks apply. Match the registered camera name on import.
+The address and name alone do not authenticate the camera.

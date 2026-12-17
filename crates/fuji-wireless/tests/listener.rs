@@ -421,3 +421,48 @@ fn explicit_udp_conflict_does_not_choose_a_different_port() {
     let result = Listener::bind_at(Purpose::Register, "FUJIMOD", address, 51540);
     assert_eq!(result.err().unwrap().kind(), io::ErrorKind::AddrInUse);
 }
+
+#[test]
+fn known_address_registers_and_imports_without_udp() {
+    for purpose in [Purpose::Register, Purpose::Import] {
+        let responder = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut listener = bind(purpose, responder.local_addr().unwrap().port());
+        let dest = listener.local_addr().unwrap();
+        let worker = std::thread::spawn(move || {
+            notify(responder);
+            let mut callback = TcpStream::connect(dest).unwrap();
+            callback.set_read_timeout(Some(LIMIT)).unwrap();
+            callback.write_all(request(purpose).as_bytes()).unwrap();
+            let mut reply = String::new();
+            callback.read_to_string(&mut reply).unwrap();
+            assert!(reply.starts_with("HTTP/1.1 200 OK\r\n"));
+        });
+        let result = listener
+            .contact(
+                Ipv4Addr::LOCALHOST,
+                LIMIT,
+                |peer, req| peer.ip().is_loopback() && req.camera_name.is_some(),
+                || false,
+            )
+            .unwrap();
+        assert_eq!(result.purpose, purpose);
+        worker.join().unwrap();
+    }
+}
+
+#[test]
+fn known_address_obeys_cancellation_and_rejects_broadcast() {
+    let mut listener = bind(Purpose::Import, 51540);
+    for (ip, kind) in [
+        (Ipv4Addr::LOCALHOST, io::ErrorKind::Interrupted),
+        (Ipv4Addr::BROADCAST, io::ErrorKind::InvalidInput),
+    ] {
+        assert_eq!(
+            listener
+                .contact(ip, LIMIT, |_, _| true, || true)
+                .unwrap_err()
+                .kind(),
+            kind
+        );
+    }
+}
