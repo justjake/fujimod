@@ -60,8 +60,6 @@ import XCTest
     edit.tap()
     let field = app.alerts.textFields.firstMatch
     XCTAssertTrue(field.waitForExistence(timeout: 4))
-    let intro = app.buttons["Continue"]
-    if intro.exists { intro.tap() }
     capture("Rename")
     field.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
     field.typeText(XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue
