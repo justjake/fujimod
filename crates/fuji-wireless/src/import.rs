@@ -37,6 +37,9 @@ impl SavedList {
 pub trait Destination {
     fn saved(&self, camera: &str, photo: &Photo) -> bool;
     async fn resume(&mut self, camera: &str, photo: &Photo) -> Result<u32>;
+    /// In-flight PC AUTO SAVE payload bytes. This is display-only. Only a
+    /// validated transaction reaches write(), and only complete() saves a photo.
+    fn receiving(&mut self, _progress: Progress) {}
     async fn write(&mut self, offset: u32, bytes: &[u8]) -> Result<()>;
     async fn complete(&mut self, camera: &str, photo: &Photo) -> Result<()>;
 }
@@ -63,6 +66,96 @@ pub(crate) async fn save_original<T: Transport>(
     status: &mut Progress,
     notify: &mut impl FnMut(Progress) -> bool,
 ) -> Result<()> {
+    save_parts(camera, photo, destination, status, notify, async |p, _| {
+        let (handle, offset) = match source {
+            OriginalSource::Exact(handle) => (handle, p.bytes),
+            OriginalSource::XApp(handle) => (handle, p.bytes / 512 * 512),
+        };
+        let data = download_part(session, handle, offset).await?;
+        Ok((data, (p.bytes - offset) as usize))
+    })
+    .await
+}
+
+/// Receive a primed PC AUTO SAVE original. Keep the full request size and
+/// report progress inside the data phase, including for selected imports.
+pub async fn receive_original<S: AsyncRead + AsyncWrite + Unpin>(
+    session: &mut Connection<S>,
+    handle: u32,
+    camera: &str,
+    photo: &Photo,
+    destination: &mut impl Destination,
+    status: &mut Progress,
+    notify: &mut impl FnMut(Progress) -> bool,
+) -> Result<()> {
+    save_parts(
+        camera,
+        photo,
+        destination,
+        status,
+        notify,
+        async |p, dest| {
+            let mut part = Part {
+                data: Vec::new(),
+                start: p,
+                destination: dest,
+            };
+            let params = session
+                .download_to(
+                    fujimod_ptp::GET_PARTIAL_OBJECT,
+                    &[handle, p.bytes, crate::PART],
+                    &mut part,
+                )
+                .await?;
+            if params
+                .first()
+                .is_some_and(|&n| n as usize != part.data.len())
+            {
+                return Err(Error::Protocol("partial object length mismatch".into()));
+            }
+            Ok((part.data, 0))
+        },
+    )
+    .await
+}
+
+struct Part<'a, D> {
+    data: Vec<u8>,
+    start: Progress,
+    destination: &'a mut D,
+}
+
+impl<D: Destination> fujimod_ptp::ChunkSink for Part<'_, D> {
+    fn begin(&mut self, header: fujimod_ptp::Container<usize>) -> fujimod_ptp::Result<()> {
+        let limit = crate::PART.min(self.start.size - self.start.bytes);
+        if header.payload > limit as usize {
+            return Err(fujimod_ptp::Error::Protocol(
+                "oversized original part".into(),
+            ));
+        }
+        self.data.reserve_exact(header.payload);
+        Ok(())
+    }
+    fn write(&mut self, bytes: &[u8]) -> fujimod_ptp::Result<()> {
+        self.data.extend_from_slice(bytes);
+        let mut sample = self.start;
+        sample.bytes += self.data.len() as u32;
+        // The final byte count is reserved for the durable save notification.
+        if sample.bytes < sample.size {
+            self.destination.receiving(sample);
+        }
+        Ok(())
+    }
+}
+
+async fn save_parts<D: Destination>(
+    camera: &str,
+    photo: &Photo,
+    destination: &mut D,
+    status: &mut Progress,
+    notify: &mut impl FnMut(Progress) -> bool,
+    mut read: impl AsyncFnMut(Progress, &mut D) -> Result<(Vec<u8>, usize)>,
+) -> Result<()> {
     status.size = photo.size;
     status.bytes = destination.resume(camera, photo).await?;
     if status.bytes > status.size {
@@ -74,12 +167,7 @@ pub(crate) async fn save_original<T: Transport>(
         if !notify(*status) {
             return Err(Error::Canceled);
         }
-        let (handle, offset) = match source {
-            OriginalSource::Exact(handle) => (handle, status.bytes),
-            OriginalSource::XApp(handle) => (handle, status.bytes / 512 * 512),
-        };
-        let overlap = (status.bytes - offset) as usize;
-        let data = download_part(session, handle, offset).await?;
+        let (data, overlap) = read(*status, destination).await?;
         // Reject empty/overlap-only answers immediately: an original with a
         // trusted size is incomplete, and retrying the same offset cannot be
         // allowed to spin. Validate the entire answer before writing its suffix.
@@ -119,16 +207,7 @@ async fn transfer<S: AsyncRead + AsyncWrite + Unpin>(
         if destination.saved(camera, &photo) {
             return Err(Error::Protocol("receipt changed after listing".into()));
         }
-        save_original(
-            session,
-            OriginalSource::Exact(handle),
-            camera,
-            &photo,
-            destination,
-            status,
-            notify,
-        )
-        .await?;
+        receive_original(session, handle, camera, &photo, destination, status, notify).await?;
         progress(session, status.saved, status.total).await?;
         if !notify(*status) && status.saved < status.total {
             return Err(Error::Canceled);

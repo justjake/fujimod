@@ -120,10 +120,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> crate::StreamingTransport for StreamTran
         let mut buffer = vec![0; 64 * 1024];
         while remaining > 0 {
             let n = remaining.min(buffer.len());
-            self.stream
-                .read_exact(&mut buffer[..n])
-                .await
-                .map_err(io_error)?;
+            // Deliver available bytes without waiting for a full scratch buffer.
+            let n = self.stream.read(&mut buffer[..n]).await.map_err(io_error)?;
+            if n == 0 {
+                return Err(Error::Transport("stream ended inside a container".into()));
+            }
             sink.write(&buffer[..n])?;
             remaining -= n;
         }
