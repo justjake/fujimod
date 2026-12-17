@@ -47,7 +47,6 @@ pub enum GalleryAction {
         loaded: u32,
     },
     Download,
-    Done,
     ImportAll {
         offer: u64,
     },
@@ -166,10 +165,6 @@ pub(super) fn update(view: &mut View, event: Event) {
                 Event::Add(item) => g.items.push(item),
                 Event::Scanning(n) => g.scanning = Some(n),
                 Event::Ready => g.loading = false,
-                Event::Input(Action::Done) => {
-                    g.selected.clear();
-                    g.done = true;
-                }
                 Event::Input(action) => match action {
                     Action::Toggle { handle } => {
                         if let Some(item) = g.items.iter().find(|i| i.handle == handle)
@@ -340,7 +335,7 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
                 return Ok(g.take_imports());
             };
             // Closing Camera Remote also turns off the access point. Preserve
-            // the grid, its previews and the approved session until Done.
+            // the grid, its previews and the approved session until Review closes.
             let selected = g.take_imports();
             source.completed += remote::download(session, source, inbox, shell, selected).await?;
             for item in &mut g.items {
@@ -411,13 +406,9 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
                     {
                         return Err(Error::Canceled);
                     }
-                    match actions.try_recv() {
-                        Ok(Action::ClearSelection) => {
-                            selected.clear();
-                            break;
-                        }
-                        Ok(Action::Done) => return Ok(BTreeMap::new()),
-                        _ => {}
+                    if let Ok(Action::ClearSelection) = actions.try_recv() {
+                        selected.clear();
+                        break;
                     }
                     if index % 8 == 7 {
                         dispatch(shell, Event::Scanning(index + 1));
