@@ -296,7 +296,7 @@ fn start_push(
         let mut state = active.lock().unwrap();
         let Some(sync) = state.as_mut().filter(|sync| sync.camera == camera) else {
             drop(state);
-            session.push(&mut stream, FIRST_PUSH, None)?;
+            session.send_control(&mut stream, FIRST_PUSH, None)?;
             return Ok(None);
         };
         sync.wake = owner.clone();
@@ -317,7 +317,7 @@ fn start_push(
                         .map(|sync| sync.current())
                 };
                 let Some(fix) = current else {
-                    let _ = session.push(&mut stream, record, None);
+                    let _ = session.send_control(&mut stream, record, None);
                     break;
                 };
                 let Some((time, fix)) = fix else { continue };
@@ -325,7 +325,10 @@ fn start_push(
                     continue;
                 }
                 let body = Body::Location(fix.as_str().to_owned().into());
-                if session.push(&mut stream, record, Some(body)).is_err() {
+                if session
+                    .send_control(&mut stream, record, Some(body))
+                    .is_err()
+                {
                     break;
                 }
                 last = Some(time);
@@ -794,18 +797,44 @@ mod tests {
                     .arg(folder.join("pair"))
                     .arg("location")
                     .arg(r"DCIM\100_FUJI\DSCF0001.JPG")
-                    .arg("-")
+                    .arg(if attempt == 0 { "-" } else { "two" })
                     .stdout(std::process::Stdio::piped())
                     .spawn()
                     .unwrap();
                 listener.accept(&shell).unwrap();
-                let result = probe.wait_with_output().unwrap();
                 if attempt == 0 {
+                    let result = probe.wait_with_output().unwrap();
                     assert_eq!(result.status.code(), Some(1));
                     assert!(result.stdout.is_empty());
                 } else {
-                    assert_eq!(result.status.code(), Some(3));
-                    assert!(result.stdout.starts_with(b"4530.000000,S 09015.000000,E "));
+                    use std::io::{BufRead, BufReader};
+                    let mut probe = probe;
+                    let mut fixes = BufReader::new(probe.stdout.take().unwrap()).lines();
+                    assert!(
+                        fixes
+                            .next()
+                            .unwrap()
+                            .unwrap()
+                            .starts_with("4530.000000,S 09015.000000,E ")
+                    );
+                    geo.sample(
+                        Fix {
+                            time: time::OffsetDateTime::now_utc().unix_timestamp() as f64
+                                - 978_307_200.,
+                            latitude: 46.,
+                            longitude: 90.25,
+                            accuracy: 100.,
+                        },
+                        shell.core,
+                    );
+                    assert!(
+                        fixes
+                            .next()
+                            .unwrap()
+                            .unwrap()
+                            .starts_with("4600.000000,N 09015.000000,E ")
+                    );
+                    assert_eq!(probe.wait().unwrap().code(), Some(3));
                 }
                 assert_eq!(sink.photos.len(), attempt);
                 let child = std::process::Command::new(std::env::var("PEER").unwrap())

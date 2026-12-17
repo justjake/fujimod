@@ -60,10 +60,19 @@ impl Session {
     }
 
     pub fn send(&self, stream: &mut impl Write, record: u32, body: Option<Body>) -> Result<()> {
-        self.write_frame(stream, record, body, tagged(record))
+        if tagged(record) {
+            self.send_control(stream, record, body)
+        } else {
+            self.write_frame(stream, record, body, false)
+        }
     }
 
-    pub fn push(&self, stream: &mut impl Write, record: u32, body: Option<Body>) -> Result<()> {
+    pub fn send_control(
+        &self,
+        stream: &mut impl Write,
+        record: u32,
+        body: Option<Body>,
+    ) -> Result<()> {
         self.write_frame(stream, record, body, true)
     }
 
