@@ -96,20 +96,13 @@ struct GeolocationSection: View {
     Section {
       choices("Geolocation", geo.modes)
       if !geo.power.isEmpty { choices("Location Accuracy", geo.power) }
-      if geo.canPush {
-        Button("Send Location to X70") { send(.sendLocation) }.disabled(geo.busy)
-      }
       if let status = geo.status { Text(status).foregroundStyle(.secondary) }
     } footer: {
       #if os(iOS)
-        if geo.recording {
-          Text("Recording your location helps FujiMod keep listening for photos in the background or when your screen is locked.")
+        if geo.tracking {
+          Text("Location updates help FujiMod listen for photos in the background or when your screen is locked.")
         } else {
-          Text("Choose Record for Import or Both to help FujiMod keep listening for photos in the background or when your screen is locked.")
-        }
-      #else
-        if geo.recording {
-          Text("FujiMod records your location in the background, even when the screen is locked.")
+          Text("Enable geolocation to help FujiMod listen for photos in the background or when your screen is locked.")
         }
       #endif
     }

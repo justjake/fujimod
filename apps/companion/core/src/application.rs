@@ -349,9 +349,7 @@ impl App for Companion {
                 for body in &mut m.cameras {
                     body.album.advance();
                 }
-                if let Some(task) = m.connection.geo.tick() {
-                    return render::render().and(Command::notify_shell(task).build());
-                }
+                m.connection.geo.tick();
             }
 
             Event::SelectCamera(id) => {
