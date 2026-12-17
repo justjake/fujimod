@@ -5,6 +5,6 @@
   "configuration_id": "x70-110",
   "change": {
     "kind": "display_timing",
-    "frame_ticks": 220000
+    "frame_ticks": 219993
   }
 }

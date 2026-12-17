@@ -16,7 +16,7 @@ pub struct Options {
     pub max_clear_bytes: u64,
     pub bytes_per_tick: u64,
     pub copy_bytes_per_tick: u64,
-    /// 3D list latency terms; see `GlesLatency` and `X70_GLES_LATENCY`.
+    /// 3D list latency terms; see `GlesLatency` and `EXR2_GLES_LATENCY`.
     pub gles_base_ticks: u64,
     pub gles_draw_ticks: u64,
     pub gles_filled_pixel_microticks: u64,
@@ -186,7 +186,7 @@ impl VectorGpu {
                 draw_ticks: options.gles_draw_ticks,
                 filled_pixel_microticks: options.gles_filled_pixel_microticks,
                 blended_pixel_microticks: options.gles_blended_pixel_microticks,
-                ..super::GlesLatency::default()
+                ..super::EXR2_GLES_LATENCY
             },
             copy_profile: options.copy_profile,
             clear_profile: options.clear_profile,
