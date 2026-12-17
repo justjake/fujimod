@@ -38,9 +38,10 @@ private struct ImportField: View {
 
   var body: some View {
     HStack {
-      Text(title).layoutPriority(1)
+      Text(title).layoutPriority(1).accessibilityHidden(true)
       TextField(title, text: Binding(get: { draft ?? value }, set: { draft = $0 }),
                 prompt: Text(verbatim: placeholder))
+        .accessibilityLabel(title)
         .multilineTextAlignment(.trailing)
         .keyboardType(keyboard)
         .textInputAutocapitalization(.never)
