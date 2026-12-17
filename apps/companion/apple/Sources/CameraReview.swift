@@ -1,4 +1,5 @@
 import CompanionTypes
+import ImageIO
 import SwiftUI
 
 private enum PhotoFilter: String, CaseIterable {
@@ -20,6 +21,9 @@ private enum PhotoFilter: String, CaseIterable {
 }
 
 extension ImageRow {
+  fileprivate var reviewURL: URL {
+    preview ? Library.folder.appending(path: key + ".preview") : Library.thumbnail(key)
+  }
   fileprivate var name: String { (filename as NSString).deletingPathExtension }
   fileprivate var date: Date? { Capture.date(captureDate) }
   fileprivate var day: String {
@@ -126,7 +130,7 @@ struct CameraReview: View {
             selecting = false
           }
         } else {
-          ReceiverPicker()
+          ReceiverPicker(showName: true)
         }
       }
       if !selecting {
@@ -270,9 +274,7 @@ private struct CameraImage: View {
   let row: ImageRow
   var fit = false
   var body: some View {
-    let url =
-      row.preview
-      ? Library.folder.appending(path: row.key + ".preview") : Library.thumbnail(row.key)
+    let url = row.reviewURL
     Rectangle().fill(.white.opacity(0.08))
       .overlay {
         AsyncImage(url: url) { image in
@@ -366,7 +368,8 @@ private struct CameraFrame: View {
             Button {
               showInfo = true
             } label: {
-              HStack {
+              HStack(spacing: 12) {
+                PreviewHistogram(url: row.reviewURL)
                 VStack(alignment: .leading, spacing: 5) {
                   if !row.exposure.isEmpty {
                     Text(row.exposure.joined(separator: "  ")).font(.subheadline)
@@ -475,5 +478,58 @@ private struct CameraFrame: View {
         .foregroundStyle(active ? color : icon == "star" ? Color.gray : .white)
         .frame(maxWidth: .infinity, minHeight: 52).contentShape(Rectangle())
     }.accessibilityLabel(label).accessibilityAddTraits(active ? .isSelected : [])
+  }
+}
+
+/// Display the luminance distribution of the preview already on the phone.
+private struct PreviewHistogram: View {
+  let url: URL
+  @State private var bins: [Int] = []
+
+  var body: some View {
+    Canvas { context, size in
+      guard let peak = bins.max(), peak > 0 else { return }
+      let width = size.width / CGFloat(bins.count)
+      for (index, count) in bins.enumerated() {
+        let height = size.height * CGFloat(count) / CGFloat(peak)
+        let bar = CGRect(
+          x: CGFloat(index) * width, y: size.height - height, width: width, height: height)
+        context.fill(Path(bar), with: .color(.white.opacity(0.85)))
+      }
+    }
+    .frame(width: 88, height: 50)
+    .background(.white.opacity(0.09), in: .rect(cornerRadius: 5))
+    .accessibilityLabel("Preview histogram")
+    .task(id: url) {
+      bins = []
+      let samples = await Task.detached(priority: .utility) { [url] in
+        Self.histogram(url)
+      }.value
+      if !Task.isCancelled { bins = samples }
+    }
+  }
+
+  nonisolated private static func histogram(_ url: URL) -> [Int] {
+    let options =
+      [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceThumbnailMaxPixelSize: 160,
+      ] as CFDictionary
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+      let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+    else { return [] }
+    var pixels = [UInt8](repeating: 0, count: image.width * image.height)
+    return pixels.withUnsafeMutableBytes { buffer in
+      guard
+        let gray = CGContext(
+          data: buffer.baseAddress, width: image.width, height: image.height,
+          bitsPerComponent: 8, bytesPerRow: image.width, space: CGColorSpaceCreateDeviceGray(),
+          bitmapInfo: CGImageAlphaInfo.none.rawValue)
+      else { return [] }
+      gray.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+      var counts = [Int](repeating: 0, count: 64)
+      for pixel in buffer { counts[Int(pixel) >> 2] += 1 }
+      return counts
+    }
   }
 }
