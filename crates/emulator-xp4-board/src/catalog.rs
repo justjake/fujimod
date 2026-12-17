@@ -1901,7 +1901,7 @@ mod tests {
         let fields = Catalog::new(&resolved).unwrap().body_fields().unwrap();
         assert_eq!(
             fields["checksum_power_rules"],
-            json!({"echo_input_writes": [14], "stored_registers": [18]})
+            json!({"echo_input_writes": [14], "echo_write_masks": {"14": 0xc1}, "stored_registers": [18]})
         );
         let peer = &fields["checksum_power_spi"];
         let inputs = peer

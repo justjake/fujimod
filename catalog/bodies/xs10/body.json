@@ -706,10 +706,13 @@
               "idempotent_retained_commit": true
             },
             "rules": {
-              "basis": "In the same startup the stock writes back register 14's value after reading it, and writes register 18 = 0x0097 before power-off (the X-E4 body keeps the same loader write as a retained word). Register 18 is plain storage here: no read of it before that write was observed, so such a read refuses. Neither write changes another register. The separate supply binding handles the accepted shutdown value.",
+              "basis": "In the same startup the stock writes back register 14's value after reading it, and writes register 18 = 0x0097 before power-off (the X-E4 body keeps the same loader write as a retained word). Register 18 is plain storage here: no read of it before that write was observed, so such a read refuses. Neither write changes another register. The separate supply binding handles the accepted shutdown value. Register 14's write-back carries the stock power monitor's own flags (0x01201b5c builds it from the value it read: bit 0x01 when register 4's 10-bit sample is at least 0xc9, bit 0x40 when register 3's cached sample >> 2 is below adjustment 0x19d2 or 0x19d3, bit 0x80 from its counter checks; 0x012017e8 clears 0x80 again) and writes it through 0x01201798. After the updater reflashes the sub-MCU the monitor restarts with its register-3 cache at zero and writes 0x0051 (observed in the emulated update). Those bits are admitted as writes that change nothing; what the controller does with them is not modeled.",
               "echo_input_writes": [
                 14
               ],
+              "echo_write_masks": {
+                "14": 193
+              },
               "stored_registers": [
                 18
               ]
@@ -735,6 +738,22 @@
             "ready": {
               "pin": 4,
               "port": 0
+            },
+            "loader": {
+              "basis": "Virtual, unmeasured peer for the stabilizer's block loader, read from the X-S10 3.11 updater; no X-S10 stabilizer was observed. The BIS reflash (writer 0x021a0190) reads the adjustments with link command 0xc0 data 4 (0x01223abc) and 2048-byte read packets (0x01227388, sum checked in 0x01225440; loop 0x012190f8, 8 blocks of type 4), programs the image after start command 0xa0 (0x012235c8) and the block-count frames 0x18/0xc8/0xc9 (0x01224c04: count, log2 size 11, sum flag, address), with write packets (0x01227288, the 'Z' 0x5a acknowledgement checked in 0x01226098) whose two-byte reply status names the next block (0x021b44c4 loop, 0xffff then 0xff00), then writes the merged adjustments the same way (0x021b7260). The image goes to 0x10000 (0x185 blocks) and the adjustments to 0xa4000 (8 blocks), both seen as 0x01224c04 arguments in the emulated update; read selector 4 is mapped to 0xa4000 because that is where the updater writes the 0x4000 bytes it read (inferred). Unwritten blocks read 0xff (the firmware merged them without a check). The programmer powers the controller with reset 12.6 high and waits on ready pad 0.4 (callback 0x021b33fc, irq 0x8a handler 0x01222548), so boot_ticks (10 ms, the X-T4 link boot delay) is when the loader starts. busy_ticks (1 ms) is declared, not measured; the firmware waits for each ready edge with timeout 5000 (0x012a58d8).",
+              "block_bytes": 2048,
+              "boot_ticks": 540000,
+              "busy_ticks": 54000,
+              "erased": 255,
+              "read_command": 192,
+              "read_regions": {
+                "4": 671744
+              },
+              "write_commands": [
+                24,
+                200,
+                201
+              ]
             },
             "reset": {
               "pin": 6,
