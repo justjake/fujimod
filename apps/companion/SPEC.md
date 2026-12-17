@@ -163,7 +163,7 @@ Wi-Fi. After completion, show the saved count for eight seconds and return to
 Listening. Silence between shots is normal.
 
 **Hotspot Shortcuts, proposed** — Offer setup on Camera after pairing. For a
-manual connection, first enable Geotag on Import and allow location access.
+manual connection, select Geolocation → Record for Import and allow location access.
 This adds location to imported photos and helps keep the receiver active in
 Settings. Confirm Listening, then open Personal Hotspot, enable Allow Others to
 Join and, for X70, Maximize Compatibility when available. Stay there until
@@ -221,8 +221,10 @@ Nagle on the camera TCP path.
 location. Match usable samples to capture time, skip stale fixes, surface
 clock mismatch and discard session samples on stop. The current app tags the
 Photos asset. Sending fresh fixes to the camera is a separate capability.
-The [legacy location write](../../crates/fuji-wireless/GEOTAG.md) needs
-its own compatible session and testing.
+On Apple platforms, the Camera screen exposes Off, Push to Camera, Record
+for Import and Both. Sending is explicit and uses a dedicated experimental
+[Camera Remote session](../../crates/fuji-wireless/GEOTAG.md). Verify
+embedding on hardware separately from Photos asset tagging.
 
 When the OS suspends a receiver, show the last confirmed state and catch up
 when execution resumes. Test locked-screen transfer with location both on

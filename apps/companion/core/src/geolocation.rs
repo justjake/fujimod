@@ -302,3 +302,116 @@ async fn push(fix: Fix, permit: Weak<()>) -> &'static str {
     let _ = link.session.close(Duration::from_secs(2)).await;
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn approximate(time: f64) -> Fix {
+        Fix {
+            time,
+            latitude: -45.5,
+            longitude: 90.25,
+            accuracy: 3000.,
+        }
+    }
+
+    #[test]
+    fn fresh_approximate_fix_uses_measurement_time_in_utc() {
+        let now = OffsetDateTime::from_unix_timestamp(978307260).unwrap();
+        let fix = approximate(0.125);
+        assert_eq!(
+            encode(&fix, now).unwrap().as_str(),
+            "4530.000000,S 09015.000000,E 00000.00,M 000.0,K 2001:01:01 00:00:00.125"
+        );
+        for t in [-1., 61., f64::NAN] {
+            assert!(encode(&approximate(t), now).is_none());
+        }
+        assert!(
+            encode(
+                &Fix {
+                    accuracy: -1.,
+                    ..fix
+                },
+                now
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn push_requires_tap_and_stops_on_timeout_without_import_history() {
+        let mut geo = Geolocation::default();
+        let service = Transfers::default();
+        assert!(geo.send().is_none());
+        assert!(matches!(
+            geo.select(GeoMode::Push, &service),
+            Device::Track(None)
+        ));
+        assert!(matches!(geo.send(), Some(Device::RequestLocation)));
+        assert!(geo.send().is_none());
+        assert!(matches!(
+            geo.permission(true, &service),
+            Some(Device::Track(Some(Sampling {
+                background: false,
+                distance_m: 0,
+                ..
+            })))
+        ));
+        geo.sample(approximate(1.), &service);
+        assert!(service.closest(1.).is_none());
+        assert!(geo.waiting.is_some());
+        geo.waiting = Some(Instant::now() - WAIT);
+        assert!(matches!(geo.tick(), Some(Device::Track(None))));
+        assert!(!geo.busy());
+        geo.send();
+        geo.select(GeoMode::Off, &service);
+        assert!(geo.permission(true, &service).is_none());
+        assert!(!geo.busy());
+    }
+
+    #[test]
+    fn both_keeps_recording_when_push_expires_and_revocation_erases_track() {
+        let mut geo = Geolocation::default();
+        let service = Transfers::default();
+        assert!(matches!(
+            geo.select(GeoMode::Record, &service),
+            Device::RequestLocation
+        ));
+        assert!(geo.send().is_none());
+        assert!(matches!(
+            geo.permission(true, &service),
+            Some(Device::Track(Some(Sampling {
+                background: true,
+                distance_m: 50,
+                accuracy_m: 100
+            })))
+        ));
+        geo.sample(approximate(1.), &service);
+        geo.select(GeoMode::Both, &service);
+        assert!(matches!(
+            geo.power(GeoPower::Saver),
+            Device::Track(Some(Sampling {
+                distance_m: 200,
+                accuracy_m: 1000,
+                ..
+            }))
+        ));
+        geo.send();
+        geo.waiting = Some(Instant::now() - WAIT);
+        assert!(matches!(
+            geo.tick(),
+            Some(Device::Track(Some(Sampling {
+                background: true,
+                ..
+            })))
+        ));
+        assert!(service.closest(1.).is_some());
+        assert!(matches!(
+            geo.permission(false, &service),
+            Some(Device::Track(None))
+        ));
+        assert!(service.closest(1.).is_none());
+        assert_eq!(geo.mode, GeoMode::Off);
+    }
+}
