@@ -1,12 +1,13 @@
+import CompanionTypes
 import SwiftUI
 
 struct ConnectionLink: View {
   @ObservedObject private var log = ConnectionLog.shared
   var body: some View {
-    let recent = log.history.first { $0.connection > 0 || $0.failure || $0.pcContact }
-    let last = log.history.first { $0.stage == 1 || $0.pcContact }
+    let recent = log.row(log.screen.recentIndex)
+    let last = log.row(log.screen.lastContactIndex)
     let failed = recent?.failure == true
-    let report = log.history.first { $0.isReport && $0.session == recent?.session && $0.connection == recent?.connection }
+    let report = log.row(log.screen.recentReportIndex)
     NavigationLink {
       ConnectionHistory()
     } label: {
@@ -17,7 +18,7 @@ struct ConnectionLink: View {
           Text("Connection History").font(.headline)
         }
         if let recent {
-          let detail = recent.description
+          let detail = recent.detail
           let showDetail = !detail.isEmpty && detail != "Fujimod" && detail != "PC AUTO SAVE"
           Text(recent.title + (showDetail ? " · " + detail : ""))
             .font(.subheadline).foregroundStyle(failed ? Color.orange : Color.secondary)
@@ -41,13 +42,12 @@ struct ConnectionHistory: View {
   @ObservedObject private var log = ConnectionLog.shared
   @State private var filter = 0
   @State private var confirm = false
-  private var visible: [ConnectionEvent] {
+  private var visible: [TimelineRow] {
     log.history.filter { row in
-      if row.cause == 1 && row.id != log.history.first?.id { return false }
       switch filter {
-      case 1: return row.pcContact || row.isReport || ["cameraPause","cameraResume","queueChange"].contains(row.event)
-      case 2: return row.failure || (row.isReport && row.fields["lastFailure"] != 0)
-      default: return true
+      case 1: return row.camera
+      case 2: return row.errors
+      default: return row.visible
       }
     }
   }
@@ -57,24 +57,22 @@ struct ConnectionHistory: View {
     encoder.dateEncodingStrategy = .millisecondsSince1970
     return log.history.reversed().map { row in
       struct Line: Encodable { let event: ConnectionEvent; let title: String; let detail: String }
-      let line = Line(event: row, title: row.title, detail: row.description)
+      let line = Line(event: ConnectionEvent(row.signal), title: row.title, detail: row.detail)
       return (try? encoder.encode(line)).map { String(decoding: $0, as: UTF8.self) } ?? ""
     }.joined(separator: "\n")
   }
   var body: some View {
-    let report = log.history.first(where: { $0.isReport })
-    let last = log.history.first(where: { $0.stage == 1 })
-    let verified = log.history.first(where: { $0.stage == 9 })
+    let report = log.row(log.screen.reportIndex)
     List {
       Section("Phone") {
-        LabeledContent("Fujimod · Last TCP connection", value: stamp(last))
-        LabeledContent("PC AUTO SAVE · Last contact", value: stamp(log.history.first(where: { $0.pcContact })))
-        LabeledContent("Last authenticated", value: stamp(verified))
-        LabeledContent("Last receipt sent", value: stamp(log.history.first(where: { $0.stage == 25 })))
+        LabeledContent("Fujimod · Last TCP connection", value: stamp(log.screen.lastTcpMs))
+        LabeledContent("PC AUTO SAVE · Last contact", value: stamp(log.screen.lastPcMs))
+        LabeledContent("Last authenticated", value: stamp(log.screen.lastAuthenticatedMs))
+        LabeledContent("Last receipt sent", value: stamp(log.screen.lastReceiptMs))
       }
       if let report {
         Section {
-          LabeledContent("Last report", value: stamp(report))
+          LabeledContent("Last report", value: stamp(report.signal.timeMs))
           HStack {
             metric("Queued", report, "depth")
             Divider()
@@ -96,13 +94,13 @@ struct ConnectionHistory: View {
           Text("Errors").tag(2)
         }.pickerStyle(.segmented).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
         if visible.isEmpty { Text("No matching events").foregroundStyle(.secondary) }
-        ForEach(visible) { row in
+        ForEach(visible, id: \.signal.id) { row in
           HStack(alignment: .top, spacing: 12) {
             Image(systemName: symbol(row)).frame(width: 20).foregroundStyle(color(row)).padding(.top, 2)
             VStack(alignment: .leading, spacing: 4) {
               Text(row.title).font(.subheadline.weight(.medium))
-              if !row.description.isEmpty && row.description != "Completed" {
-                Text(row.description).font(.subheadline)
+              if !row.detail.isEmpty && row.detail != "Completed" {
+                Text(row.detail).font(.subheadline)
                   .foregroundStyle(row.failure ? Color.orange : Color.secondary)
               }
               HStack(spacing: 6) {
@@ -126,28 +124,29 @@ struct ConnectionHistory: View {
       Button("Clear History", role: .destructive) { log.clear() }
     }
   }
-  private func metric(_ label: String, _ row: ConnectionEvent, _ key: String) -> some View {
+  private func metric(_ label: String, _ row: TimelineRow, _ key: String) -> some View {
     VStack(spacing: 2) {
       Text("\(row.fields[key] ?? 0)").font(.title2.weight(.medium)).monospacedDigit()
       Text(label).font(.caption).foregroundStyle(.secondary)
     }.frame(maxWidth: .infinity)
   }
-  private func stamp(_ row: ConnectionEvent?) -> String {
-    guard let date = row?.date else { return "Never" }
+  private func stamp(_ time: Int64?) -> String {
+    guard let time else { return "Never" }
+    let date = Date(timeIntervalSince1970: Double(time) / 1000)
     return date.formatted(date: Calendar.current.isDateInToday(date) ? .omitted : .abbreviated, time: .standard)
   }
-  private func symbol(_ row: ConnectionEvent) -> String {
+  private func symbol(_ row: TimelineRow) -> String {
     if row.isReport { return "camera" }
     if row.failure { return "exclamationmark.circle.fill" }
     if row.stage == 9 { return "checkmark.shield.fill" }
-    if row.event == "pc.complete" || row.event == "pc.registered" || row.stage == 25 || row.benchmarkDone || row.event == "photosSaved" { return "checkmark.circle.fill" }
+    if row.success { return "checkmark.circle.fill" }
     if row.stage == 1 { return "arrow.down.left.circle.fill" }
-    if row.event == "network" { return "network" }
+    if row.signal.event == "network" { return "network" }
     return row.connection == 0 ? "iphone" : "arrow.left.arrow.right"
   }
-  private func color(_ row: ConnectionEvent) -> Color {
+  private func color(_ row: TimelineRow) -> Color {
     if row.failure { return .orange }
-    if row.event == "pc.complete" || row.event == "pc.registered" || row.stage == 9 || row.stage == 25 || row.benchmarkDone || row.event == "photosSaved" { return .green }
+    if row.success { return .green }
     return row.connection == 0 ? .secondary : .accentColor
   }
 }

@@ -184,7 +184,29 @@ The library stays on this device. Registration exposes the C1–C7 positions,
 but neither photo receiver reads or writes camera recipes. Unavailable slots
 have no confirmed assignment.
 
+## Apple build settings
+
+Run `sh apple/generate.sh` to generate one Xcode project. Open the Companion
+scheme for both simulator development and Archive. Release builds for a
+physical iPhone use `com.openfugaku.companion` and its delivery extension.
+For local signing settings copy `apple/Local.example.xcconfig` to
+`apple/Local.xcconfig` and set the team there. Both targets include the
+same optional file. Signing keys stay in Keychain.
+
+Internal builds can set `COMPANION_DIAGNOSTICS_PLIST` to an ignored
+`apple/Diagnostics.local.plist` containing two strings, `endpoint` (an HTTPS
+URL) and `writeKey`. The app embeds these values. Use a write-only
+credential and keep it out of public builds. Omit the setting to disable
+uploads. Local connection history works either way.
+
 ## PC AUTO SAVE
+
+**Start Receiving** serves both paired delivery and registered PC AUTO SAVE.
+Register the PC AUTO SAVE destination once if you use playback import.
+Neither registration nor pairing replaces the other. The PC AUTO SAVE
+disclosure shows the destination and allows an optional IPv4 override when
+stopped. An empty override uses the last authenticated camera address when
+available, otherwise discovery.
 
 1. Enable Personal Hotspot on the iPhone. Start registration on Camera. Allow
    local network access. In PC AUTO SAVE SETTING on the camera, select the

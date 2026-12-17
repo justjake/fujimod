@@ -6,3 +6,6 @@ android/local.properties
 apple/*.xcodeproj/
 apple/build/
 android/app/build/
+
+apple/Local.xcconfig
+apple/Diagnostics.local.plist

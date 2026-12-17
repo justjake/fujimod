@@ -1,0 +1,4 @@
+COMPANION_ID = com.fujimod.companion
+COMPANION_ID[config=Release][sdk=iphoneos*] = com.openfugaku.companion
+COMPANION_DIAGNOSTICS_PLIST =
+#include? "Local.xcconfig"

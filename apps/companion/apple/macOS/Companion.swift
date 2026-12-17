@@ -132,17 +132,7 @@ private struct CameraHome: View {
       }
     }
     Section {
-      if v.paired || v.stockSelected {
-        Picker(
-          "Connection",
-          selection: Binding(
-            get: { v.stockSelected }, set: { session.connect(.selectStock($0)) })
-        ) {
-          Text("Fujimod · Wi-Fi").tag(false)
-          Text("PC AUTO SAVE").tag(true)
-        }.pickerStyle(.segmented).disabled(!v.canSelectStock)
-      }
-      if !v.paired {
+      DisclosureGroup("PC AUTO SAVE") {
         LabeledContent("Camera address") {
           TextField(
             v.delivery.peer ?? "Automatic",
@@ -170,10 +160,8 @@ private struct CameraHome: View {
           } else {
             Text(item.title)
           }
-        }.disabled(!v.canSetup)
+        }.disabled(!item.enabled)
       }
-    } header: {
-      if !v.paired && !v.stockSelected { Text("PC AUTO SAVE") }
     }
     Section {
       Toggle(

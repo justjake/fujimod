@@ -70,6 +70,22 @@ a lost receipt can be retried without counting that photo twice. PC AUTO SAVE
 uses the same projection with the selected file count. Only a verified offer
 can set the remembered peer. Early camera reports appear as unverified history.
 
+One Device.Receive starts one worker. The optional stock camera name and
+the paired key are independent. With both present the worker services the
+paired TCP listener during discovery or direct contact, then serializes
+publication through the existing inbox. Registration runs separately and
+returns to receiving after the worker ends. The shell keeps keys outside
+Crux messages.
+
+[Activity](core/src/activity.rs) projects the current and stale notification
+phases, deadlines and publication hints. [Timeline](core/src/timeline.rs)
+classifies receiver and phone signals, correlates authentication failures,
+and projects the shared filters and last-contact summary. The iOS log uses
+an independent instance of the same Crux model to keep history out of
+progress snapshots. Send TimelineInput through Event.Timeline to consume
+the same view in Kotlin. Persistence, export, ActivityKit and the diagnostics
+upload transport remain native.
+
 The SwiftUI Review tab shows PC AUTO SAVE selection and import history.
 The full gallery and rating controls belong to Design Studio.
 

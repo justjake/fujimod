@@ -178,7 +178,6 @@ pub(crate) unsafe extern "C" fn fm_receive(
         camera: (!camera.is_null()).then(|| text(camera)),
         guid: unsafe { *guid },
         live_key: unsafe { key.as_ref() }.copied(),
-        live_only: !key.is_null(),
         loopback_port: handle.loopback_port,
         direct: (!address.is_null()).then(|| text(address)),
         trace,

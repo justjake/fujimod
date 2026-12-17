@@ -17,24 +17,9 @@ struct DeliveryActivity: ActivityAttributes {
     var kilobytesPerSecond: Int?
     var remainingSeconds: Int?
     var lastContact: Date?
-    var switchedToWiFi = false
+    var stalePhase: Phase = .listening
 
-    // ActivityKit advances stale content even while the app is suspended.
-    // Silence between shots is normal. Only a pending transfer expects updates.
-    var lifetime: TimeInterval? {
-      switch phase {
-      case .complete, .connected: return 8
-      case .importing: return 20
-      default: return nil
-      }
-    }
-
-    func displayPhase(stale: Bool) -> Phase {
-      switch phase {
-      case .complete, .connected: return stale ? .listening : phase
-      case .importing where stale, .waiting: return switchedToWiFi ? .disconnected : .waiting
-      default: return phase
-      }
-    }
+    // ActivityKit can advance to the projected stale state while the app is suspended.
+    func displayPhase(stale: Bool) -> Phase { stale ? stalePhase : phase }
   }
 }

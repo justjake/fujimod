@@ -75,6 +75,7 @@ import SwiftUI
       #if DEBUG && targetEnvironment(simulator)
         if defaults.bool(forKey: "LiveTestPeer") { resume = defaults.bool(forKey: "receive") }
       #endif
+      if let address = defaults.string(forKey: "PCAddress") { connect(.restoreAddress(address)) }
       connect(
         .launch(
           Launch(
@@ -205,6 +206,7 @@ import SwiftUI
         return connect(.failure("Camera is busy."))
       }
     case .remember(let name): defaults.set(name, forKey: "camera")
+    case .rememberAddress(let address): defaults.set(address, forKey: "PCAddress")
     case .rememberPeer(let peer):
       if peer.isEmpty {
         defaults.removeObject(forKey: "authenticatedPeer")

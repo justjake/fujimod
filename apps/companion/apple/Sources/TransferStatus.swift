@@ -4,57 +4,14 @@ import Network
 import SwiftUI
 import UserNotifications
 
-/// Presentation state for one paired receiver run. Crux owns all photo counts.
-struct DeliverySession {
-  typealias State = DeliveryActivity.ContentState
-  private(set) var state = State()
-  private(set) var announced = false
-  private(set) var staleDate: Date?
-  private var wifi: Bool?
-
-  mutating func routeChanged(wifi next: Bool) {
-    defer { wifi = next }
-    if !next { state.switchedToWiFi = false }
-    else if wifi == false && state.depth > 0 { state.switchedToWiFi = true }
-  }
-
-  mutating func hello(at date: Date) {
-    guard !announced, state.depth == 0 else { return }
-    announced = true
-    set(State(phase: .connected, lastContact: date), at: date)
-  }
-
-  mutating func render(_ delivery: DeliveryScreen, at now: Date) {
-    guard let photo = delivery.current else {
-      guard state.depth > 0 else { return }
-      if delivery.issue != nil {
-        state.phase = .waiting
-        staleDate = nil
-        return
-      }
-      set(State(phase: .complete, completed: state.completed + state.depth,
-                lastContact: state.lastContact), at: now)
-      return
-    }
-
-    let contact = delivery.lastContactMs.map { Date(timeIntervalSince1970: Double($0) / 1000) }
-    let phase: DeliveryActivity.Phase
-    switch photo.status {
-    case "Paused": phase = .paused
-    case "Waiting for Camera" where delivery.issue != nil: phase = .waiting
-    default: phase = .importing
-    }
-    announced = true
-    let next = State(phase: phase, completed: Int(photo.completed), depth: Int(photo.depth),
-      progress: photo.photoProgress, kilobytesPerSecond: photo.kilobytesPerSecond.map(Int.init),
-      remainingSeconds: photo.remainingSeconds.map(Int.init), lastContact: contact ?? state.lastContact,
-      switchedToWiFi: state.switchedToWiFi && contact == state.lastContact)
-    if next != state { set(next, at: now) }
-  }
-
-  private mutating func set(_ next: State, at now: Date) {
-    state = next
-    staleDate = next.lifetime.map { now.addingTimeInterval($0) }
+extension DeliveryActivity.ContentState {
+  init(_ v: ActivityScreen) {
+    self.init(phase: DeliveryActivity.Phase(rawValue: v.displayPhase) ?? .listening,
+              completed: Int(v.completed), depth: Int(v.depth), progress: v.progress,
+              kilobytesPerSecond: v.kilobytesPerSecond.map(Int.init),
+              remainingSeconds: v.remainingSeconds.map(Int.init),
+              lastContact: v.lastContactMs.map { Date(timeIntervalSince1970: Double($0) / 1000) },
+              stalePhase: DeliveryActivity.Phase(rawValue: v.stalePhase) ?? .listening)
   }
 }
 
@@ -62,16 +19,16 @@ struct DeliverySession {
   static let shared = TransferStatus()
   var camera = "X70"
   @Published private(set) var lastContact = UserDefaults.standard.object(forKey: "LastContact") as? Date
-  private var session = DeliverySession()
+  private var state = DeliveryActivity.ContentState()
+  private var staleDate: Date?
+  private var revision: UInt64?
   private var activity: Activity<DeliveryActivity>?
   private var monitor: NWPathMonitor?
-  private var lastUpdate = 0.0
-  private var lastSample = 0.0
-
-  func enable() {
+  func enable(routeChanged: @escaping (Bool) -> Void) {
     guard monitor == nil else { return }
-    session = DeliverySession()
-    lastUpdate = 0
+    state = DeliveryActivity.ContentState()
+    staleDate = nil
+    revision = nil
     for old in Activity<DeliveryActivity>.activities {
       Task { await old.end(nil, dismissalPolicy: .immediate) }
     }
@@ -82,9 +39,7 @@ struct DeliverySession {
       let wifi = path.usesInterfaceType(.wifi)
       Task { @MainActor in
         guard let self, let route, self.monitor === route else { return }
-        let previous = self.session.state
-        self.session.routeChanged(wifi: wifi)
-        if self.session.state != previous { self.publish() }
+        routeChanged(wifi)
       }
     }
     route.start(queue: .main)
@@ -100,7 +55,7 @@ struct DeliverySession {
   }
 
   private var content: ActivityContent<DeliveryActivity.ContentState> {
-    ActivityContent(state: session.state, staleDate: session.staleDate)
+    ActivityContent(state: state, staleDate: staleDate)
   }
 
   func foreground() {
@@ -109,39 +64,23 @@ struct DeliverySession {
     activity = try? Activity.request(attributes: DeliveryActivity(camera: camera), content: content)
   }
 
-  func hello() {
-    guard monitor != nil, !session.announced else { return }
-    let now = Date()
-    session.hello(at: now)
-    lastContact = now
-    publish(announce: true)
-  }
-
-  func render(_ delivery: DeliveryScreen) {
-    guard monitor != nil else { return }
-    let prior = session.state
-    let announced = session.announced
-    session.render(delivery, at: Date())
-    let next = session.state
-    guard next != prior else { return }
-    if let date = next.lastContact {
+  func render(_ view: ActivityScreen) {
+    guard monitor != nil, view.revision != revision else { return }
+    revision = view.revision
+    state = DeliveryActivity.ContentState(view)
+    staleDate = view.staleAtMs.map { Date(timeIntervalSince1970: Double($0) / 1000) }
+    if let date = state.lastContact {
       lastContact = date
-      if next.phase == .complete { UserDefaults.standard.set(date, forKey: "LastContact") }
+      if state.phase == .complete { UserDefaults.standard.set(date, forKey: "LastContact") }
     }
-    let now = ProcessInfo.processInfo.systemUptime
-    if prior.depth != next.depth {
-      Diagnostics.shared.record("queueChange", ["depth": next.depth, "bytes": Int(delivery.current?.received ?? 0)])
+    if view.queueChange {
+      Diagnostics.shared.record("queueChange", ["depth": state.depth, "bytes": Int(view.received)])
     }
-    if let photo = delivery.current, photo.received > 0, now - lastSample >= 1 {
-      lastSample = now
-      Diagnostics.shared.record("progressSample", ["bytes": Int(photo.received),
-        "depth": next.depth, "speed": next.kilobytesPerSecond ?? 0])
+    if view.progressSample {
+      Diagnostics.shared.record("progressSample", ["bytes": Int(view.received),
+        "depth": state.depth, "speed": state.kilobytesPerSecond ?? 0])
     }
-    // Throttle byte samples only. A status change must always reach the widget.
-    if next.phase == .importing && prior.phase == next.phase && prior.depth == next.depth &&
-      prior.completed == next.completed && now - lastUpdate < 1 && next.progress < 1 { return }
-    lastUpdate = now
-    publish(announce: !announced && session.announced)
+    if view.publish { publish(announce: view.notify) }
   }
 
   private func publish(announce: Bool = false) {

@@ -151,7 +151,7 @@ protocol. A stock registration alone cannot authorize FujiMod writes.
 
 **Paired iPhone Live Activity** — Start listening in the foreground. The first
 camera HELLO alerts once while the user is in Settings. Tapping the activity
-opens Camera. Use one activity until Stop, a mode change or receiver exit.
+opens Camera. Use one activity until Stop or receiver exit. One Start Receiving action serves both paired delivery and registered PC AUTO SAVE.
 Keep the model and status together on the left and the cropped camera drawing
 on the right. During imports, replace the drawing with Photo and Queue meters.
 Show the last contact time after an interruption or 20 seconds of stalled

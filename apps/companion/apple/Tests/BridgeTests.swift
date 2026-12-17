@@ -53,22 +53,20 @@ import XCTest
     }
   }
 
-  func testStockImportKeepsThePairedCamera() throws {
+  func testOneReceiveRequestForBothProtocols() throws {
     let app = AppCore()
-    _ = try app.update(.connection(.launch(Launch(camera: "X70", paired: "paired", resume: false))))
     _ = try app.update(.connection(.restorePeer("192.168.1.5")))
-    _ = try app.update(.connection(.selectStock(true)))
-    let stock = try app.view().connection
-    XCTAssertTrue(stock.stockSelected)
-    XCTAssertEqual(stock.delivery.peer, "192.168.1.5")
-    XCTAssertEqual(stock.camera, "X70")
+    _ = try app.update(.connection(.launch(Launch(camera: "X70", paired: "paired", resume: false))))
     _ = try app.update(.connection(.editAddress("192.168.1.6")))
-    XCTAssertEqual(try app.view().connection.delivery.address, "192.168.1.6")
-    _ = try app.update(.connection(.selectStock(false)))
-    let paired = try app.view().connection
-    XCTAssertTrue(paired.paired)
-    XCTAssertEqual(paired.camera, "paired")
-    XCTAssertTrue(paired.delivery.history.isEmpty)
+    let authorization = try XCTUnwrap(app.update(.connection(.start)).first { if case .authorize = $0.effect { true } else { false } })
+    let requests = try app.resolve(authorization.id, Grant(allowed: true).bincodeSerialize())
+    let workers = requests.compactMap { request -> Receive? in
+      if case .device(.receive(let worker)) = request.effect { return worker }
+      return nil
+    }
+    XCTAssertEqual(workers, [Receive(address: "192.168.1.6", camera: "X70", paired: true)])
+    XCTAssertEqual(try app.view().connection.camera, "paired")
+    XCTAssertEqual(try app.view().connection.stockCamera, "X70")
   }
 
   func testStopBeforePermission() throws {
@@ -119,5 +117,22 @@ import XCTest
     _ = try restored.update(.library(.filter(id: "Mine")))
     XCTAssertEqual(try restored.view().settings.rows.map(\.title), ["Dusk"])
     XCTAssertEqual(try String(contentsOf: source, encoding: .utf8), document)
+  }
+
+  func testTimelineAcrossCrux() throws {
+    let app = AppCore()
+    func record(_ event: String, connection: Int64, detail: Int64 = 0) throws -> TimelineScreen {
+      let item = Signal(id: UUID().uuidString, timeMs: 1000, session: 1, event: event,
+                        fields: ["connection": connection, "detail": detail, "lastFailure": 8])
+      _ = try app.update(.timeline(.record(item)))
+      return try XCTUnwrap(app.view().timeline)
+    }
+    XCTAssertNil(try record("camera.Report", connection: 1).alert)
+    XCTAssertNil(try record("receiver.ReadOffer", connection: 2, detail: 3).alert)
+    XCTAssertNil(try record("camera.Report", connection: 3).alert)
+    let failed = try record("receiver.ReadOffer", connection: 3, detail: 3)
+    XCTAssertEqual(failed.alert, "phoneRejected")
+    XCTAssertEqual(failed.rows.first?.errors, true)
+    XCTAssertNil(try record("receiver.Authenticated", connection: 4).alert)
   }
 }
