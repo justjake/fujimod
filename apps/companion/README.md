@@ -308,7 +308,15 @@ already sent to the camera.
 Select the registered camera. On iPhone and iPad, open **Review** before
 or after starting PC AUTO SAVE. The connected offer waits up to two minutes
 for your choice. With automatic import enabled, open Review before connecting
-to choose photos. Leaving Review before import releases the browsing session.
+to choose photos. Review starts a gallery on the selected camera. Switching
+tabs keeps an open gallery on that connection. Pause on the Camera tab
+releases the session. Idle timeout and connection loss can also end it.
+
+Review stores camera thumbnails in the system cache. Reopening the gallery
+checks the current file metadata before reusing a thumbnail. The camera can
+still supply new rating metadata. Companion evicts the least recently used
+previews to stay within 128 MiB and 4,096 files. The import history and Photos
+originals are separate from this cache.
 
 Scroll for more photos. **Rating** combines **At Least**, **Exactly** or
 **At Most** with a star count. **No Stars** includes photos with no readable
