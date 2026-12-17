@@ -194,6 +194,7 @@ impl Connect {
 impl GalleryAction {
     fn diagnostic_name(&self) -> &'static str {
         match self {
+            Self::RestorePreview { .. } => "GalleryAction.restorePreview",
             Self::Toggle { .. } => "GalleryAction.toggle",
             Self::Rate { .. } => "GalleryAction.rate",
             Self::ClearSelection => "GalleryAction.clearSelection",

@@ -77,7 +77,7 @@ extern "C" fn callback(
         if let Some(g) = &status.gallery {
             if !g.loading && !g.done {
                 if !g.selected.contains_key(&1) {
-                    if g.items[0].handle != 2 || !g.items[0].preview {
+                    if g.items[0].handle != 2 || g.items[0].preview.is_none() {
                         sink.events.send("bad order".into()).unwrap();
                     }
                     action(Action::Toggle { handle: 1 });

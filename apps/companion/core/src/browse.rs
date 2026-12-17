@@ -1,10 +1,12 @@
 //! Shared Review selection for Camera Remote and PC AUTO SAVE.
 //! One session owns its handles from the initial offer through selection and transfer.
+mod cache;
 pub(crate) mod remote;
 use crate::{
     Event as AppEvent, Phase, Shell, View,
     stage::{self, Inbox},
 };
+use cache::ThumbnailCache;
 use fujimod_fuji_wireless::{
     self as wifi, Connection, Error, Photo, Result,
     import::{Destination, Progress},
@@ -14,7 +16,6 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fs,
-    path::PathBuf,
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -27,6 +28,10 @@ pub(super) type Actions = mpsc::Receiver<Action>;
 #[derive(Debug, Clone, Serialize, Deserialize, facet::Facet)]
 #[repr(C)]
 pub enum GalleryAction {
+    RestorePreview {
+        handle: u32,
+        key: String,
+    },
     Toggle {
         handle: u32,
     },
@@ -89,7 +94,8 @@ pub(super) struct Item {
     pub(crate) id: String,
     pub(crate) photo: Photo,
     pub(crate) saved: bool,
-    pub(crate) preview: bool,
+    pub(crate) preview: Option<String>,
+    pub(crate) revision: u32,
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) protected: bool,
@@ -217,13 +223,25 @@ impl Item {
 fn dispatch(shell: &Shell<'_>, event: Event) {
     shell.event(AppEvent::Browse(event))
 }
-struct Previews(Vec<PathBuf>);
-impl Drop for Previews {
-    fn drop(&mut self) {
-        for file in &self.0 {
-            let _ = fs::remove_file(file);
-        }
+// The receipt key scopes a photo to its camera. A rewritten file may keep
+// that identity, so also bind cached pixels to the camera's modification
+// date and the advertised dimensions and size of this representation.
+fn thumbnail_key(camera: &str, info: &fujimod_ptp::ObjectInfo) -> String {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    digest.update(stage::id(camera, &Photo::from(info)));
+    for field in [
+        info.storage,
+        info.width,
+        info.height,
+        info.thumb_width,
+        info.thumb_height,
+        info.thumb_size,
+    ] {
+        digest.update(field.to_le_bytes());
     }
+    digest.update(info.modification_date.as_bytes());
+    format!("{:x}", digest.finalize())
 }
 
 async fn load_item<S: AsyncRead + AsyncWrite + Unpin>(
@@ -231,15 +249,22 @@ async fn load_item<S: AsyncRead + AsyncWrite + Unpin>(
     camera: &str,
     inbox: &Inbox<'_>,
     remote: Option<&mut remote::Source<'_>>,
-    previews: &mut Previews,
+    previews: &mut ThumbnailCache,
     remaining: u32,
 ) -> Result<Item> {
+    let mut path = None;
+    let mut cached = |info: &fujimod_ptp::ObjectInfo| {
+        let file = previews.lookup(&thumbnail_key(camera, info))?;
+        let data = fs::read(&file).ok()?;
+        path = Some(file);
+        Some(data)
+    };
     let (handle, info, bytes, header) = if let Some(source) = remote {
         let handle = source.gallery.handles[remaining as usize - 1];
         let preview = wifi::remote_session::bounded(
             Duration::from_secs(15),
             std::future::pending(),
-            source.row(session, handle),
+            source.row(session, handle, cached),
         )
         .await?;
         (handle, preview.info, preview.thumbnail, preview.header)
@@ -247,8 +272,9 @@ async fn load_item<S: AsyncRead + AsyncWrite + Unpin>(
         let handle = remaining;
         let info = wifi::object_info(session, handle).await?;
         let photo = Photo::from(&info);
-        let mut bytes = None;
-        if inbox.review_receipt(camera, &photo).is_none()
+        let mut bytes = cached(&info);
+        if bytes.is_none()
+            && inbox.review_receipt(camera, &photo).is_none()
             && info.thumb_format != 0
             && info.thumb_size <= MAX_PREVIEW as u32
         {
@@ -271,14 +297,12 @@ async fn load_item<S: AsyncRead + AsyncWrite + Unpin>(
                 .as_deref()
                 .and_then(|data| crate::shooting::read(data).1)
         });
-    let mut preview = false;
-    if let Some(data) =
-        bytes.filter(|data| data.starts_with(&[0xff, 0xd8]) && data.len() <= MAX_PREVIEW)
-    {
-        let path = inbox.folder.join(format!("{id}.preview"));
-        preview = fs::write(&path, data).is_ok();
-        previews.0.push(path);
-    }
+    let preview = path
+        .or_else(|| {
+            let data = bytes.as_deref().filter(|data| data.len() <= MAX_PREVIEW)?;
+            previews.store(&thumbnail_key(camera, &info), data)
+        })
+        .and_then(|p| p.into_os_string().into_string().ok());
     Ok(Item {
         handle,
         shooting,
@@ -290,6 +314,7 @@ async fn load_item<S: AsyncRead + AsyncWrite + Unpin>(
         photo,
         saved,
         preview,
+        revision: 0,
     })
 }
 
@@ -312,7 +337,14 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
     for _ in actions.try_iter() {}
     dispatch(shell, Event::Open(count));
     let mut last_input = Instant::now();
-    let mut previews = Previews(Vec::new());
+    let mut previews = ThumbnailCache::open(
+        shell
+            .core
+            .thumbnail_folder
+            .get()
+            .cloned()
+            .unwrap_or_else(|| inbox.folder.join("thumbnails")),
+    );
     let mut checked = Instant::now();
     loop {
         if shell.stopped() {
@@ -461,6 +493,39 @@ async fn select<S: AsyncRead + AsyncWrite + Unpin>(
                 g.scanning = None;
                 dispatch(shell, Event::Resume(g));
                 last_input = Instant::now();
+            }
+            Ok(Action::RestorePreview { handle, key }) => {
+                let Some(index) = g
+                    .items
+                    .iter()
+                    .position(|i| i.handle == handle && i.id == key)
+                else {
+                    continue;
+                };
+                let item = &mut g.items[index];
+                if item
+                    .preview
+                    .as_ref()
+                    .is_some_and(|p| !std::path::Path::new(p).exists())
+                {
+                    let refreshed = load_item(
+                        session,
+                        camera,
+                        inbox,
+                        remote.as_deref_mut(),
+                        &mut previews,
+                        count - index as u32,
+                    )
+                    .await?;
+                    if refreshed.id != item.id || refreshed.handle != handle {
+                        return Err(Error::Protocol(
+                            "Camera photo changed while browsing".into(),
+                        ));
+                    }
+                    item.preview = refreshed.preview;
+                    item.revision += 1;
+                    dispatch(shell, Event::Resume(g));
+                }
             }
             Ok(Action::Rate { key, stars }) => {
                 if let Some(item) = g.items.iter_mut().find(|i| i.id == key) {
@@ -621,7 +686,8 @@ mod tests {
                 size: 10,
             },
             saved,
-            preview: false,
+            preview: None,
+            revision: 0,
             shooting: None,
             marks: Marks::default(),
             width: 0,

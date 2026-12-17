@@ -140,7 +140,8 @@ pub struct ImageRow {
     handle: u32,
     selected: bool,
     saved: bool,
-    preview: bool,
+    preview: Option<String>,
+    revision: u32,
     capture_date: String,
     size: u32,
     width: u32,
@@ -1164,7 +1165,8 @@ impl Connection {
                             handle: i.handle,
                             selected: g.selected.contains_key(&i.handle),
                             saved: i.saved,
-                            preview: i.preview,
+                            preview: i.preview.clone(),
+                            revision: i.revision,
                             capture_date: i
                                 .shooting
                                 .as_ref()
