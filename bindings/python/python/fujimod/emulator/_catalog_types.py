@@ -6148,6 +6148,7 @@ class ResetPowerChecksumRegisters(TypedDict, total=False):
 class ResetPowerPeerRules(TypedDict, total=False):
     basis: Required[str]
     echo_input_writes: NotRequired[list[int]]
+    echo_write_masks: NotRequired[dict[str, int] | None]
     stored_registers: NotRequired[list[int]]
 
 
@@ -6277,11 +6278,23 @@ type ResetSpiInputs = ResetFixedSpiInputs | UnknownSpiInput
 class ResetStabilizerLink(TypedDict, total=False):
     basis: Required[str]
     boot_ticks: Required[int]
+    loader: NotRequired[ResetStabilizerLoader | None]
     power: Required[list[ResetGpioPad]]
     ready: Required[ResetGpioPad]
     replies: NotRequired[dict[str, int] | None]
     reset: Required[ResetGpioPad]
     select: Required[ResetSelect]
+
+
+class ResetStabilizerLoader(TypedDict, total=False):
+    basis: Required[str]
+    block_bytes: Required[int]
+    boot_ticks: Required[int]
+    busy_ticks: Required[int]
+    erased: Required[int]
+    read_command: Required[int]
+    read_regions: NotRequired[dict[str, int] | None]
+    write_commands: Required[list[int]]
 
 
 class ResetStatisticsBuffer(TypedDict, total=False):
