@@ -336,8 +336,17 @@ filename, capture timestamp and original byte count. Review also checks
 linked camera connections when the timestamp is present. Independently
 imported photos and subsequent deletions in Photos are outside that history.
 
-The clock button opens Import History. Tap a receipt to see its preview and metadata. Open Original asks
-for access to Photos and enables location updates on editable assets.
+Import History groups photos by import run. Starting another import creates
+a separate group, even for the same camera in the same minute. A receipt
+requires both the run ID and its start time to appear in history or count
+as saved. Tap a photo for its preview and metadata. Open Original asks for
+access to Photos and enables location updates on editable assets.
+
+At the end of a Fujimod Sync run, a connected camera can offer to remove
+the JPEGs just imported. Companion checks that Photos can still find the
+assets before sending a confirmed request. Keep Originals or let the
+prompt expire to leave the files on the SD card. Camera removal targets
+only the matching JPEG. RAW files stay on the camera.
 
 ## Moving the prototype into Crux
 
