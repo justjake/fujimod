@@ -179,11 +179,12 @@ fn single_photo_import(port: u16, trial: Trial) -> Result<Vec<(String, Vec<u8>)>
             // original after transfer, before finish closes the session.
             assert_eq!(info.protection, 0);
             assert_eq!(bytes, photo());
+            // A normal request still succeeds after the final progress update.
+            assert_eq!(object_info(&mut session, 1).await?.filename, info.filename);
             let refusal = session.delete_object(1).await.unwrap_err();
-            assert_eq!(refusal.to_string(), "operation 0x100b returned 0x2002");
-            let retained = object_info(&mut session, 1).await?;
-            assert_eq!(retained.filename, info.filename);
-            assert_eq!(download(&mut session, 1, &retained).await?, bytes);
+            // PC AUTO SAVE replies with the explicit PTP end marker.
+            assert_eq!(refusal.to_string(), "the device ended the session");
+            return Ok(vec![(info.filename, bytes)]);
         }
         finish(session).await?;
         Ok(vec![(info.filename, bytes)])
@@ -708,8 +709,10 @@ fn run_import(body: &str, version: &str, firmware: &str, trial: Trial) {
     };
     let photos = loop {
         observe(camera);
-        if let Ok(result) = received.try_recv() {
-            break result.unwrap();
+        match received.try_recv() {
+            Ok(result) => break result.unwrap(),
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => panic!("PC AUTO SAVE peer stopped"),
         }
         assert!(
             camera.session.board.now() < 400 * camera.ticks_per_second,
@@ -722,6 +725,17 @@ fn run_import(body: &str, version: &str, firmware: &str, trial: Trial) {
         observe(camera);
         eprintln!("X70 location in property buffer: {stored}, in position snapshot: {applied}");
         assert!(stored);
+    }
+    if trial == Trial::DeleteAfterImport {
+        camera.run_for(5.0).unwrap();
+        let [slot] = camera.session.contacts.keys().collect::<Vec<_>>()[..] else {
+            panic!("expected one X70 SD card slot");
+        };
+        let original = camera
+            .session
+            .card_read(slot, &format!("/{PHOTO}"), None, photo().len())
+            .unwrap();
+        assert_eq!(original, photo());
     }
     if already_saved {
         assert!(photos.is_empty());
