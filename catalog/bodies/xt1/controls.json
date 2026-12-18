@@ -75,6 +75,18 @@
           "id": "disp_back_button"
         }
       ]
+    },
+    "service": {
+      "usb": true,
+      "hold": [
+        {
+          "id": "selector.up"
+        },
+        {
+          "id": "shutter_button",
+          "stage": "full"
+        }
+      ]
     }
   },
   "controls": {
@@ -300,10 +312,256 @@
       "location": "top",
       "manual_page": 52,
       "short_name": "EV",
+      "connection_ids": [
+        "controls-adc-4"
+      ],
       "assignable": false,
       "pushable": false,
+      "positions": [
+        {
+          "id": "-3",
+          "label": "-3"
+        },
+        {
+          "id": "-2.7",
+          "label": "-2⅔"
+        },
+        {
+          "id": "-2.3",
+          "label": "-2⅓"
+        },
+        {
+          "id": "-2",
+          "label": "-2"
+        },
+        {
+          "id": "-1.7",
+          "label": "-1⅔",
+          "description": "1/3-step detent; no debug command, located native input only."
+        },
+        {
+          "id": "-1.3",
+          "label": "-1⅓",
+          "description": "1/3-step detent; no debug command, located native input only."
+        },
+        {
+          "id": "-1",
+          "label": "-1"
+        },
+        {
+          "id": "-0.7",
+          "label": "-⅔"
+        },
+        {
+          "id": "-0.3",
+          "label": "-⅓"
+        },
+        {
+          "id": "0",
+          "label": "0"
+        },
+        {
+          "id": "+0.3",
+          "label": "+⅓"
+        },
+        {
+          "id": "+0.7",
+          "label": "+⅔"
+        },
+        {
+          "id": "+1",
+          "label": "+1"
+        },
+        {
+          "id": "+1.3",
+          "label": "+1⅓",
+          "description": "1/3-step detent; no debug command, located native input only."
+        },
+        {
+          "id": "+1.7",
+          "label": "+1⅔",
+          "description": "1/3-step detent; no debug command, located native input only."
+        },
+        {
+          "id": "+2",
+          "label": "+2"
+        },
+        {
+          "id": "+2.3",
+          "label": "+2⅓"
+        },
+        {
+          "id": "+2.7",
+          "label": "+2⅔"
+        },
+        {
+          "id": "+3",
+          "label": "+3"
+        }
+      ],
       "default_function": "Adjust exposure compensation.",
-      "mechanical": false
+      "mechanical": false,
+      "behavior": {
+        "kind": "dial",
+        "motion": {
+          "kind": "positions",
+          "positions": [
+            {
+              "id": "-3",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D-3.0"
+              },
+              "asserted": true
+            },
+            {
+              "id": "-2.7",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D-2.7"
+              },
+              "asserted": true
+            },
+            {
+              "id": "-2.3",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D-2.3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "-2",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D-2.0"
+              },
+              "asserted": true
+            },
+            {
+              "id": "-1.7",
+              "key": {
+                "kind": "native_input",
+                "name": "KEY_EXP_DIAL_M5_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "-1.3",
+              "key": {
+                "kind": "native_input",
+                "name": "KEY_EXP_DIAL_M4_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "-1",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D-1.0"
+              },
+              "asserted": true
+            },
+            {
+              "id": "-0.7",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D-0.7"
+              },
+              "asserted": true
+            },
+            {
+              "id": "-0.3",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D-0.3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "0",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D=0"
+              },
+              "asserted": true
+            },
+            {
+              "id": "+0.3",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D+0.3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "+0.7",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D+0.7"
+              },
+              "asserted": true
+            },
+            {
+              "id": "+1",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D+1.0"
+              },
+              "asserted": true
+            },
+            {
+              "id": "+1.3",
+              "key": {
+                "kind": "native_input",
+                "name": "KEY_EXP_DIAL_P4_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "+1.7",
+              "key": {
+                "kind": "native_input",
+                "name": "KEY_EXP_DIAL_P5_3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "+2",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D+2.0"
+              },
+              "asserted": true
+            },
+            {
+              "id": "+2.3",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D+2.3"
+              },
+              "asserted": true
+            },
+            {
+              "id": "+2.7",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D+2.7"
+              },
+              "asserted": true
+            },
+            {
+              "id": "+3",
+              "key": {
+                "kind": "debug_key",
+                "name": "E-D+3.0"
+              },
+              "asserted": true
+            }
+          ]
+        },
+        "endless": false
+      }
     },
     "fn1_button": {
       "name": "Fn1 button (function button 1)",
@@ -340,10 +598,20 @@
       "location": "rear",
       "manual_page": 62,
       "face": "FOCUS/ASSIST",
+      "connection_ids": [
+        "controls-adc-9"
+      ],
       "assignable": false,
-      "pushable": false,
+      "pushable": true,
       "default_function": "Zoom in on the current focus area; press again to cancel. Press and hold to display manual-focus assist options.",
-      "mechanical": false
+      "mechanical": false,
+      "behavior": {
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "FOCUS"
+        }
+      }
     },
     "focus_mode_selector": {
       "name": "Focus mode selector",
@@ -837,10 +1105,229 @@
       "location": "top",
       "manual_page": 47,
       "short_name": "SPEED",
+      "connection_ids": [
+        "controls-adc-3"
+      ],
       "assignable": false,
       "pushable": false,
+      "positions": [
+        {
+          "id": "A",
+          "label": "A"
+        },
+        {
+          "id": "B",
+          "label": "B"
+        },
+        {
+          "id": "T",
+          "label": "T"
+        },
+        {
+          "id": "1",
+          "label": "1"
+        },
+        {
+          "id": "1/2",
+          "label": "2"
+        },
+        {
+          "id": "1/4",
+          "label": "4"
+        },
+        {
+          "id": "1/8",
+          "label": "8"
+        },
+        {
+          "id": "1/15",
+          "label": "15"
+        },
+        {
+          "id": "1/30",
+          "label": "30"
+        },
+        {
+          "id": "1/60",
+          "label": "60"
+        },
+        {
+          "id": "1/125",
+          "label": "125"
+        },
+        {
+          "id": "1/180",
+          "label": "180",
+          "description": "X flash-sync speed; no debug command, located native input only."
+        },
+        {
+          "id": "1/250",
+          "label": "250"
+        },
+        {
+          "id": "1/500",
+          "label": "500"
+        },
+        {
+          "id": "1/1000",
+          "label": "1000"
+        },
+        {
+          "id": "1/2000",
+          "label": "2000"
+        },
+        {
+          "id": "1/4000",
+          "label": "4000"
+        }
+      ],
       "default_function": "Select shutter speed or A (auto); T selects a timed exposure and B selects bulb exposure.",
-      "mechanical": false
+      "mechanical": false,
+      "behavior": {
+        "kind": "dial",
+        "motion": {
+          "kind": "positions",
+          "positions": [
+            {
+              "id": "A",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-A"
+              },
+              "asserted": true
+            },
+            {
+              "id": "B",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-B"
+              },
+              "asserted": true
+            },
+            {
+              "id": "T",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-T"
+              },
+              "asserted": true
+            },
+            {
+              "id": "1",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/1"
+              },
+              "asserted": true
+            },
+            {
+              "id": "1/2",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/2"
+              },
+              "asserted": true
+            },
+            {
+              "id": "1/4",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/4"
+              },
+              "asserted": true
+            },
+            {
+              "id": "1/8",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/8"
+              },
+              "asserted": true
+            },
+            {
+              "id": "1/15",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/15"
+              },
+              "asserted": true
+            },
+            {
+              "id": "1/30",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/30"
+              },
+              "asserted": true
+            },
+            {
+              "id": "1/60",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/60"
+              },
+              "asserted": true
+            },
+            {
+              "id": "1/125",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/125"
+              },
+              "asserted": true
+            },
+            {
+              "id": "1/180",
+              "key": {
+                "kind": "native_input",
+                "name": "KEY_SHUTTER_DIAL_1_180"
+              },
+              "asserted": true
+            },
+            {
+              "id": "1/250",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/250"
+              },
+              "asserted": true
+            },
+            {
+              "id": "1/500",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/500"
+              },
+              "asserted": true
+            },
+            {
+              "id": "1/1000",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/1000"
+              },
+              "asserted": true
+            },
+            {
+              "id": "1/2000",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/2000"
+              },
+              "asserted": true
+            },
+            {
+              "id": "1/4000",
+              "key": {
+                "kind": "debug_key",
+                "name": "S-1/4000"
+              },
+              "asserted": true
+            }
+          ]
+        },
+        "endless": false
+      }
     },
     "shutter_speed_dial_lock_release": {
       "name": "Dial lock release",

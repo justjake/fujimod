@@ -49,5 +49,6 @@ futures-lite.workspace = true
 fujimod-emulator-ip-arm.workspace = true
 fujimod-emulator-parts-cyw43455.workspace = true
 fujimod-emulator-xp5-board.workspace = true
+fujimod-catalog-wiring.workspace = true
 fujimod-firmware.workspace = true
 png = "0.18"
