@@ -200,7 +200,7 @@ class ReceiverTest {
             assertThrows(IllegalStateException::class.java) { reservation.prepare(asset) }
             core.update(Event.Navigate(Tab.REVIEW))
             core.update(Event.History)
-            val row = core.view.connection.history.single()
+            val row = core.view.connection.history.single().rows.single()
             assertTrue(row.tagged)
             assertEquals(asset, row.asset)
 

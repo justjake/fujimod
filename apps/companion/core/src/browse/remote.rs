@@ -92,6 +92,7 @@ pub(super) async fn download<S: AsyncRead + AsyncWrite + Unpin>(
     shell: &Shell<'_>,
     selected: BTreeMap<u32, Photo>,
 ) -> Result<u32> {
+    inbox.begin_import();
     let camera = &source.request.camera;
     let gallery = source.gallery;
     let mut status = Progress {

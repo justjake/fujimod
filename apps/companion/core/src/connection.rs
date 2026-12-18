@@ -1,6 +1,7 @@
 //! Decisions about receiving, independent of worker and OS lifetimes.
 use crate::bodies::BodyOption;
 use crate::profiles::{CameraBook, CameraDirectory, CameraSlot, PairingKind};
+use crate::transfer::Receipt;
 use crate::{Phase, Transfers, View, browse::GalleryAction};
 use crux_core::capability::Operation;
 use facet::Facet;
@@ -161,6 +162,114 @@ pub struct ImportRow {
     asset: Option<String>,
     metadata: Vec<String>,
 }
+
+impl From<&Receipt> for ImportRow {
+    fn from(r: &Receipt) -> Self {
+        let mut metadata = vec![];
+        if let Some(s) = r.shooting.as_ref() {
+            metadata.extend(s.lens.clone());
+            metadata.extend(s.film.clone());
+            if let Some([w, h]) = s.dimensions {
+                metadata.push(format!("{w} × {h}"))
+            }
+            metadata.extend(
+                s.exposure()
+                    .into_iter()
+                    .map(|v| format!("{}  {}", v.title, v.value)),
+            );
+        }
+        Self {
+            key: r.item.id.clone(),
+            filename: r.item.photo.filename.clone(),
+            camera: if r.item.camera.starts_with("remote:") {
+                r.model.clone().unwrap_or_else(|| "Camera Remote".into())
+            } else if r.item.camera.len() == 32
+                && r.item.camera.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                r.model.clone().unwrap_or_else(|| "Fujimod".into())
+            } else {
+                r.item.camera.clone()
+            },
+            capture_date: r.item.photo.capture_date.clone(),
+            tagged: r.tagged,
+            asset: r.asset_id.clone(),
+            metadata,
+        }
+    }
+}
+
+#[derive(Serialize, Facet)]
+pub struct ImportRun {
+    id: String,
+    /// Unix seconds. Receipts predating run tracking share a timeless group.
+    started: f64,
+    camera: String,
+    pub(crate) total: u32,
+    rows: Vec<ImportRow>,
+}
+
+fn import_history(items: &[Receipt], page: usize) -> (Vec<ImportRun>, bool) {
+    const PAGE_SIZE: usize = 48;
+    // The journal is oldest first. Queues from different cameras can interleave.
+    let mut groups = std::collections::HashMap::<_, Vec<&Receipt>>::new();
+    for receipt in items.iter().rev() {
+        groups
+            .entry(receipt.run_id.as_deref())
+            .or_default()
+            .push(receipt);
+    }
+    let mut groups: Vec<_> = groups
+        .into_iter()
+        .map(|(id, items)| {
+            let started = if id.is_some() {
+                let first = items.last().unwrap();
+                first
+                    .run_started
+                    .unwrap_or(first.saved + crate::transfer::APPLE_EPOCH)
+            } else {
+                0.
+            };
+            (id, started, items)
+        })
+        .collect();
+    groups.sort_unstable_by(|a, b| {
+        b.0.is_some()
+            .cmp(&a.0.is_some())
+            .then_with(|| b.1.total_cmp(&a.1))
+            .then_with(|| b.0.cmp(&a.0))
+    });
+
+    // Page by whole runs. Only materialize metadata for the visible page.
+    let mut history = Vec::new();
+    let mut current = 0;
+    let mut used = 0;
+    for (id, started, items) in groups {
+        if used > 0 && used + items.len() > PAGE_SIZE {
+            if current == page {
+                return (history, true);
+            }
+            current += 1;
+            used = 0;
+        }
+        used += items.len();
+        if current == page {
+            let rows: Vec<_> = items.into_iter().map(ImportRow::from).collect();
+            history.push(ImportRun {
+                id: id.unwrap_or("earlier").to_owned(),
+                started,
+                camera: if id.is_some() {
+                    rows[0].camera.clone()
+                } else {
+                    "Earlier Imports".into()
+                },
+                total: rows.len() as u32,
+                rows,
+            });
+        }
+    }
+    (history, false)
+}
+
 #[derive(Serialize, Facet)]
 pub struct Recovery {
     token: String,
@@ -235,7 +344,7 @@ pub struct ConnectionScreen {
     gallery_count: u32,
     import_count: u32,
     pub(crate) selected: u32,
-    pub(crate) history: Vec<ImportRow>,
+    pub(crate) history: Vec<ImportRun>,
     pub(crate) more_history: bool,
     pub(crate) recovery: Vec<Recovery>,
 }
@@ -907,42 +1016,10 @@ impl Connection {
             .gallery
             .as_ref()
             .filter(|_| active && review.as_ref() == Some(&s.camera));
-        let mut history = vec![];
         let archive = service.archive.lock().unwrap();
-        if let Some(page) = history_page {
-            for r in archive.items.iter().rev().skip(page * 48).take(48) {
-                let mut metadata = vec![];
-                if let Some(s) = r.shooting.as_ref() {
-                    metadata.extend(s.lens.clone());
-                    metadata.extend(s.film.clone());
-                    if let Some([w, h]) = s.dimensions {
-                        metadata.push(format!("{w} × {h}"))
-                    }
-                    metadata.extend(
-                        s.exposure()
-                            .into_iter()
-                            .map(|v| format!("{}  {}", v.title, v.value)),
-                    );
-                }
-                history.push(ImportRow {
-                    key: r.item.id.clone(),
-                    filename: r.item.photo.filename.clone(),
-                    camera: if r.item.camera.starts_with("remote:") {
-                        r.model.clone().unwrap_or_else(|| "Camera Remote".into())
-                    } else if r.item.camera.len() == 32
-                        && r.item.camera.bytes().all(|b| b.is_ascii_hexdigit())
-                    {
-                        r.model.clone().unwrap_or_else(|| "Fujimod".into())
-                    } else {
-                        r.item.camera.clone()
-                    },
-                    capture_date: r.item.photo.capture_date.clone(),
-                    tagged: r.tagged,
-                    asset: r.asset_id.clone(),
-                    metadata,
-                })
-            }
-        }
+        let (history, more_history) = history_page
+            .map(|page| import_history(&archive.items, page))
+            .unwrap_or_default();
         let slot = self.directory.current();
         let showing_paired = slot.sync.is_some();
         let monitors = service.monitor();
@@ -1209,7 +1286,7 @@ impl Connection {
                 .unwrap_or_default(),
             selected: g.map_or(0, |g| g.selected.len() as u32),
             history,
-            more_history: history_page.is_some_and(|p| archive.items.len() > (p + 1) * 48),
+            more_history,
             recovery: archive
                 .interrupted
                 .iter()
@@ -1225,6 +1302,79 @@ impl Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn imported(key: u32, run: Option<(&str, f64)>) -> Receipt {
+        Receipt {
+            item: crate::transfer::Delivery {
+                id: format!("thumbnail-{key}"),
+                camera: "remote:primary".into(),
+                photo: fujimod_fuji_wireless::Photo {
+                    filename: format!("{key}.JPG"),
+                    capture_date: String::new(),
+                    size: 1,
+                },
+            },
+            run_id: run.map(|(id, _)| id.to_owned()),
+            run_started: run.map(|(_, started)| started),
+            saved: f64::from(key),
+            model: Some("X70".into()),
+            shooting: None,
+            tagged: false,
+            asset_id: Some(format!("asset-{key}")),
+        }
+    }
+
+    #[test]
+    fn history_groups_interleaved_receipts_by_action_and_orders_by_start() {
+        let a = Some(("first", 1_800_000_000.25));
+        let b = Some(("second", 1_800_000_000.5));
+        let items = [
+            imported(1, None),
+            imported(2, a),
+            imported(3, b),
+            imported(4, a),
+            imported(5, None),
+        ];
+        let (runs, more) = import_history(&items, 0);
+        assert!(!more);
+        assert_eq!(runs.len(), 3);
+        assert_eq!(runs[0].id, "second");
+        assert_eq!(runs[0].started, 1_800_000_000.5);
+        assert_eq!(runs[0].camera, "X70");
+        assert_eq!(runs[0].total, 1);
+        assert_eq!(runs[1].id, "first");
+        assert_eq!(runs[1].total, 2);
+        assert_eq!(runs[1].rows[0].key, "thumbnail-4");
+        assert_eq!(runs[1].rows[0].asset.as_deref(), Some("asset-4"));
+        assert_eq!(runs[1].rows[1].key, "thumbnail-2");
+        assert_eq!(runs[2].id, "earlier");
+        assert_eq!(runs[2].camera, "Earlier Imports");
+        assert_eq!(runs[2].started, 0.);
+        assert_eq!(runs[2].total, 2);
+        assert_eq!(runs[2].rows[0].camera, "X70");
+    }
+
+    #[test]
+    fn history_pages_never_split_a_run_even_if_it_exceeds_the_page_budget() {
+        let mut items = vec![imported(0, None)];
+        items.extend((1..=60).map(|i| imported(i, Some(("large", 1.)))));
+        items.extend((61..=90).map(|i| imported(i, Some(("middle", 2.)))));
+        items.extend((91..=120).map(|i| imported(i, Some(("latest", 3.)))));
+        for (page, id, count, expected_more) in [
+            (0, "latest", 30, true),
+            (1, "middle", 30, true),
+            (2, "large", 60, true),
+            (3, "earlier", 1, false),
+        ] {
+            let (runs, more) = import_history(&items, page);
+            assert_eq!(runs.len(), 1);
+            assert_eq!(runs[0].id, id);
+            assert_eq!(runs[0].rows.len(), count);
+            assert_eq!(more, expected_more);
+        }
+        let (runs, more) = import_history(&items, usize::MAX);
+        assert!(runs.is_empty() && !more);
+    }
+
     #[test]
     fn destination_fits_discovery_and_ptp() {
         for (input, expected) in [

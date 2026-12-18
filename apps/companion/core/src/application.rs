@@ -82,6 +82,8 @@ pub enum Event {
     Connection(Connect),
     History,
     HistoryPage(u32),
+    Cleanup(String, bool),
+    DismissCleanup,
     Apply(WriteSetting),
     ResetStudio,
     RefreshCamera(String),
@@ -230,6 +232,8 @@ pub struct Screen {
     settings: Browser,
     connection: ConnectionScreen,
     history: Option<u32>,
+    cleanup: Option<crate::cleanup::CleanupPrompt>,
+    cleanup_result: Option<String>,
     apply: Option<SettingAction>,
     needs_refresh: bool,
     can_reset: bool,
@@ -363,6 +367,8 @@ impl App for Companion {
                 }
             }
             Event::OpenLibrary => m.library = true,
+            Event::Cleanup(id, erase) => self.transfers.cleanup.respond(&id, erase),
+            Event::DismissCleanup => self.transfers.cleanup.report(None),
             Event::History => m.history = Some(0),
             Event::HistoryPage(page) if m.history.is_some() => m.history = Some(page as usize),
             Event::HistoryPage(_) => {}
@@ -568,6 +574,8 @@ impl App for Companion {
             connection: m
                 .connection
                 .view(&self.transfers, m.history.filter(|_| m.tab == Tab::Review)),
+            cleanup: self.transfers.cleanup.prompt(),
+            cleanup_result: self.transfers.cleanup.result(),
             history: m.history.map(|p| p as u32),
             apply: m.action(),
             can_reset: self.studio && !m.cameras.iter().any(|body| body.pending),
@@ -829,6 +837,8 @@ mod tests {
         let empty = size();
         for i in 0..1200 {
             service.archive.lock().unwrap().items.push(Receipt {
+                run_id: Some((i / 12).to_string()),
+                run_started: Some((i / 12) as f64),
                 item: Delivery {
                     id: i.to_string(),
                     camera: "X70".into(),

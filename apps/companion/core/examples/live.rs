@@ -75,6 +75,7 @@ fn main() -> Result<()> {
         return Err("Invalid proof".into());
     }
     let offer = Offer {
+        erase_token: Default::default(),
         filename: name.into(),
         capture_date: date.clone(),
         size: bytes.len() as u32,

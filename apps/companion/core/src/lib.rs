@@ -1,6 +1,7 @@
 //! Native shells exchange generated Crux events, views and requests.
 mod activity;
 mod application;
+mod cleanup;
 mod delivery;
 mod timeline;
 pub use application::Companion;

@@ -17,9 +17,42 @@ pub struct Delivery {
     pub photo: Photo,
 }
 
+/// Created once per import action, even when the same gallery stays open.
+#[derive(Clone, Debug)]
+pub(crate) struct ImportBatch {
+    pub id: String,
+    pub started: f64,
+}
+
+impl ImportBatch {
+    pub fn start() -> Self {
+        use std::sync::atomic::AtomicU64;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        // Distinguish actions even when the system clock returns the same tick.
+        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        Self {
+            id: format!("{:032x}-{sequence:016x}", now.as_nanos()),
+            started: now.as_secs_f64(),
+        }
+    }
+}
+
+/// Seconds between the Unix epoch and the Apple reference date (2001-01-01).
+pub(crate) const APPLE_EPOCH: f64 = 978_307_200.0;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Receipt {
     pub item: Delivery,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    /// Unix seconds, independent of the Apple reference date used by saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_started: Option<f64>,
     pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shooting: Option<Box<crate::shooting::Shooting>>,
@@ -145,6 +178,7 @@ struct RemoteReview {
 
 #[derive(Default)]
 pub struct Transfers {
+    pub(crate) cleanup: crate::cleanup::Cleanup,
     remote: Mutex<RemoteReview>,
     pub(crate) registrations: crate::registration::Registrations,
     pub(crate) monitor: Mutex<crate::delivery::Monitors>,
