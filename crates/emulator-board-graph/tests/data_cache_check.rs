@@ -13,7 +13,7 @@ use fujimod_emulator::board::{
     bus::{Bus, Mode},
     factory,
 };
-use fujimod_emulator_board_graph::{assemble, check_data_cache, value};
+use fujimod_emulator_board_graph::{assemble, check_data_cache, time_data_cache, value};
 use fujimod_emulator_cpu::Register;
 
 const CODE: u64 = 0x10_0000;
@@ -181,4 +181,101 @@ fn checked_ranges_survive_the_graph_value_a_board_is_rebuilt_from() {
         .unwrap();
     assert_eq!(cache.checked, vec![MOD_REGION]);
     assert_eq!((cache.line_bytes, cache.sets, cache.ways), (32, 128, 4));
+}
+
+const LDR_R0_R1_POST_32: u32 = 0xe491_0020; // ldr r0, [r1], #32
+const ADD_R5_1: u32 = 0xe285_5001; // add r5, r5, #1
+const BACK_ONE: u32 = 0xeaff_fffd; // b to the add
+
+/// The caches on, then 64 loads of consecutive lines from `address`, then
+/// a loop that counts in r5 until the run's entries are spent.
+fn lines(address: u32, uncached: bool) -> Vec<u8> {
+    let mut code = program(address, &[]);
+    // Replace the store, the alias load and the halt with the loads.
+    code.truncate(code.len() - 4 * 4);
+    let mut words = Vec::new();
+    if uncached {
+        words.push(orr(1, 1, 1, 1)); // r1 |= 0x40000000
+    }
+    words.extend([LDR_R0_R1_POST_32; 64]);
+    words.extend([ADD_R5_1, BACK_ONE]);
+    code.extend(words.iter().flat_map(|word| word.to_le_bytes()));
+    code
+}
+
+const ENTRIES: u64 = 20_000;
+
+/// Run `lines(INSIDE, uncached)` for [`ENTRIES`] entries with the data caches timed
+/// or not: the count the loop reached, the board's ticks, and the processors'
+/// profiles.
+fn timed_run(
+    timed: bool,
+    uncached: bool,
+) -> (u64, u64, Vec<Option<fujimod_emulator_cpu::DataCacheProfile>>) {
+    let selection = ReferenceCatalog::bundled()
+        .unwrap()
+        .resolve("x70", "x70-110")
+        .unwrap();
+    let mut graph = graph();
+    if timed {
+        time_data_cache(&mut graph, &selection).unwrap();
+    }
+    let mut board = board(graph);
+    board.write_memory(0, CODE, &lines(INSIDE, uncached)).unwrap();
+    board.run_for_instructions(ENTRIES, ENTRIES as usize).unwrap();
+    (
+        board.read_register(0, fujimod_emulator_cpu::arm::CORE[5]).unwrap(),
+        board.now(),
+        board.data_cache_profiles().unwrap(),
+    )
+}
+
+#[test]
+fn timing_charges_the_catalogs_fill_cycles_on_the_x70_graph() {
+    let selection = ReferenceCatalog::bundled()
+        .unwrap()
+        .resolve("x70", "x70-110")
+        .unwrap();
+    let fill = selection.soc.processors[0]
+        .rprofile
+        .and_then(|profile| profile.data_cache)
+        .and_then(|cache| cache.timing)
+        .expect("the EXR II catalog record declares data-cache timing")
+        .fill_cycles as u64;
+    let (plain_count, plain_ticks, untimed) = timed_run(false, false);
+    assert_eq!(untimed, vec![None, None]);
+    let (count, ticks, profiles) = timed_run(true, false);
+    let profile = profiles[0].clone().unwrap();
+    assert_eq!((profile.fills, profile.write_backs), (64, 0));
+    assert_eq!(profile.stall_entries, 64 * fill);
+    // The same virtual time holds fewer instructions: the loop's two per
+    // count gave way to the stall.
+    assert_eq!(ticks, plain_ticks);
+    assert_eq!(plain_count - count, 64 * fill / 2);
+    // Through the uncached alias the same loads cost nothing.
+    let (count, _, profiles) = timed_run(true, true);
+    assert_eq!(profiles[0].clone().unwrap().fills, 0);
+    // One more instruction (the alias) than the plain run.
+    assert!(plain_count - count <= 1, "{count} vs {plain_count}");
+}
+
+#[test]
+fn timing_survives_the_graph_value_a_board_is_rebuilt_from() {
+    let selection = ReferenceCatalog::bundled()
+        .unwrap()
+        .resolve("x70", "x70-110")
+        .unwrap();
+    let mut timed = graph();
+    time_data_cache(&mut timed, &selection).unwrap();
+    let rebuilt: factory::Graph =
+        serde_json::from_value(value(&selection, &timed, RATE)).unwrap();
+    for processor in &rebuilt.processors {
+        let cache = processor
+            .rprofile
+            .as_ref()
+            .and_then(|rprofile| rprofile.data_cache.as_ref())
+            .unwrap();
+        assert!(cache.timing.is_some());
+        assert!(cache.checked.is_empty());
+    }
 }
