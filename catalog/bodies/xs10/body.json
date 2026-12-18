@@ -164,7 +164,7 @@
         "step_ticks": 1440000
       },
       "gpio_interrupts": {
-        "basis": "Emulated X-S10 3.11 enables GIC 167 and 168 on CPU 0. GPIO 0.0 and 0.1 are released high at reset. With the two active-low routes, stock scanner rows 4 (S1) and 5 (S2) follow half press, full press, and release. Verified in stock REC with virtual SDHC. Stabilizer ready pad 0.4 on two level-sensitive interrupt inputs, as on the X-T4: GIC 171 is asserted while the pad is low (the controller has booted after its reset release) and GIC 155 while it is high (the controller has answered the first frame of its link).",
+        "basis": "Emulated X-S10 3.11 enables GIC 167 and 168 on CPU 0. GPIO 0.0 and 0.1 are released high at reset. With the two active-low routes, stock scanner rows 4 (S1) and 5 (S2) follow half press, full press, and release. Verified in stock REC with virtual SDHC. Stabilizer ready pad 0.4 on two level-sensitive interrupt inputs, as on the X-T4: GIC 171 is asserted while the pad is low (the controller has booted after its reset release) and GIC 155 while it is high (the controller has answered the first frame of its link). Lens-ready pad 15.1 as on the X-T4: the X-S10 3.11 interrupt source table (0x015abe0c) is identical to the X-T4 2.12 table (0x015836bc) in its first 160 rows, including rows 0x6f to 0x72 that give GIC 166 for the pad high and GIC 182 for the pad low; the mount declares GIC 182 on its ready connection and this route is the pad-high line. The pad rests low and only a mounted lens drives it.",
         "routes": [
           {
             "port": 0,
@@ -189,6 +189,12 @@
             "pin": 1,
             "line": 168,
             "active_high": false
+          },
+          {
+            "port": 15,
+            "pin": 1,
+            "line": 166,
+            "active_high": true
           }
         ]
       },
@@ -1086,7 +1092,26 @@
       "thermal-0",
       "thermal-10",
       "thermal-11"
-    ]
+    ],
+    "xp4_lens_mount": {
+      "controller_id": "spi0",
+      "detect_connection_id": "xs10-lens-detect",
+      "sense_connection_ids": [
+        "xs10-lens-sense-0",
+        "xs10-lens-sense-1",
+        "xs10-lens-sense-2",
+        "xs10-lens-sense-3"
+      ],
+      "supply_connection_ids": [
+        "xs10-lens-supply-0",
+        "xs10-lens-supply-1"
+      ],
+      "ready_connection_id": "xs10-lens-ready",
+      "lens_part_id": "xf16-80-lens",
+      "mounted": true,
+      "miso_high": true,
+      "supply_data_only": true
+    }
   },
   "power_supply": {
     "resource": "power-controller",
@@ -1274,12 +1299,138 @@
           "channel": 9
         }
       ]
+    },
+    {
+      "id": "xs10-lens-detect",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 0,
+          "pin": 11,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xs10-lens-supply-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 12,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xs10-lens-supply-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 1,
+          "pin": 13,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xs10-lens-sense-0",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 0,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xs10-lens-sense-1",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 1,
+          "active_level": false
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xs10-lens-sense-2",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 2,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xs10-lens-sense-3",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 0,
+          "active_level": true
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
+    },
+    {
+      "id": "xs10-lens-ready",
+      "kind": "lens",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 15,
+          "pin": 1,
+          "active_level": false
+        },
+        {
+          "kind": "interrupt",
+          "controller_id": "gic-distributor",
+          "line": 182
+        }
+      ],
+      "evidence": {
+        "kind": "stand-in"
+      }
     }
   ],
   "parts": [
     "xs10-serial-nor",
     "xs10-power-registers",
-    "xt3-image-sensor"
+    "xt3-image-sensor",
+    "xf16-80-lens"
   ],
   "wiring": [
     {
