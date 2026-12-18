@@ -1,0 +1,170 @@
+{
+  "schema": 1,
+  "source": {
+    "firmware": "FWUP0011.DAT",
+    "version": "2.22",
+    "size": 20633088,
+    "sha256": "d51108e476e1028a18472df2797c8d81a22736e0b90a48b02b0ddc278ba91fba",
+    "main_elf_sha256": "ca75a2e7cfdf5d21957deb9590aa6591434b8c93a8c962189daea2a89abd6fc9",
+    "upstream_catalog_base": "b317664a01be7f307a66a9e67b2663f1952ae60d",
+    "physical_hardware_qualified": false,
+    "installable_dat_produced": false
+  },
+  "container": {
+    "status": "pass",
+    "sections": [
+      {
+        "name": "(first)",
+        "offset": 0,
+        "size": 6721536
+      },
+      {
+        "name": "ND1",
+        "offset": 6721792,
+        "size": 13751296
+      },
+      {
+        "name": "IPL",
+        "offset": 20473344,
+        "size": 131072
+      },
+      {
+        "name": "PTBL",
+        "offset": 20604672,
+        "size": 4096
+      },
+      {
+        "name": "A9262",
+        "offset": 20609024,
+        "size": 23808
+      }
+    ]
+  },
+  "offline_verifiers": {
+    "status": "pass",
+    "environment": "Python 3.11, pyelftools, unicorn 2.1.4; all scripts rerun from the hash-bound DAT on 2026-12-06",
+    "ipl_handoff": {
+      "status": "pass",
+      "entry": 587202960,
+      "entry_hex": "0x23000190",
+      "read_success_stop": "0x23000190",
+      "read_failure_stop": "0x60",
+      "note": "Stock IPL reads storage and reaches the application task entry; storage responses are simulated. Boot ROM and physical SD boot are not covered."
+    },
+    "update_file_lifecycle": {
+      "status": "pass",
+      "scripts": [
+        "verify_xa3_close_record.py",
+        "verify_xa3_direct_read.py",
+        "verify_xa3_file_handle_alloc.py",
+        "verify_xa3_file_record_pool.py",
+        "verify_xa3_shortname_search.py",
+        "verify_xa3_update_close_wrapper.py",
+        "verify_xa3_update_file_lifecycle.py",
+        "verify_xa3_update_file_size.py",
+        "verify_xa3_update_open.py",
+        "verify_xa3_update_read_control.py",
+        "verify_xa3_update_read_wrapper.py",
+        "verify_xa3_update_short_parse.py"
+      ],
+      "facts": {
+        "short_name": "FWUP0011DAT",
+        "open_chain": [
+          "0x00175DF4",
+          "0x00174498",
+          "0x00176278",
+          "0x001E78D4"
+        ],
+        "close_chain": [
+          "0x00192F0C",
+          "0x00176164",
+          "0x00174508",
+          "0x001E7624",
+          "0x002E8D3C",
+          "0x002EF4C0"
+        ],
+        "record_pool": {
+          "count": 11,
+          "stride": 1096,
+          "stride_hex": "0x448"
+        },
+        "handle_globals_all_equal": "0xC1209514"
+      }
+    },
+    "graphics": {
+      "status": "pass",
+      "facts": {
+        "graphics_base": "0x301D0000",
+        "status_wait_address": "0x301D0014",
+        "status_wait_mask": "0x800",
+        "mask_bytes": 46080,
+        "mask_dimensions": [
+          96,
+          480
+        ],
+        "rotation_slots": 11,
+        "rotation_slot_bytes": 8192,
+        "contour_segment_types": [
+          0,
+          2,
+          4,
+          10
+        ],
+        "vg_masking": "0x1130",
+        "vg_scissoring": "0x1131",
+        "fill_mask": "0x1501"
+      }
+    },
+    "title_metrics": {
+      "status": "pass",
+      "cases": [
+        {
+          "label": "shooting menu",
+          "chars": 4,
+          "font_param": 30,
+          "width_px": 120,
+          "draw_x": 142,
+          "draw_y": 6
+        },
+        {
+          "label": "my shooting menu",
+          "chars": 6,
+          "font_param": 30,
+          "width_px": 180,
+          "draw_x": 142,
+          "draw_y": 6
+        },
+        {
+          "label": "my shooting menu x3",
+          "chars": 18,
+          "font_param": 30,
+          "fallback_font_param": 19,
+          "width_before_px": 540,
+          "width_after_px": 342,
+          "draw_x": 142,
+          "draw_y": 6
+        }
+      ],
+      "note": "Software-reconstructed outline coordinates are not screen pixels; physical LCD placement is unverified."
+    }
+  },
+  "menu_catalog": {
+    "status": "pass",
+    "languages": 35,
+    "resource_id_title": "0x013B",
+    "output": "offline HTML/JSON preview only, not a firmware image"
+  },
+  "usb_readonly_observation": {
+    "status": "measured",
+    "vid_pid": "04CB:02CE",
+    "object_count": 371,
+    "jpeg": 363,
+    "raf": 4,
+    "mov": 4,
+    "declared_ptp_events": "4002-4009; no physical menu/OK events observed",
+    "note": "Object counts only. Does not qualify boot, control mapping or modification."
+  },
+  "current_upstream_runtime_rebuilt": false,
+  "physical_hardware_qualified": false,
+  "installable_dat_produced": false
+}

@@ -1,0 +1,79 @@
+{
+  "schema": 1,
+  "firmware_id": "xa3-222",
+  "note": "Evidence kinds follow crates/catalog/src/provenance.rs: Measured, Located, Inferred, StandIn. This file is a research annotation, not a catalog record. Generated catalog files are not edited here.",
+  "findings": [
+    {
+      "id": "boot-reset-release",
+      "kind": "located",
+      "addresses": ["0x3fff0000", "0x3fff0020"],
+      "facts": ["reset vector e59ff018", "branch target 0x00011800"],
+      "relation": "independently corroborates catalog/firmware/xa3/2.22/firmware.json reset_release checks",
+      "physical_qualified": false
+    },
+    {
+      "id": "ipl-handoff",
+      "kind": "located",
+      "addresses": ["0x23000190", "0x23000418", "0x30000920"],
+      "facts": ["stock IPL entry at 0x23000190", "storage read call modeled at 0x418", "status bit at 0x30000920 releases hardware wait loop"],
+      "relation": "corroborates static sd-facts; does not qualify Boot ROM or physical SD boot",
+      "physical_qualified": false
+    },
+    {
+      "id": "input-mailbox",
+      "kind": "located",
+      "addresses": ["0x001C6EEC", "0x3008C114", "0xC1221DB4", "0x00147178", "0xC0D932A0"],
+      "facts": ["mailbox type 0x0104", "interrupt reads byte from 0x3008C114 into 0xC1221DB4", "active descriptor 0xC0D932A0", "callback 0x00147178", "bit 17 (0x20000) suspends the event", "timer slot 3 refreshes at 90000 counts"],
+      "relation": "upstream control-ids.generated.json lists only six debug keys and has null native_key_names, event_translation and input_readers",
+      "physical_qualified": false
+    },
+    {
+      "id": "menu-open-command",
+      "kind": "inferred",
+      "addresses": ["0x0001DCC4", "0x0001DCC8"],
+      "facts": ["CB49 rewritten to CB4A", "CB09 rewritten to CB0A"],
+      "relation": "candidate for opening the shooting menu; ordinary MENU/OK mapping remains unproven without physical capture",
+      "physical_qualified": false
+    },
+    {
+      "id": "update-file-lifecycle",
+      "kind": "located",
+      "addresses": ["0x00175DF4", "0x00174498", "0x00176278", "0x001E78D4", "0x00192F0C", "0x00176164", "0x00174508", "0x001E7624", "0x002E8D3C", "0x002EF4C0", "0x001741E0"],
+      "facts": ["short name FWUP0011DAT matches the scanner at 0x001741E0", "open and close chains are distinct", "record pool has 11 records of 0x448 bytes", "handle globals at 0x173F10, 0x1759AC and 0x18CE74 all resolve to 0xC1209514"],
+      "relation": "supports upstream card-files and mod-target facts, which are currently stale or not-run",
+      "physical_qualified": false
+    },
+    {
+      "id": "osd-first-submit",
+      "kind": "located",
+      "addresses": ["0x003ECC44", "0x003ECD30", "0x00453460"],
+      "facts": ["first OSD commit passes through 0x003ECC44 and 0x003ECD30 to eglSwapBuffers at 0x00453460"],
+      "relation": "graphics pipeline evidence; no pixel or LCD measurement",
+      "physical_qualified": false
+    },
+    {
+      "id": "graphics-and-mask",
+      "kind": "located",
+      "addresses": ["0x301D0000", "0x301D0014", "0xC1281E28", "0x00455E64", "0x00459D1C", "0x004597B4", "0x0045A344"],
+      "facts": ["graphics register base 0x301D0000", "status wait bit 0x800 at 0x301D0014", "mask allocation 46080 bytes (96 x 480)", "11 rotation slots of 8192 bytes", "OpenVG constants VG_MASKING 0x1130, VG_SCISSORING 0x1131, fill mask 0x1501", "contour segment types 0, 2, 4 and 10"],
+      "relation": "upstream controls and settings-layout tracks are stale; promote only as located evidence",
+      "physical_qualified": false
+    },
+    {
+      "id": "title-metrics",
+      "kind": "inferred",
+      "addresses": ["0x013B"],
+      "facts": ["shooting-menu title resource 0x013B", "width 120 px at font parameter 30", "my shooting menu width 180 px", "three repeats 540 px clamp to 342 px by font parameter 19"],
+      "relation": "software outline reconstruction; may inform settings-layout evidence but is not a screen measurement",
+      "physical_qualified": false
+    },
+    {
+      "id": "usb-object-count",
+      "kind": "measured",
+      "addresses": [],
+      "facts": ["read-only PTP enumeration on one body reported 371 objects: 363 JPEG, 4 RAF and 4 MOV", "VID:PID 04CB:02CE", "declared events 4002-4009 with no physical menu/OK events"],
+      "relation": "upstream camera track is entirely not-run; this is a measured object count only",
+      "physical_qualified": false
+    }
+  ]
+}

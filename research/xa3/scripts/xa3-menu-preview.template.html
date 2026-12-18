@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>X-A3 menu text preview</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: #202822; background: #f5f6f1;
+    font: 15px/1.5 system-ui, sans-serif;
+  }
+  main { max-width: 1060px; margin: auto; padding: clamp(18px, 5vw, 58px); }
+  h1 { margin: 0; font-size: clamp(26px, 5vw, 42px); line-height: 1.12; }
+  .intro { margin: 10px 0 24px; color: #4f6154; }
+  .toolbar, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .toolbar { margin-bottom: 16px; }
+  .toolbar label { font-weight: 650; }
+  button, select, textarea {
+    font: inherit; color: inherit; background: #fff;
+    border: 1px solid #a4b0a3; border-radius: 8px;
+  }
+  button, select { padding: 7px 12px; }
+  button { cursor: pointer; }
+  button:disabled { opacity: .53; cursor: default; }
+  :focus-visible { outline: 3px solid #31724b; outline-offset: 2px; }
+  .layout { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  section { min-width: 0; background: #fff; border: 1px solid #d1dacd; border-radius: 14px; overflow: hidden; }
+  .preview-title, .editor { padding: 20px; }
+  .preview-title { background: #204d37; color: #fff; }
+  .preview-title h2 { margin: 0; font-size: 23px; overflow-wrap: anywhere; white-space: pre-line; }
+  .preview-title button { margin-top: 10px; background: transparent; color: #fff; border-color: #a4c0ad; }
+  .preview-title button:focus-visible { outline-color: #fff; }
+  ul { margin: 0; padding: 8px; list-style: none; max-height: 480px; overflow: auto; }
+  li button {
+    width: 100%; min-height: 40px; border-color: transparent; text-align: start;
+    overflow-wrap: anywhere; white-space: pre-line;
+  }
+  li button:hover { background: #f5f7f2; }
+  li button[aria-pressed="true"] { background: #e1eddf; border-color: #a5b9a3; }
+  .editor h2 { margin: 0; font-size: 23px; }
+  .resource-id { margin: 5px 0 18px; color: #4f6154; font-family: ui-monospace, monospace; }
+  .editor label, .field-caption { display: block; margin: 14px 0 5px; font-weight: 650; }
+  #original { margin: 0; padding: 9px 11px; background: #eff3eb; border-radius: 8px; }
+  #original, textarea { white-space: pre-wrap; overflow-wrap: anywhere; }
+  textarea { width: 100%; min-height: 100px; padding: 10px; resize: vertical; }
+  #glyph-status { margin: 6px 0 0; color: #4f6154; overflow-wrap: anywhere; }
+  .actions { margin-top: 14px; }
+  #export { background: #204d37; color: #fff; border-color: #204d37; }
+  @media (max-width: 660px) { .layout { grid-template-columns: 1fr; } ul { max-height: 230px; } }
+</style>
+<main>
+  <h1>X-A3 menu text preview</h1>
+  <p class="intro">Firmware 2.22 · select a string, edit it and preview it locally.</p>
+  <div class="toolbar">
+    <label for="language">Resource language</label>
+    <select id="language"></select>
+  </div>
+  <div class="layout">
+    <section aria-label="Menu preview">
+      <div class="preview-title">
+        <h2 id="menu-title" dir="auto"></h2>
+        <button type="button" id="select-title" aria-pressed="true">Edit title</button>
+      </div>
+      <ul id="menu-items"></ul>
+    </section>
+    <section class="editor" aria-label="Resource editor">
+      <h2 id="editor-heading">Edit title</h2>
+      <p class="resource-id" id="resource-id"></p>
+      <p class="field-caption">Firmware text</p>
+      <p id="original" dir="auto"></p>
+      <label for="replacement">Preview text</label>
+      <textarea id="replacement" dir="auto" rows="4" aria-describedby="glyph-status"></textarea>
+      <p id="glyph-status" role="status"></p>
+      <div class="actions">
+        <button type="button" id="restore">Restore original</button>
+        <button type="button" id="export">Export edits</button>
+      </div>
+    </section>
+  </div>
+</main>
+<script type="application/json" id="menu-data">__XA3_MENU_DATA__</script>
+<script type="module" src="./xa3-menu-preview.ts"></script>
+</html>
