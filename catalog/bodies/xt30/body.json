@@ -39,7 +39,7 @@
         ]
       },
       "gpio_input": {
-        "basis": "Declared virtual startup levels (not measured on hardware). Bank 10 reads 20 (16 | 4): bit 2 sets the focal-plane shutter home sensor input high at power-on.",
+        "basis": "Declared virtual startup levels (not measured on hardware). Bank 10 reads 4: bit 2 sets the focal-plane shutter home sensor input high at power-on, while bit 4 stays low because the stock SD mount check reads bank 10 pin 4 and treats a high level as the mount error.",
         "levels": [
           18435,
           0,
@@ -51,7 +51,7 @@
           0,
           96,
           0,
-          20,
+          4,
           0,
           0,
           0,
