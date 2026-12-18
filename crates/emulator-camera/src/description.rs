@@ -323,6 +323,18 @@ mod tests {
     }
 
     #[test]
+    fn data_cache_timing_is_off_unless_asked_for() {
+        let described = |camera: serde_json::Value| {
+            let camera: CameraDescription = serde_json::from_value(camera).unwrap();
+            request(&camera, Path::new(".")).unwrap().data_cache_timing
+        };
+        assert!(!described(serde_json::json!({"body": "x70"})));
+        assert!(described(
+            serde_json::json!({"body": "x70", "data_cache_timing": true})
+        ));
+    }
+
+    #[test]
     fn data_cache_ranges_become_physical_begin_end_pairs() {
         let described = |ranges: serde_json::Value| -> Result<Request, String> {
             let camera: CameraDescription = serde_json::from_value(
