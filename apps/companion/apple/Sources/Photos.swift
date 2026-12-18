@@ -23,12 +23,18 @@ struct Review: View {
           .padding(.top, 80)
         }
         .toolbar {
-          ToolbarItem(placement: .navigation) { ReceiverPicker() }
           ToolbarItem { ReviewHistoryButton() }
         }
       }
     }
     .background(.black)
+    .toolbar {
+      #if os(iOS)
+        ToolbarItem(placement: .topBarLeading) { ReceiverPicker(showsName: true) }
+      #else
+        ToolbarItem(placement: .navigation) { ReceiverPicker() }
+      #endif
+    }
     .navigationDestination(
       isPresented: Binding(
         get: { session.view.history != nil }, set: { if !$0 { session.send(.back) } })

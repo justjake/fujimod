@@ -163,6 +163,10 @@
       let select = app.buttons["selectPhotos"]
       let close = app.buttons["cancelPhotoSelection"]
       XCTAssertTrue(select.isHittable)
+      let picker = app.navigationBars.buttons["Camera"].firstMatch
+      XCTAssertTrue(picker.exists)
+      let leftEdge = picker.frame.minX
+      XCTAssertLessThan(leftEdge, app.frame.width * 0.1)
       let rightEdge = select.frame.maxX
       XCTAssertGreaterThan(rightEdge, app.frame.width * 0.9)
       capture("Review")
@@ -190,6 +194,7 @@
       XCTAssertTrue(close.waitForExistence(timeout: 4))
       XCTAssertEqual(close.frame.maxX, rightEdge, accuracy: 5)
       XCTAssertTrue(app.navigationBars["Review"].exists)
+      XCTAssertEqual(picker.frame.minX, leftEdge, accuracy: 5)
       capture("Selecting")
       last.tap()
       let download = app.buttons["Import 1"]
@@ -200,6 +205,7 @@
       select.tap()
       last.tap()
       XCTAssertTrue(download.waitForExistence(timeout: 4))
+      XCTAssertEqual(picker.frame.minX, leftEdge, accuracy: 5)
       capture("Selection")
       download.tap()
       XCTAssertTrue(download.waitForNonExistence(timeout: 10))
