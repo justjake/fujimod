@@ -64,15 +64,11 @@ private struct ImportHistory: View {
           VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .lastTextBaseline) {
               VStack(alignment: .leading, spacing: 3) {
-                if run.started > 0 {
-                  let date = Date(timeIntervalSince1970: run.started)
-                  Text(date.formatted(.dateTime.month(.wide).day().year()))
-                    .font(.title3.bold())
-                  Text("\(run.camera) · \(date.formatted(date: .omitted, time: .shortened))")
-                    .font(.subheadline).foregroundStyle(.secondary)
-                } else {
-                  Text("Earlier Imports").font(.title3.bold())
-                }
+                let date = Date(timeIntervalSince1970: run.started)
+                Text(date.formatted(.dateTime.month(.wide).day().year()))
+                  .font(.title3.bold())
+                Text("\(run.camera) · \(date.formatted(date: .omitted, time: .shortened))")
+                  .font(.subheadline).foregroundStyle(.secondary)
               }
               Spacer()
               Text(run.total == 1 ? "1 photo" : "\(run.total) photos")

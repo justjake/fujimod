@@ -73,7 +73,7 @@ pub(super) fn review(
         } else if deleted == total {
             format!("Deleted {deleted} of {total} from the camera.")
         } else {
-            format!("Deleted {deleted} of {total} from the camera. The remaining originals were kept.")
+            format!("The camera confirmed {deleted} of {total} deletions. Check the remaining originals on the camera.")
         }));
         shell.refresh();
         if uncertain {

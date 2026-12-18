@@ -763,18 +763,7 @@ async fn receive(
         shell.core.monitor().acknowledged(false);
         if review {
             shell.refresh();
-            let name = shell
-                .core
-                .archive
-                .lock()
-                .unwrap()
-                .items
-                .iter()
-                .rev()
-                .find(|r| r.run_id.as_deref() == Some(inbox.run_id()))
-                .and_then(|r| r.model.clone())
-                .unwrap_or_else(|| "Camera".into());
-            cleanup::review(stream, session, inbox.run_id(), name, shell);
+            cleanup::review(stream, session, inbox.run_id(), camera.to_owned(), shell);
         }
     } else {
         shell.core.monitor().interrupted();

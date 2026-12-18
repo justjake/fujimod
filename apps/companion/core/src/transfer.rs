@@ -48,11 +48,9 @@ pub(crate) const APPLE_EPOCH: f64 = 978_307_200.0;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Receipt {
     pub item: Delivery,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub run_id: Option<String>,
+    pub run_id: String,
     /// Unix seconds, independent of the Apple reference date used by saved.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub run_started: Option<f64>,
+    pub run_started: f64,
     pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shooting: Option<Box<crate::shooting::Shooting>>,
