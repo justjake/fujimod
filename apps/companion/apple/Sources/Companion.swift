@@ -16,6 +16,7 @@ import SwiftUI
 }
 
 struct Root: View {
+  @StateObject private var shortcuts = SettingsShortcuts()
   @StateObject private var network = CameraNetwork()
   @Environment(\.scenePhase) private var scenePhase
   @EnvironmentObject var session: Session
@@ -27,6 +28,7 @@ struct Root: View {
         }.tag(destination.tab)
       }
     }.reviewAccessory(session)
+      .environmentObject(shortcuts)
       .cameraRegistration(session)
       .modifier(ImportConfirmation())
       .onChange(of: scenePhase, initial: true) {
@@ -47,12 +49,30 @@ struct Root: View {
       .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
         TransferStatus.shared.foreground()
       }
+      .alert(shortcuts.setup?.name ?? "", isPresented: Binding(
+        get: { shortcuts.setup != nil },
+        set: { if !$0 { shortcuts.setup = nil } }
+      ), presenting: shortcuts.setup) { pane in
+        Button("Add Shortcut") { Task { await shortcuts.add(pane) } }
+        Button("Run Shortcut") { Task { await shortcuts.run(pane) } }
+        Button("Cancel", role: .cancel) {}
+      } message: { _ in
+        Text("Add this shortcut once, then return to Fujimod to run it.")
+      }
+      .alert("Can’t Open Shortcuts", isPresented: Binding(
+        get: { shortcuts.unavailable != nil },
+        set: { if !$0 { shortcuts.unavailable = nil } }
+      ), presenting: shortcuts.unavailable) { _ in
+        Button("OK", role: .cancel) {}
+      } message: { pane in
+        Text("Open Settings → \(pane.rawValue) manually.")
+      }
       .onOpenURL { url in
         switch url {
         case DeliveryActivity.cameraURL:
           session.send(.navigate(.camera))
         case DeliveryActivity.hotspotURL:
-          NetworkSettings.hotspot.open()
+          Task { await shortcuts.request(.hotspot) }
         default:
           break
         }

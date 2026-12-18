@@ -3,31 +3,59 @@ import CompanionTypes
 import Network
 import SwiftUI
 
-enum NetworkSettings {
-  case hotspot, wifi
+enum NetworkSettings: String {
+  case hotspot = "Personal Hotspot"
+  case wifi = "Wi-Fi"
 
-  @MainActor func open() {
-    Task {
-      await open { await UIApplication.shared.open($0) }
+  var name: String { "Fujimod Open \(rawValue)" }
+  var runURL: URL {
+    URL(string: "shortcuts://run-shortcut")!.appending(queryItems: [URLQueryItem(name: "name", value: name)])
+  }
+
+  func importURL() throws -> URL {
+    let resource = self == .hotspot ? "PersonalHotspot" : "WiFi"
+    guard let signed = Bundle.main.url(forResource: resource + ".generated", withExtension: "shortcut") else {
+      throw CocoaError(.fileNoSuchFile)
+    }
+    // Shortcuts uses the imported filename when naming the shortcut.
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(name + ".shortcut")
+    try Data(contentsOf: signed).write(to: file, options: .atomic)
+    return file
+  }
+}
+
+@MainActor final class SettingsShortcuts: ObservableObject {
+  @Published var setup: NetworkSettings?
+  @Published var unavailable: NetworkSettings?
+  private let defaults: UserDefaults
+  private let open: (URL) async -> Bool
+
+  init(defaults: UserDefaults = .standard, open: @escaping (URL) async -> Bool = { await UIApplication.shared.open($0) }) {
+    self.defaults = defaults
+    self.open = open
+  }
+
+  func request(_ pane: NetworkSettings) async {
+    if defaults.bool(forKey: pane.name) {
+      await run(pane)
+    } else {
+      setup = pane
     }
   }
 
-  @MainActor func open(using attempt: (URL) async -> Bool) async {
-    // iOS reports URL acceptance, not which pane appeared. Try App-Prefs
-    // last because it can land on Apps even when the URL succeeds.
-    let (pane, root) = switch self {
-    case .hotspot: ("PersonalHotspot", "INTERNET_TETHERING")
-    case .wifi: ("WiFi", "WIFI")
+  func add(_ pane: NetworkSettings) async {
+    // Opening an import sheet doesn't tell us whether the user tapped Add or Cancel.
+    defaults.removeObject(forKey: pane.name)
+    guard let file = try? pane.importURL(), await open(file) else {
+      unavailable = pane
+      return
     }
-    let links = [
-      "settings-navigation://com.apple.Settings.\(pane)",
-      "prefs:root=\(root)",
-      "App-Prefs:root=\(root)",
-    ]
-    for link in links {
-      if await attempt(URL(string: link)!) { return }
-    }
-    _ = await attempt(URL(string: UIApplication.openSettingsURLString)!)
+  }
+
+  func run(_ pane: NetworkSettings) async {
+    let accepted = await open(pane.runURL)
+    defaults.set(accepted, forKey: pane.name)
+    if !accepted { unavailable = pane }
   }
 }
 
@@ -208,6 +236,7 @@ struct PhoneWiFi: Equatable {
 }
 
 struct WiFiSection: View {
+  @EnvironmentObject private var shortcuts: SettingsShortcuts
   @ObservedObject var network: CameraNetwork
   var body: some View {
     Section {
@@ -215,11 +244,18 @@ struct WiFiSection: View {
       LabeledContent("IP Address") {
         Text(network.wifi?.address ?? "—").monospacedDigit().textSelection(.enabled)
       }
-      Button("Open Personal Hotspot Settings") { NetworkSettings.hotspot.open() }
-      Button("Open Wi-Fi Settings") { NetworkSettings.wifi.open() }
+      settingsButton(.hotspot)
+      settingsButton(.wifi)
     } header: {
       Text("Wi-Fi").font(.headline).foregroundStyle(.primary).textCase(nil)
     }
+  }
+
+  private func settingsButton(_ pane: NetworkSettings) -> some View {
+    Button("Open \(pane.rawValue) Settings") { Task { await shortcuts.request(pane) } }
+      .contextMenu {
+        Button("Add Shortcut") { Task { await shortcuts.add(pane) } }
+      }
   }
 }
 

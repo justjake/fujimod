@@ -10,16 +10,20 @@ import XCTest
 
   func testOpenWiFiSettings() {
     let app = XCUIApplication()
-    app.launchArguments = ["-receive", "NO", "-RemoteDiagnostics", "NO", "-camera", "X70"]
+    app.launchArguments = ["-receive", "NO", "-RemoteDiagnostics", "NO", "-camera", "X70", "-Fujimod Open Wi-Fi", "NO"]
     app.launch()
     let wifi = app.buttons["Open Wi-Fi Settings"]
     XCTAssertTrue(wifi.waitForExistence(timeout: 10))
     if !wifi.isHittable { app.swipeUp() }
     wifi.tap()
-    let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
-    XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 10))
-    XCTAssertTrue(settings.navigationBars.firstMatch.waitForExistence(timeout: 10))
+    let setup = app.alerts["Fujimod Open Wi-Fi"]
+    XCTAssertTrue(setup.waitForExistence(timeout: 10))
+    XCTAssertTrue(setup.buttons["Run Shortcut"].exists)
     capture("WiFiSettings")
+    setup.buttons["Add Shortcut"].tap()
+    let shortcuts = XCUIApplication(bundleIdentifier: "com.apple.shortcuts")
+    XCTAssertTrue(shortcuts.buttons["Add Shortcut"].waitForExistence(timeout: 25))
+    capture("WiFiImport")
   }
 
   func testGeolocation() {

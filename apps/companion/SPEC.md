@@ -150,14 +150,19 @@ in logs, shareable recipe codes or history. Pairing needs a separate scanner
 protocol. A stock registration alone cannot authorize Fujimod writes.
 
 **iPhone network settings** — Open Wi-Fi Settings and Open Personal Hotspot
-Settings on Camera try `settings-navigation`, `prefs`, then `App-Prefs` until
-iOS accepts a URL. If iOS rejects all three, open Fujimod’s settings. On an
-iPhone, the first two schemes reached both panes from Shortcuts. An app can
-get a different result, including the main Settings screen or Apps.
+Settings on Camera each offer a bundled shortcut. Choose Add Shortcut, confirm
+in Shortcuts, then return to Fujimod and choose Run Shortcut. After the first
+run request, tapping the same button runs the shortcut directly. Touch and
+hold the button to add it again if deleted or renamed. Use the original name.
+
+The shortcuts open the corresponding `settings-navigation` URLs from Shortcuts.
+Opening these links directly from Fujimod can land in app preferences even
+when iOS accepts a URL. To reissue the signed files on macOS, run
+`python3 apple/settings_shortcuts.py` and verify each destination on an iPhone.
 
 **iPhone Live Activities** — Listen on foreground launch unless paused. The first
 camera HELLO alerts once while the user is in Settings. Tapping Check Personal Hotspot
-on the Lock Screen or Dynamic Island uses the same Settings links as Open
+on the Lock Screen or Dynamic Island uses the same shortcut as Open
 Personal Hotspot Settings on Camera. All other states open Camera.
 Track each camera in its own activity.
 Pause and Resume apply to both paired delivery and PC AUTO SAVE.
