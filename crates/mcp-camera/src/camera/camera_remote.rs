@@ -241,6 +241,19 @@ fn x70_stock_camera_remote() {
     run_camera_remote(Purpose::Remote);
 }
 
+// Read the current FAT volume, independent of cached PTP handles or the
+// host files used to initialize the virtual SD card.
+pub(super) fn assert_sd_photo(camera: &Camera, path: &str, expected: &[u8]) {
+    let mut slots = camera.session.contacts.keys();
+    let slot = slots.next().expect("X70 SD card slot");
+    assert!(slots.next().is_none());
+    let bytes = camera
+        .session
+        .card_read(slot, &format!("/{path}"), None, expected.len())
+        .unwrap();
+    assert_eq!(bytes, expected);
+}
+
 // Observe the stock X70 1.10 network operation table without using it to drive
 // the camera. DeleteObject reads the callback at +0x28 (instruction 0x01e61418).
 pub(super) fn observe_delete_handler(camera: &Camera, previous: &mut u32) {
@@ -343,6 +356,10 @@ fn run_camera_remote(purpose: Purpose) {
             camera.run_for(10.0).unwrap();
             assert_eq!(phone(&camera)["dhcp"]["Bound"], lease);
         }
+    }
+    if let Some(browse) = browse {
+        camera.run_for(5.0).unwrap();
+        assert_sd_photo(&camera, "DCIM/100_FUJI/DSCF0001.JPG", &browse.original);
     }
 }
 
