@@ -186,6 +186,13 @@ impl FocusWindow {
 /// 60 % of the travel): it stops the sweep 4 frames past the peak instead of running to the
 /// end of the travel.
 ///
+/// XP4 (X-S10 3.11) uses the same layout at the same bank offsets: the AF collector's
+/// 0x0246ffc0 copies planes 1, 0, 2, 3 into four arrays of 117, and the contrast evaluation
+/// 0x02429dec builds its series 0..3 from them (0x024257a4); its per-area peak test 0x024249d0
+/// compares series 0 and 1. Without the filter planes that test fails on flat series and the
+/// scan runs to the end of the travel even when the cells peak; with them the stock AF-S scan
+/// passes the peak, returns to it and reports focus.
+///
 /// Not modelled: the AF window. In AF-S with a single point the firmware programs a 3 x 3
 /// grid (columns and rows in bytes 0x4a948e2 / 0x4a948e3, read by the collector) over the AF
 /// point, so its cells are local to that window. This model always measures 13 x 9 cells over
@@ -277,7 +284,8 @@ impl FocusFrame {
             };
             let frame = Self::at(now, exposure, Some(window), scene, focus)?;
             for band in 0..2 {
-                let word = u32::from_le_bytes(frame.cells[band * 4..band * 4 + 4].try_into().unwrap());
+                let word =
+                    u32::from_le_bytes(frame.cells[band * 4..band * 4 + 4].try_into().unwrap());
                 let at = band * areas.len() * 8 + index * 8;
                 bytes[at..at + 8].copy_from_slice(&u64::from(word).to_le_bytes());
             }

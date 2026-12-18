@@ -1412,7 +1412,7 @@ impl Devices {
                     // Destinations, X-S10 3.11: the bank planes come from 0x02314e68 (bank +
                     // offset of a plane id) through 0x0231505c, and 0x02192fb4 programs them
                     // under the same software output bits that 0x011ad810 maps to the enable
-                    // words +0x04 / +0x08 (bit 0x1 -> +0x04 bit 8, 0x8 -> +0x04 bit 5,
+                    // words +0x04 / +0x08 (bit 0x1 -> +0x04 bit 8, 0x4 -> +0x04 bit 6, 0x8 -> +0x04 bit 5,
                     // 0x10 -> +0x04 bit 7, 0x10000 -> +0x08 bit 4).
                     outputs: vec![
                         // Plane 6 (+0x1060): the colour cells the AE and AWB meter.
@@ -1425,6 +1425,24 @@ impl Devices {
                             columns: 16,
                             rows: 16,
                             planes: Planes::Rgb,
+                            window: None,
+                        },
+                        // Planes 0..3 (+0x0, +0x400, +0x800, +0xc00; destination +0x22c, software
+                        // bit 0x4 -> +0x04 bit 6): the four contrast filters, 13 x 9 cells in rows
+                        // of 0x40 bytes (`statistics::FocusFrame`), as the X-T5 planes 0..3. The
+                        // AF collector's 0x0246ffc0 copies planes 1, 0, 2, 3 into four arrays of
+                        // 117 (the X-T5 0x2fea380 layout), the contrast evaluation 0x02429dec
+                        // keeps them as its series 0..3 (history builder 0x024257a4), and its
+                        // per-area peak test 0x024249d0 reads series 0 and 1 (planes 1 and 0).
+                        Output {
+                            enable_word: 0,
+                            bit: 0x40,
+                            low: 0x22c,
+                            high: 0x230,
+                            high_mask: 3,
+                            columns: 13,
+                            rows: 9,
+                            planes: Planes::FocusFilters,
                             window: None,
                         },
                         // Planes 4 and 5 (+0x1000, +0x1028; destination +0x234): two band-pass
