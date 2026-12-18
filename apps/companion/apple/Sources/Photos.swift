@@ -28,13 +28,7 @@ struct Review: View {
       }
     }
     .background(.black)
-    .toolbar {
-      #if os(iOS)
-        ToolbarItem(placement: .topBarLeading) { ReceiverPicker(showsName: true) }
-      #else
-        ToolbarItem(placement: .navigation) { ReceiverPicker() }
-      #endif
-    }
+    .toolbar { CameraToolbar() }
     .navigationDestination(
       isPresented: Binding(
         get: { session.view.history != nil }, set: { if !$0 { session.send(.back) } })

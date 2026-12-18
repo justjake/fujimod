@@ -93,7 +93,7 @@ struct Recipes: View {
           HStack {
             Text("\(browser.rows.count) settings").foregroundStyle(.secondary)
             Spacer()
-            CameraPicker()
+            if session.view.selected != nil { CameraPicker() }
           }.font(.subheadline).padding(.vertical, 12)
           if let error = browser.error { Text(error).foregroundStyle(.orange) }
           LazyVStack(spacing: 0) {
@@ -168,7 +168,7 @@ struct SettingDetail: View {
           if let action = session.view.apply {
             VStack(alignment: .leading, spacing: 14) {
               HStack {
-                CameraPicker()
+                if session.view.selected != nil { CameraPicker() }
                 Spacer()
                 Text(detail.credit).font(.subheadline).foregroundStyle(.secondary)
               }

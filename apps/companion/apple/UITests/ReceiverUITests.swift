@@ -119,6 +119,10 @@ import XCTest
     let picker = app.navigationBars.buttons["Camera"].firstMatch
     XCTAssertTrue(app.staticTexts["X70"].waitForExistence(timeout: 10))
     XCTAssertTrue(picker.exists)
+    let name = picker.value as? String
+    XCTAssertEqual(name, "X70")
+    let leftEdge = picker.frame.minX
+    XCTAssertLessThan(leftEdge, app.frame.width * 0.1)
     capture("OneCamera")
     showConnections(app)
     XCTAssertTrue(app.buttons["Check Camera Connection"].waitForExistence(timeout: 4))
@@ -131,6 +135,8 @@ import XCTest
     app.tabBars.buttons["Review"].firstMatch.tap()
     XCTAssertTrue(app.staticTexts["Receiving paused"].waitForExistence(timeout: 4))
     XCTAssertTrue(picker.exists)
+    XCTAssertEqual(picker.value as? String, name)
+    XCTAssertEqual(picker.frame.minX, leftEdge, accuracy: 5)
     capture("OneCameraReview")
   }
 

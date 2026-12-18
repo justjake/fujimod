@@ -1,16 +1,6 @@
 import CompanionTypes
 import SwiftUI
 
-private struct CameraToolbar: ToolbarContent {
-  var body: some ToolbarContent {
-    #if os(iOS)
-      ToolbarItem(placement: .topBarLeading) { CameraPicker() }
-    #else
-      ToolbarItem(placement: .navigation) { CameraPicker() }
-    #endif
-  }
-}
-
 private struct ImportProgressRow: View {
   @EnvironmentObject private var session: Session
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
