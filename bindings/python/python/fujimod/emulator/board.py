@@ -871,8 +871,10 @@ class Board:
         self._ensure_open()
         profiles = json.loads(self._native.data_cache_profiles())
         if not isinstance(profiles, list):
-            raise TypeError("Native data-cache profiles must be a JSON list")
-        return [None if profile is None else _json_object(profile) for profile in profiles]
+            raise TypeError("Native data-cache profiles must be a JSON array")
+        return [
+            None if profile is None else _json_object(profile) for profile in profiles
+        ]
 
     def reset_data_cache_profiles(self) -> None:
         """Start every processor's data-cache profile again, for example
