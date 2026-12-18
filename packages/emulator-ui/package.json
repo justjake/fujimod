@@ -50,6 +50,7 @@
     "./viewer/touch": "./src/viewer/touch.ts",
     "./viewport-controls.css": "./src/viewport-controls.css",
     "./ui/control-part": "./src/ui/control-part.ts",
+    "./ui/control-drawings": "./src/ui/control-drawings.tsx",
     "./ui/control-faces": "./src/ui/control-faces.tsx",
     "./ui/power-combo": "./src/ui/power-combo.tsx"
   },

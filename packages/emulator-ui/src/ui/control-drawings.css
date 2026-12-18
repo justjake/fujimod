@@ -44,3 +44,12 @@
   stroke: #1c1c1e;
   stroke-width: 1.6;
 }
+.exposure-drawing text {
+  text-anchor: middle;
+  font-family: system-ui, sans-serif;
+  font-weight: 700;
+  fill: white;
+}
+.exposure-drawing .exposure-wheel {
+  transform: rotate(var(--exposure-angle, 0deg));
+}
