@@ -281,8 +281,54 @@
       "id": "mode_dial",
       "label": "Mode dial",
       "kind": "dial",
-      "supported": false,
-      "unavailable": "Physical key has no electrical source: SR"
+      "supported": true,
+      "initial": "C1",
+      "positions": [
+        {
+          "id": "B (AUTO)",
+          "label": "B (AUTO)"
+        },
+        {
+          "id": "Adv. (ADVANCED)",
+          "label": "Adv. (ADVANCED)"
+        },
+        {
+          "id": "SP (SCENE POSITION)",
+          "label": "SP (SCENE POSITION)"
+        },
+        {
+          "id": "S (ADVANCED SR AUTO)",
+          "label": "S (ADVANCED SR AUTO)"
+        },
+        {
+          "id": "P",
+          "label": "P"
+        },
+        {
+          "id": "S (SHUTTER PRIORITY AE)",
+          "label": "S (SHUTTER PRIORITY AE)"
+        },
+        {
+          "id": "A (APERTURE PRIORITY AE)",
+          "label": "A (APERTURE PRIORITY AE)"
+        },
+        {
+          "id": "M (MANUAL)",
+          "label": "M (MANUAL)"
+        },
+        {
+          "id": "C1",
+          "label": "C1"
+        },
+        {
+          "id": "C2",
+          "label": "C2"
+        },
+        {
+          "id": "F (MOVIE)",
+          "label": "F (MOVIE)"
+        }
+      ]
     },
     {
       "id": "focus_mode_selector",

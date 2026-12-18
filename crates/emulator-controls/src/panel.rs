@@ -17,6 +17,7 @@ use fujimod_emulator_devices::parts::{
 use crate::{Calibration, graph::Nodes, mask::Mask};
 
 /// Why one control cannot be offered; the rest of the panel still compiles.
+#[derive(Debug)]
 pub struct Unresolved(pub String);
 
 impl From<&str> for Unresolved {
@@ -133,19 +134,31 @@ pub(crate) fn interval_mask(
     analog_levels: u32,
 ) -> Result<Mask, Unresolved> {
     let (low, high) = match interval {
-        AdcInterval::Literal { lower, upper, .. } => (u32::from(*lower), u32::from(*upper)),
+        AdcInterval::Literal { lower, upper, .. } => {
+            let Some(last) = analog_levels.checked_sub(1) else {
+                return Err("ADC calibration is outside the converter range".into());
+            };
+            let (low, high) = (u32::from(*lower), u32::from(*upper));
+            // Literal scanner bounds are inclusive and may state one level past
+            // the converter's last sample (`upper == analog_levels`). Clip only
+            // that boundary; larger overruns and empty intersections are refused.
+            if low > high || low > last || high > analog_levels {
+                return Err("ADC calibration is outside the converter range".into());
+            }
+            (low, high.min(last))
+        }
         AdcInterval::ConfigurationU16 { lower, upper, .. } => {
             let low = calibrated(calibration, *lower)?;
             let high = calibrated(calibration, *upper)?;
             if low == 0 && high == 0 {
                 return Err("ADC calibration band is zero-filled".into());
             }
+            if !(low <= high && high < analog_levels) {
+                return Err("ADC calibration is outside the converter range".into());
+            }
             (low, high)
         }
     };
-    if !(low <= high && high < analog_levels) {
-        return Err("ADC calibration is outside the converter range".into());
-    }
     let mut mask = Mask::range(low, high);
     for excluded in interval.exclusions() {
         mask = mask.difference(&interval_mask(excluded, calibration, analog_levels)?);
@@ -849,5 +862,139 @@ mod calibration_tests {
         assert!(interval_mask(&interval, Some(&vec![0; 4]), 1024).is_err());
         assert!(interval_mask(&interval, Some(&vec![0xff; 4]), 1024).is_err());
         assert!(interval_mask(&interval, Some(&vec![0, 0, 29, 0]), 1024).is_ok());
+        // A valid low bound does not excuse a calibrated upper outside the ADC.
+        assert!(interval_mask(&interval, Some(&vec![0xcd, 0x03, 0x00, 0x04]), 1024).is_err());
+        assert!(interval_mask(&interval, Some(&vec![0x00, 0x00, 0xff, 0xff]), 1024).is_err());
+        assert!(interval_mask(&interval, Some(&vec![0xcd, 0x03, 0xf4, 0x01]), 1024).is_err());
+        assert_eq!(
+            interval_mask(&interval, Some(&vec![0xcd, 0x03, 0xff, 0x03]), 1024).unwrap(),
+            Mask::range(973, 1023)
+        );
+    }
+
+    #[test]
+    fn literal_band_intersects_representable_adc_domain() {
+        let interval = |lower, upper| AdcInterval::Literal {
+            lower,
+            upper,
+            when: None,
+            unless: Vec::new(),
+        };
+        let mask = interval_mask(&interval(973, 1024), None, 1024).unwrap();
+        assert_eq!(mask, Mask::range(973, 1023));
+        assert!(mask.contains(1023));
+        assert!(!mask.contains(1024));
+        assert_eq!(
+            interval_mask(&interval(0, 1024), None, 1024).unwrap(),
+            Mask::range(0, 1023)
+        );
+        assert_eq!(
+            interval_mask(&interval(1023, 1024), None, 1024).unwrap(),
+            Mask::single(1023)
+        );
+    }
+
+    #[test]
+    fn reversed_or_unrepresentable_adc_bands_are_rejected() {
+        for (lower, upper) in [
+            (500, 400),
+            (1024, 1024),
+            (0, 1025),
+            (0, 65535),
+            (1025, 2000),
+        ] {
+            let interval = AdcInterval::Literal {
+                lower,
+                upper,
+                when: None,
+                unless: Vec::new(),
+            };
+            assert!(
+                interval_mask(&interval, None, 1024).is_err(),
+                "{lower}..={upper} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn x20_mode_dial_compiles_with_all_eleven_positions_including_c2() {
+        let catalog = fujimod_catalog::reference::ReferenceCatalog::bundled().unwrap();
+        let camera = catalog.resolve_firmware("x20-103").unwrap();
+        let located = fujimod_catalog_wiring::locate(&camera).unwrap();
+        let dial = located
+            .controls
+            .iter()
+            .find(|control| control.id == "mode_dial")
+            .unwrap()
+            .clone();
+        let located = fujimod_catalog_wiring::Located {
+            controls: vec![dial],
+            ..located
+        };
+        // X20's native ADC3 rests at sample 63; other channels are unused here.
+        let definition = serde_json::json!({
+            "devices": {"nodes": [
+                {"name": "gpio", "model": {"kind": "gpio", "options": {"input_levels": []}}},
+                {"name": "adc", "model": {"kind": "adc", "options": {"samples": [0, 0, 1023, 63]}}},
+            ]},
+            "execution": {"ram": [{"base": 0, "size": 1u64 << 32}], "mappings": []},
+        });
+        let controls = crate::compile_provisional(&located, &definition, 12_000_000).unwrap();
+        assert!(
+            controls
+                .problems
+                .iter()
+                .all(|problem| problem.control != "mode_dial")
+        );
+        let dial = controls
+            .confirmation
+            .catalog
+            .iter()
+            .find(|control| control.id == "mode_dial")
+            .unwrap();
+        assert!(dial.supported);
+        assert_eq!(dial.initial.as_deref(), Some("C1"));
+        let positions = dial.positions.as_ref().unwrap();
+        assert_eq!(positions.len(), 11);
+        assert_eq!(
+            positions
+                .iter()
+                .map(|choice| choice.id.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "B (AUTO)",
+                "Adv. (ADVANCED)",
+                "SP (SCENE POSITION)",
+                "S (ADVANCED SR AUTO)",
+                "P",
+                "S (SHUTTER PRIORITY AE)",
+                "A (APERTURE PRIORITY AE)",
+                "M (MANUAL)",
+                "C1",
+                "C2",
+                "F (MOVIE)",
+            ]
+        );
+        let actuator = controls
+            .confirmation
+            .actuators
+            .iter()
+            .find(|actuator| actuator.id == "mode_dial")
+            .unwrap();
+        assert_eq!(actuator.states.len(), 11);
+        let c2 = actuator
+            .states
+            .iter()
+            .find(|state| state.position == "C2")
+            .unwrap();
+        assert!(!c2.ready.is_empty());
+        assert_eq!(c2.expected.len(), 11);
+        assert_eq!(
+            c2.expected
+                .iter()
+                .filter(|check| check.bytes == [1])
+                .count(),
+            1
+        );
     }
 }
