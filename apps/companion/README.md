@@ -327,9 +327,9 @@ the saved import or a local edit.
 
 **Select All** includes every match on the camera, even beyond the loaded
 grid. Switching filters clears the selection. **Import** skips saved originals.
-The stock X70
-1.10 emulator refused Camera Remote deletion with PTP GeneralError (0x2002).
-Trash in connected Review directs you to the camera’s playback menu.
+Trash in connected Review directs you to the camera’s playback menu. Stock
+X70 1.10 refuses wireless deletion over both Camera Remote and PC AUTO SAVE
+in the emulator, even after importing the original.
 
 Saved means Companion recorded a successful import. It matches the camera,
 filename, capture timestamp and original byte count. Review also checks
@@ -717,6 +717,26 @@ cargo clippy --locked --all-targets -- -D warnings
 
 The second command runs real sockets through the app's C interface. It sends
 two entries, imports one selected multi-part object and offers it again.
+
+### Stock X70 wireless deletion
+
+The emulator tests `x70_stock_camera_remote_browse` and
+`x70_pc_auto_save_refuses_delete_after_import` use a disposable virtual
+SD card. Both download an unprotected JPEG, verify its bytes and send
+`DeleteObject` (0x100b) for that handle. Both receive GeneralError (0x2002)
+and verify the original bytes directly on the virtual SD card. Camera Remote
+also refuses before download. PC AUTO SAVE still answers GetObjectInfo
+immediately before the probe, which precedes the final progress update.
+
+On X70 1.10, the handler at 0x01e6124c reads the delete callback at offset
+0x28 (instruction 0x01e61418). The active table pointer at 0x0190378c
+selects 0x01eb505c during Camera Remote browsing and 0x01eb4ea8 during
+PC AUTO SAVE. Both callbacks are null. The callback at 0x01e68a40 in the
+separate receive table (0x01eb4f4c) releases a network receive slot.
+These addresses refer to mapped `overlay4b.bin` (SHA-256
+`95c905155a0f93dddea193b89a55dfdc6310ca63fa573761dab38ae1c9b98fb2`).
+
+### Photos import
 
 For the Photos test, use a JPEG you own. Open Companion, then substitute
 the phone's Wi-Fi IPv4 address (127.0.0.1 on a simulator) and the destination
