@@ -164,7 +164,7 @@ export function BugReports(props: {
       id: last?.id ?? list[0].uploadId,
       shareUrl: last?.shareUrl ?? '',
       link: {
-        href: 'https://github.com/justjake/fujimod/issues?q=label%3Afrom-camera',
+        href: 'https://github.com/openfugaku/openfugaku-tools/issues?q=label%3Afrom-camera',
         label: list.length === 1 ? 'View GitHub issue' : 'View GitHub issues',
       },
     };

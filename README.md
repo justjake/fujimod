@@ -136,5 +136,5 @@ the distinction between public tests and firmware-dependent rehearsals.
 Fujimod is distributed under the GNU General Public License, version 2. See
 [LICENSE](LICENSE). The emulator runtime links Unicorn Engine, which is GPLv2
 as well; the source and modifications we use are in the
-[`justjake/unicorn`](https://github.com/justjake/unicorn) fork at the commit
+[`openfugaku/unicorn`](https://github.com/openfugaku/unicorn) fork at the commit
 recorded as `unicorn_commit` in the runtime's `build.json`.

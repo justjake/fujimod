@@ -16,7 +16,7 @@ interface CameraLabel {
 }
 /** Generated from the catalog by `pnpm run generate`. */
 const CAMERA_LABELS: Record<string, CameraLabel> = cameraLabelTable;
-const GITHUB = 'https://api.github.com/repos/justjake/fujimod';
+const GITHUB = 'https://api.github.com/repos/openfugaku/openfugaku-tools';
 const github = (token: string) => ({
   Authorization: `Bearer ${token}`,
   Accept: 'application/vnd.github+json',
@@ -268,7 +268,7 @@ export class IssueReports extends DurableObject<Env> {
         if (response.ok) {
           const issue = await response.json<{ html_url: string }>();
           if (
-            /^https:\/\/github\.com\/justjake\/fujimod\/issues\/[1-9][0-9]*$/.test(issue.html_url)
+            /^https:\/\/github\.com\/openfugaku\/openfugaku-tools\/issues\/[1-9][0-9]*$/.test(issue.html_url)
           ) {
             await this.ctx.storage.put(id, {
               state: 'submitted',

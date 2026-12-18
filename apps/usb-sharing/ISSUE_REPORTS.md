@@ -2,7 +2,7 @@
 
 `POST /issue-reports` accepts an explicitly selected TAR, its QR descriptor and a
 reporter's description. The browser never sends the URL fragment during page load.
-The description becomes public in `justjake/fujimod`. Issues carry the labels `bug`,
+The description becomes public in `openfugaku/openfugaku-tools`. Issues carry the labels `bug`,
 `from-camera` and the camera's label, such as `x70` ("Fujifilm X70 (EXR
 Processor 2)"). The Worker creates a camera's label with that description the first
 time the camera reports. `camera-labels.generated.json` lists every known
@@ -66,7 +66,7 @@ Schema changes go in `migrations/`; apply them with
 Use a Cloudflare credential authorized for this Worker, Durable Objects and R2.
 Create `fujimod-issue-reports` as a private R2 bucket (do not enable r2.dev/public
 access). Configure `GITHUB_ISSUES_TOKEN` with Issues: write access to
-`justjake/fujimod` under the account that should author the issues, then deploy:
+`openfugaku/openfugaku-tools` under the account that should author the issues, then deploy:
 
 ```sh
 pnpm exec wrangler r2 bucket create fujimod-issue-reports

@@ -14,7 +14,7 @@ import {
 import { personalNoteDate } from '../src/personal-note.ts';
 import credits from '../src/text/credits.generated.json' with { type: 'json' };
 
-const releasesUrl = 'https://api.github.com/repos/justjake/fujimod/releases';
+const releasesUrl = 'https://api.github.com/repos/openfugaku/openfugaku-tools/releases';
 const personalNoteStartVersion = '0.0.1';
 
 async function githubReleases(request: typeof fetch, token?: string): Promise<SiteRelease[]> {

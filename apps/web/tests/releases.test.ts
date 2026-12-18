@@ -83,7 +83,7 @@ test('current selects newest published patch release across pages, includes prer
   expect(fetcher).toHaveBeenCalledTimes(2);
   for (const [url, init] of fetcher.mock.calls) {
     expect(url instanceof Request ? url.url : url.toString()).toMatch(
-      /^https:\/\/api.github.com\/repos\/justjake\/fujimod\/releases\?/,
+      /^https:\/\/api.github.com\/repos\/openfugaku\/openfugaku-tools\/releases\?/,
     );
     expect(new Headers(init?.headers).has('authorization')).toBe(false);
     expect(new Headers(init?.headers).has('cookie')).toBe(false);
@@ -100,7 +100,7 @@ test('asset bytes are proxied server-side with a long cache and HEAD shares the 
   expect(response.headers.get('cache-control')).toContain('s-maxage=31536000');
   expect(response.headers.has('set-cookie')).toBe(false);
   expect(fetcher.mock.calls[0][0]).toBe(
-    'https://github.com/justjake/fujimod/releases/download/v2/test.fmpatch',
+    'https://github.com/openfugaku/openfugaku-tools/releases/download/v2/test.fmpatch',
   );
   const head = await h.request('/releases/v2/test.fmpatch', 'HEAD');
   expect(await head.text()).toBe('');

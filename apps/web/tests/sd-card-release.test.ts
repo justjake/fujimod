@@ -40,7 +40,7 @@ function releaseServer(readAsset: AssetReader) {
     transport: (async (input) => {
       const url = new URL(input instanceof Request ? input.url : input);
       server.upstreamPaths.push(url.pathname);
-      if (url.href.startsWith('https://api.github.com/repos/justjake/fujimod/releases?'))
+      if (url.href.startsWith('https://api.github.com/repos/openfugaku/openfugaku-tools/releases?'))
         return Response.json(
           (server.current === 'B' ? ['A', 'B'] : [server.current]).map((tag, index) => ({
             tag_name: tag,
@@ -51,7 +51,7 @@ function releaseServer(readAsset: AssetReader) {
             assets: [{ name: 'patches.json', state: 'uploaded' }],
           })),
         );
-      const match = /^\/justjake\/fujimod\/releases\/download\/([^/]+)\/([^/]+)$/.exec(
+      const match = /^\/openfugaku\/openfugaku-tools\/releases\/download\/([^/]+)\/([^/]+)$/.exec(
         url.pathname,
       );
       if (url.origin !== 'https://github.com' || !match)
@@ -186,7 +186,7 @@ test.each([false, true])(
     if (!selected) throw Error('Release A unavailable');
     const plan = await selectedPlan(selected, server.fetch);
     expect(server.upstreamPaths).not.toContain(
-      `/justjake/fujimod/releases/download/A/${storeName(a.hash)}`,
+      `/openfugaku/openfugaku-tools/releases/download/A/${storeName(a.hash)}`,
     );
     server.current = 'B';
     server.cold();

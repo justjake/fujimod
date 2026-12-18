@@ -21,7 +21,7 @@ vi.mock('../dev-tools/Page', () => ({
 const receipt = {
   id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
   shareUrl: sharingUrl('/contribution/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'),
-  issueURL: 'https://github.com/justjake/fujimod/issues/123',
+  issueURL: 'https://github.com/openfugaku/openfugaku-tools/issues/123',
 };
 function mount(props: Parameters<typeof BugReport>[0]) {
   vi.stubGlobal('Blob', NodeBlob);
@@ -262,7 +262,7 @@ test('without a QR link, users can select arbitrary files and submit a report wi
   const fetcher = vi.fn<typeof fetch>(async (_url, request) =>
     Response.json({
       id: new Headers(request?.headers).get('Idempotency-Key'),
-      issueURL: 'https://github.com/justjake/fujimod/issues/123',
+      issueURL: 'https://github.com/openfugaku/openfugaku-tools/issues/123',
     }),
   );
   vi.stubGlobal('fetch', fetcher);

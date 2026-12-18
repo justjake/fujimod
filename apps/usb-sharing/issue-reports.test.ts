@@ -40,11 +40,11 @@ await test('explicit intake saves privately, creates one issue and deduplicates 
   const mf = await runtime({
     bindings: { GITHUB_ISSUES_TOKEN: 'test-only' },
     outboundService: async (request) => {
-      if (request.url === 'https://api.github.com/repos/justjake/fujimod/labels/x70') {
+      if (request.url === 'https://api.github.com/repos/openfugaku/openfugaku-tools/labels/x70') {
         assert.equal(request.method, 'GET');
         return new Response('{}', { status: 404 });
       }
-      if (request.url === 'https://api.github.com/repos/justjake/fujimod/labels') {
+      if (request.url === 'https://api.github.com/repos/openfugaku/openfugaku-tools/labels') {
         assert.deepEqual(await request.json(), {
           name: 'x70',
           description: 'Fujifilm X70 (EXR Processor 2)',
@@ -53,7 +53,7 @@ await test('explicit intake saves privately, creates one issue and deduplicates 
         labels++;
         return Response.json({}, { status: 201 });
       }
-      assert.equal(request.url, 'https://api.github.com/repos/justjake/fujimod/issues');
+      assert.equal(request.url, 'https://api.github.com/repos/openfugaku/openfugaku-tools/issues');
       const body = (await request.json()) as { body: string; labels: string[] };
       assert.deepEqual(body.labels, ['bug', 'from-camera', 'x70']);
       assert.match(body.body, /Menu froze/);
@@ -61,7 +61,7 @@ await test('explicit intake saves privately, creates one issue and deduplicates 
       assert.equal(body.body.includes('/report.tar'), false);
       issues++;
       return Response.json(
-        { html_url: 'https://github.com/justjake/fujimod/issues/123' },
+        { html_url: 'https://github.com/openfugaku/openfugaku-tools/issues/123' },
         { status: 201 },
       );
     },
@@ -196,9 +196,9 @@ for (const [shareContact, shareFiles] of [
     const mf = await runtime({
       bindings: { GITHUB_ISSUES_TOKEN: 'test-only' },
       outboundService: async (request) => {
-        assert.equal(request.url, 'https://api.github.com/repos/justjake/fujimod/issues');
+        assert.equal(request.url, 'https://api.github.com/repos/openfugaku/openfugaku-tools/issues');
         issues.push((await request.json()) as (typeof issues)[number]);
-        return Response.json({ html_url: 'https://github.com/justjake/fujimod/issues/123' });
+        return Response.json({ html_url: 'https://github.com/openfugaku/openfugaku-tools/issues/123' });
       },
     });
     try {
@@ -261,7 +261,7 @@ for (const [shareContact, shareFiles] of [
       assert.equal(first.status, 201);
       assert.deepEqual(await first.json(), {
         id,
-        issueURL: 'https://github.com/justjake/fujimod/issues/123',
+        issueURL: 'https://github.com/openfugaku/openfugaku-tools/issues/123',
       });
       assert.equal((await post()).status, 200);
       assert.equal(issues.length, 1);

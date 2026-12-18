@@ -8,7 +8,7 @@ test('explicit upload omits inline descriptor bytes and validates the acknowledg
     Response.json({
       id,
       shareUrl: sharingUrl('/contribution/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'),
-      issueURL: 'https://github.com/justjake/fujimod/issues/123',
+      issueURL: 'https://github.com/openfugaku/openfugaku-tools/issues/123',
     }),
   );
   vi.stubGlobal('fetch', fetcher);
