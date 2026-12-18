@@ -49,23 +49,25 @@ struct Root: View {
       .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
         TransferStatus.shared.foreground()
       }
-      .alert(shortcuts.setup?.name ?? "", isPresented: Binding(
-        get: { shortcuts.setup != nil },
-        set: { if !$0 { shortcuts.setup = nil } }
-      ), presenting: shortcuts.setup) { pane in
-        Button("Add Shortcut") { Task { await shortcuts.add(pane) } }
-        Button("Run Shortcut") { Task { await shortcuts.run(pane) } }
-        Button("Cancel", role: .cancel) {}
-      } message: { _ in
-        Text("Add this shortcut once, then return to Fujimod to run it.")
-      }
-      .alert("Can’t Open Shortcuts", isPresented: Binding(
-        get: { shortcuts.unavailable != nil },
-        set: { if !$0 { shortcuts.unavailable = nil } }
-      ), presenting: shortcuts.unavailable) { _ in
-        Button("OK", role: .cancel) {}
-      } message: { pane in
-        Text("Open Settings → \(pane.rawValue) manually.")
+      .alert(shortcuts.prompt?.title ?? "", isPresented: Binding(
+        get: { shortcuts.prompt != nil },
+        set: { if !$0 { shortcuts.prompt = nil } }
+      ), presenting: shortcuts.prompt) { prompt in
+        if prompt.kind == .unavailable {
+          Button("OK", role: .cancel) {}
+        } else {
+          Button("Add Shortcut") { Task { await shortcuts.add(prompt.pane) } }
+          Button(prompt.kind == .failed ? "Try Again" : "Run Shortcut") {
+            Task { await shortcuts.run(prompt.pane) }
+          }
+          Button("Cancel", role: .cancel) {}
+        }
+      } message: { prompt in
+        switch prompt.kind {
+        case .setup: Text("Add this shortcut once, then return to Fujimod to run it.")
+        case .failed: Text("The shortcut couldn’t run. If you deleted or renamed it, add it again.")
+        case .unavailable: Text("Open Settings → \(prompt.pane.rawValue) manually.")
+        }
       }
       .onOpenURL { url in
         switch url {
@@ -74,7 +76,7 @@ struct Root: View {
         case DeliveryActivity.hotspotURL:
           Task { await shortcuts.request(.hotspot) }
         default:
-          break
+          shortcuts.handleError(url)
         }
       }
   }
