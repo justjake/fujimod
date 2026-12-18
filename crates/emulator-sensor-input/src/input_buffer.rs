@@ -169,6 +169,20 @@ impl InputBuffer {
                     | (u64::from(s.r(output.high) & output.high_mask) << 32);
                 if address == 0 {
                     pending &= !(output.bit << (output.enable_word * 16));
+                } else if let crate::statistics::Planes::FocusAreas(areas) = output.planes {
+                    let windows: Vec<_> = (0..areas.count as u64)
+                        .map(|i| {
+                            crate::statistics::FocusWindow::from_words_in(
+                                s.r(areas.first.0 + i * areas.stride),
+                                s.r(areas.first.1 + i * areas.stride),
+                                areas.units,
+                            )
+                        })
+                        .collect();
+                    self.statistics
+                        .as_ref()
+                        .ok_or("input-buffer output has no statistics source")?
+                        .complete_areas(cx, address, &windows)?;
                 } else {
                     self.statistics
                         .as_ref()

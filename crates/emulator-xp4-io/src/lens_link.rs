@@ -187,6 +187,13 @@ impl LensLink {
         }
         state.lens.set_aperture_ring(ring)
     }
+    /// The mounted lens (`None` for an empty mount). The board attaches its focus motor to the
+    /// image models' virtual focus (`fujimod_emulator_imaging::focus::attach_lens`), as the XP5
+    /// X-mount wire does, so the picture and the focus statistics follow the stock AF's moves.
+    pub fn mounted_lens(&self) -> Result<Option<Port>, String> {
+        let state = self.lock()?;
+        Ok(state.config.mounted.then(|| state.lens.clone()))
+    }
     /// Answer every undeclared request with zero, as discovery mode does.
     pub fn set_discovery(&self, discovery: bool) -> Result<(), String> {
         self.lock()?.lens.set_discovery(discovery);
