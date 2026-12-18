@@ -131,11 +131,6 @@ struct Gallery: View {
     session.send(.photo(camera: camera.name, input: input))
   }
 
-  private var download: some View {
-    Button(camera.importTitle, systemImage: "square.and.arrow.down") { send(.download) }
-      .labelStyle(.titleAndIcon).disabled(!camera.canImport)
-  }
-
   @ViewBuilder private var controls: some View {
     if let transfer = camera.transfer, !useTabAccessory {
       let row = ImportProgressRow(camera: camera, transfer: transfer)
@@ -147,59 +142,18 @@ struct Gallery: View {
       }
     }
     if camera.selecting {
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: 8) {
-          selectAll.fixedSize()
-          Spacer(minLength: 0)
-          importSelection.fixedSize()
-          Spacer(minLength: 0)
-          trash.fixedSize()
-        }
-        VStack(spacing: 8) {
-          HStack {
-            selectAll
-            Spacer()
-            trash
-          }
-          importSelection
-        }
-      }.frame(maxWidth: 560)
+      ReviewActionBar(
+        importTitle: camera.importTitle, canImport: camera.canImport,
+        canSelectAll: !camera.days.isEmpty,
+        download: { send(.download) }, selectAll: { send(.selectVisible) }
+      ) {
+        Button("Trash", systemImage: "trash", role: .destructive) {
+          confirmingTrash = true
+        }.disabled(camera.trashConfirmation == nil)
+      }
     } else if camera.transfer == nil {
-      Group {
-        if #available(iOS 26, macOS 26, *) {
-          download.buttonStyle(.glass)
-        } else {
-          download.buttonStyle(.bordered)
-        }
-      }.controlSize(.large)
-    }
-  }
-
-  @ViewBuilder private var selectAll: some View {
-    let button = Button("Select All") { send(.selectVisible) }.disabled(camera.days.isEmpty)
-    if #available(iOS 26, macOS 26, *) {
-      button.buttonStyle(.glass)
-    } else {
-      button.buttonStyle(.bordered)
-    }
-  }
-
-  @ViewBuilder private var trash: some View {
-    let button = Button("Trash", systemImage: "trash", role: .destructive) {
-      confirmingTrash = true
-    }.labelStyle(.iconOnly).disabled(camera.trashConfirmation == nil)
-    if #available(iOS 26, macOS 26, *) {
-      button.buttonStyle(.glass)
-    } else {
-      button.buttonStyle(.bordered)
-    }
-  }
-
-  @ViewBuilder private var importSelection: some View {
-    if #available(iOS 26, macOS 26, *) {
-      download.buttonStyle(.glassProminent)
-    } else {
-      download.buttonStyle(.borderedProminent)
+      Button(camera.importTitle, systemImage: "square.and.arrow.down") { send(.download) }
+        .labelStyle(.titleAndIcon).disabled(!camera.canImport).reviewActions()
     }
   }
 

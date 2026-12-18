@@ -169,6 +169,15 @@
       XCTAssertLessThan(leftEdge, app.frame.width * 0.1)
       let rightEdge = select.frame.maxX
       XCTAssertGreaterThan(rightEdge, app.frame.width * 0.9)
+      func checkActionBar(importButton: XCUIElement) {
+        let all = app.buttons["Select All"]
+        let trash = app.buttons["Delete from camera"]
+        XCTAssertEqual(all.frame.midX, app.frame.midX, accuracy: 2)
+        XCTAssertLessThan(importButton.frame.maxX, all.frame.minX)
+        XCTAssertGreaterThan(trash.frame.minX, all.frame.maxX)
+        XCTAssertEqual(importButton.frame.width, trash.frame.width, accuracy: 2)
+      }
+      checkActionBar(importButton: app.buttons["Import"])
       capture("Review")
       last.tap()
       let info = app.buttons["Photo info"]
@@ -206,6 +215,7 @@
       last.tap()
       XCTAssertTrue(download.waitForExistence(timeout: 4))
       XCTAssertEqual(picker.frame.minX, leftEdge, accuracy: 5)
+      checkActionBar(importButton: download)
       capture("Selection")
       download.tap()
       XCTAssertTrue(download.waitForNonExistence(timeout: 10))
