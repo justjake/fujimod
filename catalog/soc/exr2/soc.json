@@ -33,7 +33,7 @@
           "sets": 128,
           "ways": 4,
           "timing": {
-            "fill_cycles": 66,
+            "fill_cycles": 56,
             "write_back_cycles": 0
           }
         }
@@ -91,7 +91,7 @@
           "sets": 128,
           "ways": 4,
           "timing": {
-            "fill_cycles": 66,
+            "fill_cycles": 56,
             "write_back_cycles": 0
           }
         }
