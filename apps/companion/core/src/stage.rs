@@ -557,6 +557,14 @@ mod tests {
         assert!(inbox.review_receipt(remote, &other).is_none());
         assert!(!inbox.saved(remote, &photo));
         let bad = folder.join(format!("{}.saved", id("other", &photo)));
+        for field in ["run_id", "run_started"] {
+            let mut incomplete: serde_json::Value = serde_json::from_slice(&contents).unwrap();
+            incomplete.as_object_mut().unwrap().remove(field).unwrap();
+            fs::write(&path, serde_json::to_vec(&incomplete).unwrap()).unwrap();
+            assert!(history(&folder).is_empty());
+            assert!(!inbox.saved("camera", &photo));
+        }
+        fs::write(&path, &contents).unwrap();
         fs::write(&bad, contents).unwrap();
         assert!(!inbox.saved("other", &photo));
         drop(inbox);
