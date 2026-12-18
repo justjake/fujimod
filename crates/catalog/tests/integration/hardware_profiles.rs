@@ -105,8 +105,16 @@ fn exr2_x_e2_boards_own_the_wireless_sdio_host() {
     // writes 0x2001 to the wireless SD host's clock word 0xfff5102c (X-E2S
     // 1.11 PC 0x1d95bdc). X-E2S 1.11 and X-E2 4.11 carry the same
     // 0x215c0-byte MT5931 image as the X70 and X100T (overlay4b 0x1ed041c), so
-    // each board declares their SDIO host and module, with no capability reply
-    // until one is measured.
+    // each board declares their SDIO host and module with the X100T's
+    // capability reply.
+    let x100t = body_value("x100t");
+    let x100t_module = x100t["hardware"]["board"]["construction"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["model"]["module"]["protocol"] == "mt5931")
+        .unwrap()["model"]["module"]["mt5931"]
+        .clone();
     for id in ["xe2", "xe2s"] {
         let value = body_value(id);
         let board = &value["hardware"]["board"];
@@ -125,7 +133,7 @@ fn exr2_x_e2_boards_own_the_wireless_sdio_host() {
         assert_eq!(model["kind"], "sdio-host");
         assert_eq!(model["module"]["protocol"], "mt5931");
         assert_eq!(model["module"]["firmware_bytes"], 0x215c0);
-        assert!(model["module"]["mt5931"].get("capability_reply").is_none());
+        assert_eq!(model["module"]["mt5931"], x100t_module, "{id}");
         assert_eq!(board["native_device_inputs"]["sdio"]["kind"], "sdio-host");
         body(id).validate(id).unwrap();
     }
