@@ -1,0 +1,258 @@
+{
+  "$schema": "https://fujimod.com/schemas/card-files.generated.schema.json",
+  "schema": 1,
+  "firmware_id": "xs10-311",
+  "product": "X-S10",
+  "internal_version": "1.90",
+  "code_checks": [
+    {
+      "name": "card_sdk_init",
+      "address": 19533292,
+      "size": 232,
+      "sha256": "6d2e5439d22a8ffa991da1a014f225590046dba810c7ff1b504fb8b4ca7b2691"
+    },
+    {
+      "name": "card_dispatcher",
+      "address": 36663456,
+      "size": 136,
+      "sha256": "bd347c83a8e5e8b8a4f1653a1ddb5423f874edcf54f9a3cc121abeebc25541e9"
+    },
+    {
+      "name": "card_completion",
+      "address": 19529076,
+      "size": 44,
+      "sha256": "1ab3e9ffac28cfcd656a5179f5b23a72d9f7cf5b96f1e1291b52d2908dbc9d80"
+    },
+    {
+      "name": "card_allocate",
+      "address": 19561420,
+      "size": 184,
+      "sha256": "5592a10a85ac43674aedf4b0218658bbd60950e87d0757771b321d3fb9bc95a5"
+    },
+    {
+      "name": "card_release",
+      "address": 19561604,
+      "size": 72,
+      "sha256": "1ce506b316911df703b65349bb37e5aa59a7c93c42d982bbaec46478de9d4b1d"
+    },
+    {
+      "name": "card_pool",
+      "address": 19556340,
+      "size": 296,
+      "sha256": "4e3e2fcd7f6afd3e39005d13edaa368e9fe42a51a445fd5e44b6354b332b1b1c"
+    },
+    {
+      "name": "card_module_open",
+      "address": 14873580,
+      "size": 204,
+      "sha256": "0cbc93ceca21cf8df2288cca745ec9bc6e7e1b5f3ffced01f50c970d94835aac"
+    },
+    {
+      "name": "card_first",
+      "address": 14876956,
+      "size": 164,
+      "sha256": "ade2b2acc7d174ab130dc4966402783f2dcf6f35d7341ea4a88235d138dc29bc"
+    },
+    {
+      "name": "card_next",
+      "address": 14877120,
+      "size": 124,
+      "sha256": "24083c19636a72e2ece983d1fac703e69ceb50e47d4c8d32faefcc247f055405"
+    },
+    {
+      "name": "card_directory_first",
+      "address": 14877244,
+      "size": 156,
+      "sha256": "6929c30e20ab98302c3026527f57abb377c3304102dde35ef90297d2348fc9a9"
+    },
+    {
+      "name": "card_directory_next",
+      "address": 14877400,
+      "size": 124,
+      "sha256": "716cdd93413f26eb4e1be5ce0855702a2bdb293d932785134a8c20a839779403"
+    },
+    {
+      "name": "card_sender",
+      "address": 14887020,
+      "size": 80,
+      "sha256": "0149070c559e57b8fb8e2617d61808793ef51a4868698bdb798b8e53710d6563"
+    },
+    {
+      "name": "card_first_worker",
+      "address": 14843232,
+      "size": 236,
+      "sha256": "9a3a6ed7abcd699f86a74eec09f1ed54a6120ff1adff30b5ef8ee106df1f228b"
+    },
+    {
+      "name": "card_next_worker",
+      "address": 14843468,
+      "size": 188,
+      "sha256": "8b3426013e36bcd14aaab7ae00faa8ef34716eb703603dd58f013553bd99a024"
+    },
+    {
+      "name": "card_find_next",
+      "address": 14896388,
+      "size": 340,
+      "sha256": "a64f039a6922652bfd0e501a2d1426cccae502fb245b7ef613664a22d89cf5b9"
+    },
+    {
+      "name": "card_decode_directory",
+      "address": 14900196,
+      "size": 160,
+      "sha256": "4ae40ca1a1d48a0bb8288852f24bd61cd7d8b59f8c3ef83a30f2e196e5bbcd89"
+    },
+    {
+      "name": "card_status",
+      "address": 14878336,
+      "size": 544,
+      "sha256": "7ae553791be886fb986c50900ba931625bc994c597208e1d020c12826eb06fcb"
+    },
+    {
+      "name": "card_sdk_table",
+      "address": 14812160,
+      "size": 212,
+      "sha256": "c09b868e0b868cb3ffbdab04f35084f29763eb1a2937bd6f578f1fad76a51346"
+    },
+    {
+      "name": "card_thunk_6c",
+      "address": 19536452,
+      "size": 72,
+      "sha256": "669a39d0085dd42c353032354d87601a699357f7a7202050d58a0a0dd3424619"
+    },
+    {
+      "name": "card_thunk_80",
+      "address": 19536864,
+      "size": 96,
+      "sha256": "b7c3a96d50853e66d75cce8f86d67ea8cc1f5d6909ea86ebb2b63488f8cb1254"
+    },
+    {
+      "name": "card_drive_parser",
+      "address": 19532052,
+      "size": 96,
+      "sha256": "9bba70e8df3a67176d20ce8f49bd0f8b75899415f0ddd281b0a93e2f212baf8a"
+    },
+    {
+      "name": "card_read",
+      "address": 19536380,
+      "size": 72,
+      "sha256": "dc55f9b4e7c3b65dddc7ac22664f6df649bfe65daddb7e040a1242aa91915d52"
+    },
+    {
+      "name": "card_close",
+      "address": 19536524,
+      "size": 72,
+      "sha256": "6ea840b2edc60f986b739fe06e7b521e2116d13d630b99d3db8b5c64521700ef"
+    },
+    {
+      "name": "card_seek",
+      "address": 19536684,
+      "size": 108,
+      "sha256": "cde29764071763f9a330eebcef67b580fc200f4d5f900c6644ff082e55ce311b"
+    },
+    {
+      "name": "bulk_poll",
+      "address": 34920736,
+      "size": 252,
+      "sha256": "7d04f331f684099a1d8a8b034eb079a36ad9502db51513c8dc3ac2fb0af704e5"
+    },
+    {
+      "name": "bulk_e1",
+      "address": 34923652,
+      "size": 196,
+      "sha256": "69e98e98fbe0434e1ead0a34fb99fd9dfeb0fa1f32e8a2df05f4fd4bbd870395"
+    },
+    {
+      "name": "bulk_query",
+      "address": 34926988,
+      "size": 144,
+      "sha256": "7ea23e7dc6243ad317fc96859e1ae7de855a9235cf78d6081de762d8dfb6b87e"
+    },
+    {
+      "name": "bulk_forward",
+      "address": 34936700,
+      "size": 40,
+      "sha256": "565a603a688d860d3747bdce69dc25a11f5c4be91b56c3a28478866e2099ecb7"
+    },
+    {
+      "name": "bulk_source",
+      "address": 35284176,
+      "size": 40,
+      "sha256": "daae8f4a90feb37d6aff1c629034c479d3fd3d2850d78d6f89cf99ffdbe80441"
+    },
+    {
+      "name": "bulk_be32",
+      "address": 34921716,
+      "size": 52,
+      "sha256": "82d680da35e199be8abad7f4180a111dd128fc64e91c6153a3b040da5bff664d"
+    },
+    {
+      "name": "bulk_selector_0",
+      "address": 35335400,
+      "size": 620,
+      "sha256": "7d583493e7749f3d2f53575def2163dd5bc4b8003570b7a24726c58d3b433803"
+    },
+    {
+      "name": "bulk_opcode_compare",
+      "address": 34928288,
+      "size": 16,
+      "sha256": "f52d8aa121164b6c5ba2e55a666c3570de9f476c6c30cada02d4e09e9294aa99"
+    },
+    {
+      "name": "bulk_opcode_case",
+      "address": 34928464,
+      "size": 20,
+      "sha256": "15127c8b1e88d4866e7495bf716f69cecfd25e229b170525b9b1b2033198ce91"
+    },
+    {
+      "name": "card_cache",
+      "address": 19563752,
+      "size": 40,
+      "sha256": "b57e6aab4ecf4f5717a776de25d25e6c9a2d17498bb532b398a7015b07b0a2e1"
+    }
+  ],
+  "mechanism": {
+    "kind": "stock_sdk",
+    "callback_table_pointer": 52942636,
+    "callback_offset": 12,
+    "stock_callback": 35335400,
+    "table_bytes": 76,
+    "table_sha256": "0e622fab065b81e7cdb6e6e10678ac8761236cc3db9925edc956eb4bdfefd0af",
+    "query_output": 54137920,
+    "bulk_source": 54137920,
+    "dispatcher": 36663456,
+    "request": 54094096,
+    "completion": 19529076,
+    "status": 26721616,
+    "value": 26721652,
+    "error": 26723212,
+    "pool_id": 28030360,
+    "pool_begin": 27338136,
+    "pool_bytes": 692224,
+    "allocate": 19561420,
+    "release": 19561604,
+    "cache": 19563752,
+    "sdk_table_cell": 26722168,
+    "sdk_table": 14812160,
+    "drive_map": 26721696,
+    "ui_address": 29472648,
+    "normal_ui": 3,
+    "open": 14873580,
+    "read": 19536380,
+    "write": 19536452,
+    "close": 19536524,
+    "seek": 19536684,
+    "unlink": 19536864,
+    "send": 14887020,
+    "list_first_code": 4976,
+    "list_next_code": 4977,
+    "directory_first_code": 4978,
+    "directory_next_code": 4979,
+    "receiver_cell": 15212933,
+    "directory_context_bytes": 120,
+    "directory_attribute_offset": 59,
+    "directory_size_offset": 80,
+    "directory_size_bytes": 8,
+    "chunk_bytes": 65536,
+    "end_of_directory_status": 6
+  }
+}
