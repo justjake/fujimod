@@ -66,6 +66,19 @@ pub struct SensorState {
     /// (sensor command block +0x194 and +0x198), as the firmware last wrote them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generator: Option<[u32; 2]>,
+    /// The receiver's frame clock in any readout: the last frame start it delivered, with that
+    /// frame's period and active (read-out) length (see [`Sensor::next_delivered_frame_end`]); none
+    /// while no frame is being delivered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_clock: Option<FrameClock>,
+}
+/// A receiver frame start and the frame's length, noted by the receiver as it delivers the
+/// frame ([`Sensor::note_frame_start`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FrameClock {
+    pub start: u64,
+    pub period: u64,
+    pub active: u64,
 }
 impl Default for SensorState {
     /// A sensor with no register written; [`Sensor::new`] sets its standby bits.
@@ -90,6 +103,7 @@ impl Default for SensorState {
             live_exposure: None,
             timed_frame_end: None,
             generator: None,
+            frame_clock: None,
         }
     }
 }
@@ -461,6 +475,32 @@ impl Sensor {
         }
         let frames = (after - last) / frame + 1;
         last.checked_add(frames.checked_mul(frame)?)
+    }
+    /// The receiver started delivering a frame at `at`: it lasts `period` ticks to the next
+    /// start and is read out for its first `active` ticks. Noted in every readout, timed or not.
+    pub fn note_frame_start(&self, at: u64, period: u64, active: u64) {
+        self.0.lock().unwrap().frame_clock = (period > 0 && active > 0 && active < period)
+            .then_some(FrameClock {
+                start: at,
+                period,
+                active,
+            });
+    }
+    /// The receiver stopped delivering frames (it was stopped, or the sensor left streaming).
+    pub fn forget_frames(&self) {
+        self.0.lock().unwrap().frame_clock = None;
+    }
+    /// The end of the first frame the receiver delivers that ends after `after`, from its frame
+    /// clock ([`Sensor::note_frame_start`]) in any readout; `None` while no frame is being
+    /// delivered. Unlike [`Sensor::next_frame_end`] it does not need a decoded frame length.
+    pub fn next_delivered_frame_end(&self, after: u64) -> Option<u64> {
+        let clock = self.0.lock().unwrap().frame_clock?;
+        let first = clock.start.checked_add(clock.active)?;
+        if after < first {
+            return Some(first);
+        }
+        let frames = (after - first) / clock.period + 1;
+        first.checked_add(frames.checked_mul(clock.period)?)
     }
     /// The exposure the sensor's programming selects ([`Command`] updates it from the gain
     /// registers, see [`exposure_of`]); shared with every clone, so other models (statistics,

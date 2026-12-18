@@ -1231,12 +1231,11 @@ impl Devices {
             if packed10 {
                 model = model.accept_packed10();
             }
-            // The output processes the imaging sensor's frames: in a readout whose frame
-            // length is decoded it completes each just after the sensor frame ends.
+            // The output processes the frames the imaging receiver delivers, in any readout.
             if let Some(sensor) = &self.sensor {
                 let sensor = sensor.clone();
                 model = model.with_frame_source(std::sync::Arc::new(move |after| {
-                    sensor.next_frame_end(after)
+                    sensor.next_delivered_frame_end(after)
                 }));
             }
             let id = self.models.len();
