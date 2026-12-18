@@ -28,6 +28,7 @@ struct Root: View {
       }
     }.reviewAccessory(session)
       .cameraRegistration(session)
+      .modifier(ImportConfirmation())
       .onChange(of: scenePhase, initial: true) {
         if scenePhase == .active { network.start() } else { network.stop() }
       }
