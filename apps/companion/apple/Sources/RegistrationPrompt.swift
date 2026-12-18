@@ -25,24 +25,27 @@ struct ReceiverPicker: View {
   var body: some View {
     let view = session.view.connection
     Menu {
-      Picker("Camera", selection: Binding(
-        get: { view.camera ?? "" }, set: { session.connect(.inspectCamera($0)) })
+      Picker(
+        "Camera",
+        selection: Binding(
+          get: { view.camera ?? "" }, set: { session.connect(.inspectCamera($0)) })
       ) {
         ForEach(view.cameras, id: \.id) { camera in
           Text(verbatim: camera.name).tag(camera.id)
         }
       }
       #if os(iOS)
-      Divider()
-      Button("Add Camera", systemImage: "plus") {
-        session.connect(.addCamera(UUID().uuidString))
-      }
+        Divider()
+        Button("Add Camera", systemImage: "plus") {
+          session.connect(.addCamera(UUID().uuidString))
+        }
       #endif
     } label: {
       HStack(spacing: 5) {
         if showsName {
-          Text(verbatim: view.displayName).fontWeight(.semibold)
-            .lineLimit(1).truncationMode(.tail).frame(maxWidth: 120)
+          Text(verbatim: String(view.displayName.trimmingPrefix("FUJIFILM-")))
+            .fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
+            .frame(maxWidth: 120).fixedSize(horizontal: true, vertical: false)
         } else {
           Image(systemName: "camera")
         }
