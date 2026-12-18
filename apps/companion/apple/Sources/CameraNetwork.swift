@@ -24,9 +24,9 @@ enum NetworkSettings: String {
   }
 }
 
-@MainActor final class SettingsShortcuts: ObservableObject {
-  @Published var setup: NetworkSettings?
-  @Published var unavailable: NetworkSettings?
+@MainActor @Observable final class SettingsShortcuts {
+  var setup: NetworkSettings?
+  var unavailable: NetworkSettings?
   private let defaults: UserDefaults
   private let open: (URL) async -> Bool
 
@@ -236,7 +236,7 @@ struct PhoneWiFi: Equatable {
 }
 
 struct WiFiSection: View {
-  @EnvironmentObject private var shortcuts: SettingsShortcuts
+  @Environment(SettingsShortcuts.self) private var shortcuts
   @ObservedObject var network: CameraNetwork
   var body: some View {
     Section {

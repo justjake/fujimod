@@ -22,7 +22,9 @@ import XCTest
     capture("WiFiSettings")
     setup.buttons["Add Shortcut"].tap()
     let shortcuts = XCUIApplication(bundleIdentifier: "com.apple.shortcuts")
-    XCTAssertTrue(shortcuts.buttons["Add Shortcut"].waitForExistence(timeout: 25))
+    XCTAssertTrue(shortcuts.wait(for: .runningForeground, timeout: 30))
+    XCTAssertTrue(shortcuts.staticTexts["Fujimod Open Wi-Fi"].firstMatch.waitForExistence(timeout: 20))
+    XCTAssertTrue(shortcuts.buttons["Add Shortcut"].waitForExistence(timeout: 10))
     capture("WiFiImport")
   }
 
