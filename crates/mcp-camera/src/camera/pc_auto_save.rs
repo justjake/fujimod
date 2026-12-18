@@ -726,14 +726,7 @@ fn run_import(body: &str, version: &str, firmware: &str, trial: Trial) {
     }
     if trial == Trial::DeleteAfterImport {
         camera.run_for(5.0).unwrap();
-        let [slot] = camera.session.contacts.keys().collect::<Vec<_>>()[..] else {
-            panic!("expected one X70 SD card slot");
-        };
-        let original = camera
-            .session
-            .card_read(slot, &format!("/{PHOTO}"), None, photo().len())
-            .unwrap();
-        assert_eq!(original, photo());
+        super::camera_remote::assert_sd_photo(camera, PHOTO, &photo());
     }
     if already_saved {
         assert!(photos.is_empty());
