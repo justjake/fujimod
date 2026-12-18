@@ -150,10 +150,15 @@ in logs, shareable recipe codes or history. Pairing needs a separate scanner
 protocol. A stock registration alone cannot authorize Fujimod writes.
 
 **iPhone network settings** — Open Wi-Fi Settings and Open Personal Hotspot
-Settings on Camera each offer a bundled shortcut. Choose Add Shortcut, confirm
+Settings on Camera offer **FugakuLink Wi-Fi Settings** and **FugakuLink Personal
+Hotspot Settings**. Choose Add Shortcut, confirm
 in Shortcuts, then return to Fujimod and choose Run Shortcut. After the first
-run request, tapping the same button runs the shortcut directly. Touch and
-hold the button to add it again if deleted or renamed. Use the original name.
+run request, tapping the same button runs the shortcut directly by name.
+
+Only errors return to Fujimod. If Shortcuts reports a failure, offer Add
+Shortcut and Try Again. Clear the remembered run for that destination so
+canceling recovery leaves setup available. A new run supersedes an earlier
+error callback. Touch and hold a Camera button to reinstall manually.
 
 The shortcuts open the corresponding `settings-navigation` URLs from Shortcuts.
 Opening these links directly from Fujimod can land in app preferences even

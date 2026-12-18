@@ -60,7 +60,7 @@ def workflow(name: str, pane: str) -> bytes:
 def main() -> None:
     with tempfile.TemporaryDirectory() as directory:
         for label, pane in [("Wi-Fi", "WiFi"), ("Personal Hotspot", "PersonalHotspot")]:
-            name = f"Fujimod Open {label}"
+            name = f"FugakuLink {label} Settings"
             source = Path(directory) / f"{name}.shortcut"
             source.write_bytes(workflow(name, pane))
             signed = Path(directory) / f"{pane}.generated.shortcut"

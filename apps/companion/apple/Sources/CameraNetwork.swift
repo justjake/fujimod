@@ -3,13 +3,18 @@ import CompanionTypes
 import Network
 import SwiftUI
 
-enum NetworkSettings: String {
+enum NetworkSettings: String, CaseIterable {
   case hotspot = "Personal Hotspot"
   case wifi = "Wi-Fi"
 
-  var name: String { "Fujimod Open \(rawValue)" }
-  var runURL: URL {
-    URL(string: "shortcuts://run-shortcut")!.appending(queryItems: [URLQueryItem(name: "name", value: name)])
+  var name: String { "FugakuLink \(rawValue) Settings" }
+
+  func runURL(id: UUID) -> URL {
+    // Leave Settings in front when the shortcut finishes successfully.
+    URL(string: "shortcuts://x-callback-url/run-shortcut")!.appending(queryItems: [
+      URLQueryItem(name: "name", value: name),
+      URLQueryItem(name: "x-error", value: "fujimod://shortcut-error/\(id.uuidString)"),
+    ])
   }
 
   func importURL() throws -> URL {
@@ -25,8 +30,14 @@ enum NetworkSettings: String {
 }
 
 @MainActor @Observable final class SettingsShortcuts {
-  var setup: NetworkSettings?
-  var unavailable: NetworkSettings?
+  struct Prompt: Equatable {
+    enum Kind { case setup, failed, unavailable }
+    let pane: NetworkSettings
+    let kind: Kind
+    var title: String { kind == .unavailable ? "Can’t Open Shortcuts" : pane.name }
+  }
+
+  var prompt: Prompt?
   private let defaults: UserDefaults
   private let open: (URL) async -> Bool
 
@@ -35,11 +46,15 @@ enum NetworkSettings: String {
     self.open = open
   }
 
+  private func lastRun(_ pane: NetworkSettings) -> UUID? {
+    defaults.string(forKey: pane.name).flatMap(UUID.init(uuidString:))
+  }
+
   func request(_ pane: NetworkSettings) async {
-    if defaults.bool(forKey: pane.name) {
+    if lastRun(pane) != nil {
       await run(pane)
     } else {
-      setup = pane
+      prompt = Prompt(pane: pane, kind: .setup)
     }
   }
 
@@ -47,15 +62,27 @@ enum NetworkSettings: String {
     // Opening an import sheet doesn't tell us whether the user tapped Add or Cancel.
     defaults.removeObject(forKey: pane.name)
     guard let file = try? pane.importURL(), await open(file) else {
-      unavailable = pane
+      prompt = Prompt(pane: pane, kind: .unavailable)
       return
     }
   }
 
   func run(_ pane: NetworkSettings) async {
-    let accepted = await open(pane.runURL)
-    defaults.set(accepted, forKey: pane.name)
-    if !accepted { unavailable = pane }
+    // Save before handing off. A callback may arrive before open returns or after a relaunch.
+    let id = UUID()
+    defaults.set(id.uuidString, forKey: pane.name)
+    if await !open(pane.runURL(id: id)), lastRun(pane) == id {
+      defaults.removeObject(forKey: pane.name)
+      prompt = Prompt(pane: pane, kind: .unavailable)
+    }
+  }
+
+  func handleError(_ url: URL) {
+    guard url.scheme == "fujimod", url.host == "shortcut-error", url.pathComponents.count == 2,
+          let id = UUID(uuidString: url.lastPathComponent),
+          let pane = NetworkSettings.allCases.first(where: { lastRun($0) == id }) else { return }
+    defaults.removeObject(forKey: pane.name)
+    prompt = Prompt(pane: pane, kind: .failed)
   }
 }
 

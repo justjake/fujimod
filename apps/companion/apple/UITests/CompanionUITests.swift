@@ -10,20 +10,20 @@ import XCTest
 
   func testLiveActivityTapDestinations() {
     let app = XCUIApplication()
-    app.launchArguments = ["-LiveTestPeer", "YES", "-receive", "NO", "-Fujimod Open Personal Hotspot", "NO"]
+    app.launchArguments = ["-LiveTestPeer", "YES", "-receive", "NO", "-FugakuLink Personal Hotspot Settings", "NO"]
     app.open(URL(string: "fujimod://camera")!)
     XCTAssertTrue(app.navigationBars["Camera"].waitForExistence(timeout: 10))
     capture("ActivityCamera")
 
     app.open(URL(string: "fujimod://personal-hotspot")!)
-    let setup = app.alerts["Fujimod Open Personal Hotspot"]
+    let setup = app.alerts["FugakuLink Personal Hotspot Settings"]
     XCTAssertTrue(setup.waitForExistence(timeout: 10))
     XCTAssertTrue(setup.buttons["Run Shortcut"].exists)
     capture("ActivitySettings")
     setup.buttons["Add Shortcut"].tap()
     let shortcuts = XCUIApplication(bundleIdentifier: "com.apple.shortcuts")
     XCTAssertTrue(shortcuts.wait(for: .runningForeground, timeout: 30))
-    XCTAssertTrue(shortcuts.staticTexts["Fujimod Open Personal Hotspot"].firstMatch.waitForExistence(timeout: 20))
+    XCTAssertTrue(shortcuts.staticTexts["FugakuLink Personal Hotspot Settings"].firstMatch.waitForExistence(timeout: 20))
     XCTAssertTrue(shortcuts.buttons["Add Shortcut"].waitForExistence(timeout: 10))
     capture("HotspotImport")
   }
