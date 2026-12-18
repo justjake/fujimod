@@ -210,6 +210,13 @@ impl Browse {
         let bytes = std::fs::read(output.expect("published original")).unwrap();
         assert_eq!(bytes.len(), self.original.len());
         assert_eq!(bytes, self.original);
+        // Saving the original does not grant erase access either.
+        let refusal = command.delete_object(handle).await.unwrap_err();
+        assert_eq!(refusal.to_string(), "operation 0x100b returned 0x2002");
+        assert_eq!(
+            gallery::list_handles(command, profile, 10).await.unwrap(),
+            [handle]
+        );
         eprintln!(
             "Verified {} thumbnail and {} original bytes",
             thumb.len(),
@@ -232,6 +239,20 @@ fn x70_stock_camera_remote_browse() {
 #[test]
 fn x70_stock_camera_remote() {
     run_camera_remote(Purpose::Remote);
+}
+
+// Observe the stock X70 1.10 network operation table without using it to drive
+// the camera. DeleteObject reads the callback at +0x28 (instruction 0x01e61418).
+pub(super) fn observe_delete_handler(camera: &Camera, previous: &mut u32) {
+    let word = |a| u32::from_le_bytes(camera.read_memory(a, 4).unwrap().try_into().unwrap());
+    let table = word(0x0190_378c);
+    if table != *previous && (0x01ce_0000..0x01f3_fc14).contains(&table) {
+        eprintln!(
+            "X70 PTP operations {table:#010x}, delete callback {:#010x}",
+            word(table + 0x28)
+        );
+        *previous = table;
+    }
 }
 
 fn run_camera_remote(purpose: Purpose) {
@@ -299,7 +320,11 @@ fn run_camera_remote(purpose: Purpose) {
                 control.close(Duration::from_secs(3)).await.unwrap();
             })
         });
+        let mut table = 0;
         for _ in 0..160 {
+            if approved && purpose == Purpose::Browse {
+                observe_delete_handler(&camera, &mut table);
+            }
             if peer.is_finished() {
                 break;
             }

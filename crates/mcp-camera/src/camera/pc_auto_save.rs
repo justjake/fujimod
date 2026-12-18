@@ -71,6 +71,7 @@ impl Destination for Inbox {
 enum Trial {
     Import,
     Location,
+    DeleteAfterImport,
     Saved,
     Direct,
     Gallery,
@@ -155,8 +156,7 @@ fn location_sample() -> fujimod_fuji_wireless::geotag::LegacyLocation {
 }
 
 /// Exercise the stock import session, without negotiating Camera Remote.
-/// A successful transaction is weaker evidence than GPS in a later JPEG.
-fn location_import(port: u16) -> Result<Vec<(String, Vec<u8>)>, String> {
+fn single_photo_import(port: u16, trial: Trial) -> Result<Vec<(String, Vec<u8>)>, String> {
     use fujimod_fuji_wireless::{
         begin_import, download, finish, gallery::Profile, geotag, object_info, progress,
     };
@@ -167,11 +167,24 @@ fn location_import(port: u16) -> Result<Vec<(String, Vec<u8>)>, String> {
     futures_lite::future::block_on(async {
         let (mut session, _) = connect(AssertAsync::new(stream), &client).await?;
         assert_eq!(begin_import(&mut session).await?, 1);
-        let fix = location_sample();
-        geotag::write(&mut session, Profile::Legacy, &fix).await?;
+        if trial == Trial::Location {
+            // A successful transaction is weaker evidence than GPS in a later JPEG.
+            geotag::write(&mut session, Profile::Legacy, &location_sample()).await?;
+        }
         let info = object_info(&mut session, 1).await?;
         let bytes = download(&mut session, 1, &info).await?;
         progress(&mut session, 1, 1).await?;
+        if trial == Trial::DeleteAfterImport {
+            // Only the disposable virtual SD card. Try the single unprotected
+            // original after transfer, before finish closes the session.
+            assert_eq!(info.protection, 0);
+            assert_eq!(bytes, photo());
+            let refusal = session.delete_object(1).await.unwrap_err();
+            assert_eq!(refusal.to_string(), "operation 0x100b returned 0x2002");
+            let retained = object_info(&mut session, 1).await?;
+            assert_eq!(retained.filename, info.filename);
+            assert_eq!(download(&mut session, 1, &retained).await?, bytes);
+        }
         finish(session).await?;
         Ok(vec![(info.filename, bytes)])
     })
@@ -181,6 +194,11 @@ fn location_import(port: u16) -> Result<Vec<(String, Vec<u8>)>, String> {
 #[test]
 fn the_x70_accepts_location_during_pc_auto_save() {
     run_import("x70", "1.10", "x70-110", Trial::Location);
+}
+
+#[test]
+fn x70_pc_auto_save_refuses_delete_after_import() {
+    run_import("x70", "1.10", "x70-110", Trial::DeleteAfterImport);
 }
 
 #[test]
@@ -665,17 +683,23 @@ fn run_import(body: &str, version: &str, firmware: &str, trial: Trial) {
     let expected_name = body.to_ascii_uppercase();
     let already_saved = trial == Trial::Saved;
     std::thread::spawn(move || {
-        sender.send(if trial == Trial::Location {
-            location_import(port)
-        } else {
-            import(port, already_saved, expected_name)
-        })
+        sender.send(
+            if matches!(trial, Trial::Location | Trial::DeleteAfterImport) {
+                single_photo_import(port, trial)
+            } else {
+                import(port, already_saved, expected_name)
+            },
+        )
     });
     // Passive X70 1.10 observations only. Never use firmware memory to
     // drive the device or to decide when to send a protocol request.
     let mut stored = false;
     let mut applied = false;
+    let mut table = 0;
     let mut observe = |camera: &Camera| {
+        if trial == Trial::DeleteAfterImport {
+            super::camera_remote::observe_delete_handler(camera, &mut table);
+        }
         if trial == Trial::Location {
             let fix = location_sample();
             stored |= camera.read_memory(0x019047dc, 145).unwrap() == fix.encode();
