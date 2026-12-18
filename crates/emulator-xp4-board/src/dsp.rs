@@ -522,7 +522,7 @@ impl Device for Dsp {
     }
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
         let offset = address.wrapping_sub(CONTROL);
-        if offset < CONTROL_WINDOW && offset >= LOCAL.start {
+        if LOCAL.contains(&offset) {
             return self.memory(cx, offset, size, None);
         }
         if size != 4 || address & 3 != 0 {
@@ -547,7 +547,7 @@ impl Device for Dsp {
     }
     fn write(&mut self, cx: &mut Cx<'_>, address: u64, size: u8, value: u64) {
         let offset = address.wrapping_sub(CONTROL);
-        if offset < CONTROL_WINDOW && offset >= LOCAL.start {
+        if LOCAL.contains(&offset) {
             self.memory(cx, offset, size, Some(value));
             return;
         }

@@ -1886,6 +1886,34 @@ impl Board {
         serde_json::to_string(&self.board()?.device_state_values(kind).map_err(error)?)
             .map_err(|e| error(e.to_string()))
     }
+    /// Take the device work that paused guest execution: `(device, id,
+    /// kind, payload)` per request. The guest runs again only once each is
+    /// completed.
+    fn take_host_requests<'py>(
+        &mut self,
+        py: Python<'py>,
+    ) -> PyResult<Vec<(usize, u64, String, Bound<'py, PyBytes>)>> {
+        Ok(self
+            .board_mut()?
+            .take_host_requests()
+            .map_err(error)?
+            .into_iter()
+            .map(|(device, request)| {
+                (
+                    device,
+                    request.id,
+                    request.kind,
+                    PyBytes::new(py, &request.payload),
+                )
+            })
+            .collect())
+    }
+    /// Deliver a host result to the device that published request `id`.
+    fn complete_host_request(&mut self, device: usize, id: u64, result: &[u8]) -> PyResult<()> {
+        self.board_mut()?
+            .complete_host_request(device, id, result)
+            .map_err(error)
+    }
     fn device_buffer<'py>(
         &self,
         py: Python<'py>,
