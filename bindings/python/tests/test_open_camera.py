@@ -378,3 +378,9 @@ def test_open_camera_takes_data_cache_ranges() -> None:
             body="no-such-body",
             data_cache_checked=[{"address": 0x39_0000, "size": 0x27_0000}],
         )
+
+
+def test_open_camera_refuses_a_non_bool_data_cache_timing() -> None:
+    for bad in (1, "yes", None):
+        with pytest.raises(TypeError, match="data_cache_timing"):
+            Board.open_camera(body="x70", data_cache_timing=bad)  # ty: ignore[invalid-argument-type]  # deliberately invalid
