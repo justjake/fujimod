@@ -1041,6 +1041,32 @@ pub struct GuestBlockCount {
     pub idle_instructions: u64,
     pub key_instructions: u64,
 }
+/// Where one processor's L1 data cache filled and wrote back lines, and the
+/// time that cost. Counters are observations: reading or resetting them never
+/// changes execution.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DataCacheProfile {
+    /// Cached loads and stores the model followed.
+    pub accesses: u64,
+    /// Lines filled from memory.
+    pub fills: u64,
+    /// Dirty lines written back to memory, by eviction or a clean.
+    pub write_backs: u64,
+    /// Instruction entries the fills and write-backs cost.
+    pub stall_entries: u64,
+    /// Bytes of physical address space each granule covers.
+    pub granule_bytes: u64,
+    /// Every granule with a fill or a write-back, in address order.
+    pub granules: Vec<DataCacheGranule>,
+}
+/// Fills and write-backs of the lines in one granule of physical memory.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DataCacheGranule {
+    /// Physical address of the granule's first byte.
+    pub address: u64,
+    pub fills: u64,
+    pub write_backs: u64,
+}
 /// General registers x0..x7 captured when a watched address was entered.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct GuestEntrySample {
@@ -1244,6 +1270,15 @@ pub trait Cpu {
     /// Finish an active guest profile and return its per-block totals.
     fn finish_guest_profile(&self) -> Result<Option<Vec<GuestBlockCount>>, String> {
         Ok(None)
+    }
+    /// The data-cache profile since the processor started or its last reset,
+    /// when the processor times its data cache.
+    fn data_cache_profile(&self) -> Result<Option<DataCacheProfile>, String> {
+        Ok(None)
+    }
+    /// Start a new data-cache profile. Execution and the cache are unchanged.
+    fn reset_data_cache_profile(&self) -> Result<(), String> {
+        Ok(())
     }
     /// ARMv7-A exception entries the backend performed itself, if it enters
     /// any (a counted backend takes IRQs at block entry and engine aborts).

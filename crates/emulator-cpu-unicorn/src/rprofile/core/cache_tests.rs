@@ -37,6 +37,13 @@ fn system(crn: u32, crm: u32, opc2: u32) -> arm::Coprocessor {
 /// Two processors sharing 64 KiB of RAM through a write-back alias at 0 and
 /// a Normal non-cacheable alias at 0x40000000, as their MPUs declare.
 fn cluster() -> (Core, Core, Backing) {
+    cluster_with(vec![(0, 0x10000)], None)
+}
+
+fn cluster_with(
+    checked: Vec<(u64, u64)>,
+    timing: Option<data_cache::Timing>,
+) -> (Core, Core, Backing) {
     let memory = Memory::default();
     let backing = Backing::aligned_zeros(0x10000, 4096).unwrap();
     let options = Options {
@@ -44,7 +51,8 @@ fn cluster() -> (Core, Core, Backing) {
             line_bytes: 32,
             sets: 128,
             ways: 4,
-            checked: vec![(0, 0x10000)],
+            checked,
+            timing,
         }),
         ..Options::default()
     };
@@ -229,4 +237,71 @@ fn snapshots_restore_dirty_lines() {
         core1.restore_captured(saved).unwrap();
         assert!(execute(&core0, 0x1100, STATIC, &[LDRB, DCCISW]).is_err());
     }
+}
+
+const LDR_POST_32: u32 = 0xe491_0020; // ldr r0, [r1], #32
+const TIMING: data_cache::Timing = data_cache::Timing {
+    fill_cycles: 50,
+    write_back_cycles: 20,
+};
+
+/// Sixteen loads of consecutive lines from `address`, then WFI, run in
+/// slices of at most `slice` entries; the entries every slice took.
+fn sixteen_lines(cpu: &Core, address: u32, slice: usize) -> Vec<u64> {
+    words(cpu, 0x1000, &[[LDR_POST_32; 16].as_slice(), &[WFI]].concat());
+    set(cpu, arm::CORE[1], address);
+    let mut slices = Vec::new();
+    let mut exit = run(cpu, 0x1000, slice);
+    loop {
+        slices.push(cpu.instruction_progress().unwrap());
+        match exit {
+            Ok(Exit::Hint(Hint::WaitForInterrupt)) => return slices,
+            Ok(_) => exit = super::tests::resume(cpu, slice),
+            Err(error) => panic!("{error:?}"),
+        }
+    }
+}
+
+#[test]
+fn line_fills_cost_their_cycles_in_virtual_time() {
+    let (plain, _, _backing) = cluster_with(Vec::new(), None);
+    let untimed: u64 = sixteen_lines(&plain, 0x4000, 10_000).iter().sum();
+    let (timed, _, _backing) = cluster_with(Vec::new(), Some(TIMING));
+    let entries: u64 = sixteen_lines(&timed, 0x4000, 10_000).iter().sum();
+    assert_eq!(entries, untimed + 16 * 50);
+    let profile = timed.data_cache_profile().unwrap().unwrap();
+    assert_eq!((profile.accesses, profile.fills, profile.write_backs), (16, 16, 0));
+    assert_eq!(profile.stall_entries, 800);
+    assert_eq!(profile.granules.len(), 1);
+    assert_eq!(profile.granules[0].address, 0x4000);
+    // The lines are resident now: the same loads again cost no stall.
+    timed.reset_data_cache_profile().unwrap();
+    let again: u64 = sixteen_lines(&timed, 0x4000, 10_000).iter().sum();
+    assert_eq!(again, untimed);
+    assert_eq!(timed.data_cache_profile().unwrap().unwrap().fills, 0);
+    // Uncached loads bypass the cache.
+    let (timed, _, _backing) = cluster_with(Vec::new(), Some(TIMING));
+    let uncached: u64 = sixteen_lines(&timed, UNCACHED | 0x4000, 10_000).iter().sum();
+    assert_eq!(uncached, untimed);
+}
+
+#[test]
+fn a_run_never_passes_its_limit_and_a_wait_follows_the_stall() {
+    let (plain, _, _backing) = cluster_with(Vec::new(), None);
+    let untimed: u64 = sixteen_lines(&plain, 0x4000, 10_000).iter().sum();
+    let (timed, _, _backing) = cluster_with(Vec::new(), Some(TIMING));
+    let slices = sixteen_lines(&timed, 0x4000, 30);
+    assert!(slices.iter().all(|&entries| entries <= 30), "{slices:?}");
+    // The stall the loads owe comes before the wait: later slices charge it,
+    // and the wait executes once nothing is owed.
+    assert_eq!(slices.iter().sum::<u64>(), untimed + 800, "{slices:?}");
+}
+
+#[test]
+fn an_untimed_cache_leaves_virtual_time_alone() {
+    let (plain, _, _backing) = cluster_with(Vec::new(), None);
+    let untimed: u64 = sixteen_lines(&plain, 0x4000, 10_000).iter().sum();
+    let (checked, _, _backing) = cluster();
+    assert_eq!(sixteen_lines(&checked, 0x4000, 10_000).iter().sum::<u64>(), untimed);
+    assert_eq!(checked.data_cache_profile().unwrap(), None);
 }

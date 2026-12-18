@@ -215,6 +215,7 @@ impl Boot for CatalogBoot {
             card_layout: None,
             card_initialization_fault: None,
             data_cache_checked: Vec::new(),
+            data_cache_timing: false,
         };
         let mut session =
             boot::open(resolved, boot::StartupInputs::Exr2 { options, mode })?.session;

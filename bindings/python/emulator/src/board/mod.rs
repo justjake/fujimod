@@ -1641,6 +1641,15 @@ impl Board {
     fn guest_profile(&self) -> PyResult<String> {
         serde_json::to_string(&self.board()?.guest_profile()).map_err(|e| error(e.to_string()))
     }
+    /// Each processor's data-cache profile as JSON: a list with `null` for a
+    /// processor whose data cache is not timed.
+    fn data_cache_profiles(&self) -> PyResult<String> {
+        serde_json::to_string(&self.board()?.data_cache_profiles().map_err(error)?)
+            .map_err(|e| error(e.to_string()))
+    }
+    fn reset_data_cache_profiles(&self) -> PyResult<()> {
+        self.board()?.reset_data_cache_profiles().map_err(error)
+    }
     fn exit_counters(&self) -> PyResult<String> {
         serde_json::to_string(&self.board()?.exit_counters()).map_err(|e| error(e.to_string()))
     }

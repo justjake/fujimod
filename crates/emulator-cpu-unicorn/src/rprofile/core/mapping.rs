@@ -70,7 +70,7 @@ impl Execution {
             map.physical,
         );
         if let (Some(cache), Some(physical)) = (self.data_cache.borrow().as_ref(), map.physical) {
-            for (begin, end) in cache.checked_parts(physical, physical + map.bytes as u64) {
+            for (begin, end) in cache.followed_parts(physical, physical + map.bytes as u64) {
                 self.cpu
                     .watch_stores(map.address + (begin - physical), end - begin)?;
             }

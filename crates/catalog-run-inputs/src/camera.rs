@@ -152,6 +152,13 @@ pub struct CameraDescription {
     /// Unicorn CPU backend, boots without the boot cache, and is EXR II only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub data_cache_checked: Vec<DataCacheRange>,
+    /// Charge each processor's data-cache fills and write-backs to its
+    /// virtual time, at the cycles the body's catalog record declares.
+    /// Omitted, false. Every load and store to RAM then takes a slow path;
+    /// a timed camera runs the Unicorn CPU backend, boots without the boot
+    /// cache, and is EXR II only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub data_cache_timing: bool,
     /// Catalog overlays of the firmware's run configuration.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub overlays: Vec<String>,

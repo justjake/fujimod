@@ -20,6 +20,14 @@
 //! replacement policy, so a line written long ago leaves the cache the way it
 //! would on the processor. Cacheability comes from the processor's SCTLR and
 //! PMSAv7 regions.
+//!
+//! With [`Timing`] the model also follows every cached load and store to RAM,
+//! checked or not, and each line fill and dirty write-back costs the
+//! processor instruction entries of virtual time. Execution counts one entry
+//! per instruction and nothing for memory, so code whose data misses the cache
+//! otherwise looks as fast as code whose data fits it. Only the addresses of
+//! accesses decide the cost, never the code that makes them.
+use std::collections::BTreeMap;
 use fujimod_emulator_cpu::armv7r::{Region, matching_region};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -70,6 +78,22 @@ pub struct Options {
     /// Physical `[begin, end)` ranges.
     #[serde(default)]
     pub checked: Vec<(u64, u64)>,
+    /// Charge fills and write-backs to virtual time. The model then follows
+    /// every access to RAM, a slow-path callback per load and store.
+    #[serde(default)]
+    pub timing: Option<Timing>,
+}
+
+/// What line traffic costs a processor, in cycles; execution charges one
+/// instruction entry per cycle. A fill stalls the access that missed. A
+/// write-back is the dirty victim a fill or a clean sends to memory. Uncached
+/// accesses, write-through stores and stores that miss without allocating are
+/// not charged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Timing {
+    pub fill_cycles: u32,
+    pub write_back_cycles: u32,
 }
 impl Options {
     pub fn geometry(&self) -> Geometry {
@@ -260,19 +284,40 @@ pub(crate) enum Hazard {
 
 const EMPTY: u32 = u32::MAX;
 
+/// Physical bytes per entry of a timing profile.
+pub(crate) const GRANULE_SHIFT: u32 = 10;
+
+/// Line traffic counted since the last profile reset.
+#[derive(Default)]
+struct Profile {
+    accesses: u64,
+    fills: u64,
+    write_backs: u64,
+    stall: u64,
+    /// Fills and write-backs by granule.
+    granules: BTreeMap<u32, (u64, u64)>,
+}
+
 /// One processor's data cache: the line in each way of each set.
 pub(crate) struct Cache {
     core: usize,
     checked: Vec<(u64, u64)>,
     lines: std::sync::Arc<Lines>,
     ways: Vec<u32>,
+    /// Whether the line in each way is dirty.
+    dirty: Vec<bool>,
     next: Vec<u8>,
+    timing: Option<Timing>,
+    /// Entries of fills and write-backs not yet charged to execution.
+    pending: u64,
+    profile: Profile,
 }
 impl Cache {
     pub fn new(
         core: usize,
         lines: std::sync::Arc<Lines>,
         checked: Vec<(u64, u64)>,
+        timing: Option<Timing>,
     ) -> Result<Self, String> {
         if checked
             .iter()
@@ -289,8 +334,88 @@ impl Cache {
             checked,
             lines,
             ways: vec![EMPTY; (geometry.sets * geometry.ways) as usize],
+            dirty: vec![false; (geometry.sets * geometry.ways) as usize],
             next: vec![0; geometry.sets as usize],
+            timing,
+            pending: 0,
+            profile: Profile::default(),
         })
+    }
+    pub fn timed(&self) -> bool {
+        self.timing.is_some()
+    }
+    /// Whether the model follows accesses to `physical`.
+    pub fn follows(&self, physical: u64) -> bool {
+        self.timing.is_some() || self.checks(physical)
+    }
+    /// The part of `begin..end` (physical) whose accesses this model follows.
+    pub fn followed_parts(&self, begin: u64, end: u64) -> Vec<(u64, u64)> {
+        if self.timing.is_some() {
+            return vec![(begin, end)];
+        }
+        self.checked_parts(begin, end).collect()
+    }
+    /// Whether any byte of `line` is checked: only checked lines keep the
+    /// shared state that coherence hazards need.
+    fn shared(&self, line: u32) -> bool {
+        let begin = self.line_address(line as u64);
+        let end = begin + self.geometry().line_bytes as u64;
+        self.checked.iter().any(|&(b, e)| b < end && begin < e)
+    }
+    /// Entries owed to execution.
+    pub fn pending(&self) -> u64 {
+        self.pending
+    }
+    /// Take at most `limit` owed entries for execution to charge.
+    pub fn take_pending(&mut self, limit: u64) -> u64 {
+        let taken = self.pending.min(limit);
+        self.pending -= taken;
+        taken
+    }
+    fn charge(&mut self, line: u32, write_back: bool) {
+        let Some(timing) = self.timing else {
+            return;
+        };
+        let cycles = if write_back {
+            self.profile.write_backs += 1;
+            timing.write_back_cycles
+        } else {
+            self.profile.fills += 1;
+            timing.fill_cycles
+        };
+        self.pending += u64::from(cycles);
+        self.profile.stall += u64::from(cycles);
+        let granule = (self.line_address(line as u64) >> GRANULE_SHIFT) as u32;
+        let counts = self.profile.granules.entry(granule).or_default();
+        if write_back {
+            counts.1 += 1;
+        } else {
+            counts.0 += 1;
+        }
+    }
+    pub fn profile(&self) -> fujimod_emulator_cpu::DataCacheProfile {
+        let p = &self.profile;
+        fujimod_emulator_cpu::DataCacheProfile {
+            accesses: p.accesses,
+            fills: p.fills,
+            write_backs: p.write_backs,
+            stall_entries: p.stall,
+            granule_bytes: 1 << GRANULE_SHIFT,
+            granules: p
+                .granules
+                .iter()
+                .map(
+                    |(&granule, &(fills, write_backs))| fujimod_emulator_cpu::DataCacheGranule {
+                        address: u64::from(granule) << GRANULE_SHIFT,
+                        fills,
+                        write_backs,
+                    },
+                )
+                .collect(),
+        }
+    }
+    pub fn reset_profile(&mut self) {
+        self.profile = Profile::default();
     }
     pub fn geometry(&self) -> Geometry {
         self.lines.geometry()
@@ -331,6 +456,9 @@ impl Cache {
     }
     /// Memory changes: every other cache's copy is now older than memory.
     fn memory_written(&self, line: u32) {
+        if !self.shared(line) {
+            return;
+        }
         let mine = self.mine();
         self.lines.update(line, |l| {
             l.set_held(l.held(), l.stale() | (l.held() & !mine))
@@ -339,6 +467,9 @@ impl Cache {
     /// Memory is read or written by something other than a cache hit. A
     /// dirty line anywhere holds newer bytes, or will overwrite these.
     fn memory_access(&self, line: u32) -> Option<Hazard> {
+        if !self.shared(line) {
+            return None;
+        }
         let state = self.lines.get(line);
         state.owner().map(|holder| Hazard::Dirty {
             line: line as u64,
@@ -347,11 +478,17 @@ impl Cache {
         })
     }
     /// Drop a line, writing it back if dirty. The model holds no bytes, so a
-    /// writeback and a discard differ only in memory contents.
-    fn evict(&mut self, slot: usize) {
+    /// writeback and a discard differ only in memory contents and in the
+    /// write-back the caller charges. Returns the dropped line if it was dirty.
+    fn evict(&mut self, slot: usize) -> Option<u32> {
         let victim = std::mem::replace(&mut self.ways[slot], EMPTY);
+        let dirty = std::mem::replace(&mut self.dirty[slot], false);
         if victim == EMPTY {
-            return;
+            return None;
+        }
+        let written = dirty.then_some(victim);
+        if !self.shared(victim) {
+            return written;
         }
         let (core, mine) = (self.core, self.mine());
         self.lines.update(victim, |l| {
@@ -362,12 +499,17 @@ impl Cache {
             };
             l.set_held(l.held() & !mine, l.stale() & !mine)
         });
+        written
     }
-    /// Write a dirty line back and keep it.
-    fn clean(&mut self, slot: usize) {
+    /// Write a dirty line back and keep it. Returns the line if it was dirty.
+    fn clean(&mut self, slot: usize) -> Option<u32> {
         let line = self.ways[slot];
         if line == EMPTY {
-            return;
+            return None;
+        }
+        let written = std::mem::replace(&mut self.dirty[slot], false).then_some(line);
+        if !self.shared(line) {
+            return written;
         }
         let core = self.core;
         self.lines.update(line, |l| {
@@ -377,6 +519,7 @@ impl Cache {
                 l
             }
         });
+        written
     }
     fn fill(&mut self, line: u32) -> Result<usize, Hazard> {
         if let Some(hazard) = self.memory_access(line) {
@@ -385,11 +528,16 @@ impl Cache {
         let set = self.set(line);
         let slot = self.slots(set).start + self.next[set] as usize;
         self.next[set] = ((self.next[set] as u32 + 1) % self.geometry().ways) as u8;
-        self.evict(slot);
+        if let Some(victim) = self.evict(slot) {
+            self.charge(victim, true);
+        }
         self.ways[slot] = line;
-        let mine = self.mine();
-        self.lines
-            .update(line, |l| l.set_held(l.held() | mine, l.stale() & !mine));
+        self.charge(line, false);
+        if self.shared(line) {
+            let mine = self.mine();
+            self.lines
+                .update(line, |l| l.set_held(l.held() | mine, l.stale() & !mine));
+        }
         Ok(slot)
     }
     /// A processor load or store through `policy`. `pc` is read only when a
@@ -402,9 +550,13 @@ impl Cache {
         bytes: usize,
         pc: impl Fn() -> Result<u32, String>,
     ) -> Result<Option<Hazard>, String> {
+        if policy != Policy::NonCacheable {
+            self.profile.accesses += 1;
+        }
         for line in self.lines_of(physical, bytes) {
             let hit = self.find(line);
-            if hit.is_some() && self.lines.get(line).stale() & self.mine() != 0 {
+            let shared = self.shared(line);
+            if shared && hit.is_some() && self.lines.get(line).stale() & self.mine() != 0 {
                 return Ok(Some(Hazard::Stale { line: line as u64 }));
             }
             match (policy, write, hit) {
@@ -425,12 +577,15 @@ impl Cache {
                     }
                 }
                 (Policy::WriteBackAllocate | Policy::WriteBack, true, hit) => {
-                    if hit.is_none()
-                        && let Err(hazard) = self.fill(line)
-                    {
-                        return Ok(Some(hazard));
-                    }
-                    if self.lines.get(line).owner() != Some(self.core) {
+                    let slot = match hit {
+                        Some(slot) => slot,
+                        None => match self.fill(line) {
+                            Ok(slot) => slot,
+                            Err(hazard) => return Ok(Some(hazard)),
+                        },
+                    };
+                    self.dirty[slot] = true;
+                    if shared && self.lines.get(line).owner() != Some(self.core) {
                         let (core, pc) = (self.core, pc()?);
                         let mine = self.mine();
                         self.lines.update(line, |l| {
@@ -456,12 +611,19 @@ impl Cache {
         self.maintain(slot, clean, invalidate);
     }
     fn maintain(&mut self, slot: usize, clean: bool, invalidate: bool) {
-        if invalidate {
-            self.evict(slot);
+        // An invalidate without a clean discards a dirty line unwritten.
+        let written = if invalidate {
+            self.evict(slot).filter(|_| clean)
         } else if clean {
-            self.clean(slot);
+            self.clean(slot)
+        } else {
+            None
+        };
+        if let Some(line) = written {
+            self.charge(line, true);
         }
     }
+    /// Discard every line, dirty ones unwritten.
     pub fn invalidate_all(&mut self) {
         for slot in 0..self.ways.len() {
             self.evict(slot);
@@ -488,10 +650,15 @@ impl Cache {
                 })
                 .collect(),
             next: self.next.clone(),
+            dirty: self.dirty.clone(),
+            pending: self.pending,
         }
     }
     pub fn restore(&mut self, saved: &Saved) -> Result<(), String> {
-        if saved.ways.len() != self.ways.len() || saved.next.len() != self.next.len() {
+        if saved.ways.len() != self.ways.len()
+            || saved.next.len() != self.next.len()
+            || !saved.dirty.is_empty() && saved.dirty.len() != self.ways.len()
+        {
             return Err("data-cache snapshot geometry differs".into());
         }
         // Drop this cache's current lines without counting writebacks; the
@@ -504,6 +671,10 @@ impl Cache {
                 continue;
             };
             self.ways[slot] = line;
+            self.dirty[slot] = saved.dirty.get(slot).copied().unwrap_or(dirty.is_some());
+            if !self.shared(line) {
+                continue;
+            }
             self.lines.update(line, |l| {
                 let l = match dirty {
                     Some(pc) => l.set_owner(Some(core), pc),
@@ -518,6 +689,7 @@ impl Cache {
             });
         }
         self.next = saved.next.clone();
+        self.pending = saved.pending;
         Ok(())
     }
 }
@@ -527,6 +699,13 @@ impl Cache {
 pub struct Saved {
     ways: Vec<Option<(u32, Option<u32>, bool)>>,
     next: Vec<u8>,
+    /// Each way's dirty bit; empty in a snapshot of a cache that only
+    /// checked coherence, whose dirty lines are the ones with a PC.
+    #[serde(default)]
+    dirty: Vec<bool>,
+    /// Timed entries not yet charged to execution.
+    #[serde(default)]
+    pending: u64,
 }
 
 /// Instructions the cache model consumes.

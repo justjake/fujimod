@@ -373,6 +373,10 @@
       },
       "type": "array"
     },
+    "data_cache_timing": {
+      "description": "Charge each processor's data-cache fills and write-backs to its\nvirtual time, at the cycles the body's catalog record declares.\nOmitted, false. Every load and store to RAM then takes a slow path;\na timed camera runs the Unicorn CPU backend, boots without the boot\ncache, and is EXR II only.",
+      "type": "boolean"
+    },
     "date": {
       "description": "The camera clock at power-on, `YYYY-MM-DDTHH:MM:SS` local time.",
       "type": [

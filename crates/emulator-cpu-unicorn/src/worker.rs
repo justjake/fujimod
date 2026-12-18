@@ -774,6 +774,8 @@ enum Operation {
     WatchGuestEntries(Vec<u64>),
     TakeGuestEntrySamples,
     FinishGuestProfile,
+    DataCacheProfile,
+    ResetDataCacheProfile,
     #[cfg(test)]
     CallbackContexts,
 }
@@ -981,7 +983,9 @@ impl Operation {
             | Self::GuestProfilePhase(_)
             | Self::WatchGuestEntries(_)
             | Self::TakeGuestEntrySamples
-            | Self::FinishGuestProfile => return None,
+            | Self::FinishGuestProfile
+            | Self::DataCacheProfile
+            | Self::ResetDataCacheProfile => return None,
             #[cfg(test)]
             Self::CallbackContexts => return None,
         })
@@ -1026,6 +1030,7 @@ enum Value {
     ExceptionEntries(Option<armv7a::Entries>),
     GuestBlocks(Option<Vec<GuestBlockCount>>),
     GuestSamples(Vec<GuestEntrySample>),
+    DataCacheProfile(Option<fujimod_emulator_cpu::DataCacheProfile>),
 }
 
 struct CallbackContext {
@@ -2457,6 +2462,11 @@ fn dispatch(context: &WorkerLoop, engine: &Engine, operation: Operation) -> Resu
         }
         Operation::TakeGuestEntrySamples => Value::GuestSamples(cpu.take_guest_entry_samples()?),
         Operation::FinishGuestProfile => Value::GuestBlocks(cpu.finish_guest_profile()?),
+        Operation::DataCacheProfile => Value::DataCacheProfile(cpu.data_cache_profile()?),
+        Operation::ResetDataCacheProfile => {
+            cpu.reset_data_cache_profile()?;
+            Value::Unit
+        }
     };
     Ok(result)
 }
@@ -2969,6 +2979,17 @@ impl Cpu for CpuWorker {
             Value::GuestBlocks(blocks) => Ok(blocks),
             _ => Err("Unicorn CPU worker returned an unexpected reply".into()),
         }
+    }
+    fn data_cache_profile(
+        &self,
+    ) -> Result<Option<fujimod_emulator_cpu::DataCacheProfile>, String> {
+        match self.rpc(Operation::DataCacheProfile)? {
+            Value::DataCacheProfile(profile) => Ok(profile),
+            _ => Err("Unicorn CPU worker returned an unexpected reply".into()),
+        }
+    }
+    fn reset_data_cache_profile(&self) -> Result<(), String> {
+        self.unit(Operation::ResetDataCacheProfile)
     }
     fn exception_entries(&self) -> Option<armv7a::Entries> {
         match self.rpc(Operation::ExceptionEntries).ok()? {

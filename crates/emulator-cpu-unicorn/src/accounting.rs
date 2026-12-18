@@ -82,6 +82,17 @@ impl Accounting {
         entries
     }
 
+    /// Spend at most `entries` of the remaining budget on work that is not an
+    /// instruction, such as a data-cache stall. The admitted block's own
+    /// instructions are already debited, so the run still stops within its
+    /// allowance. Returns the entries spent.
+    pub fn charge(&mut self, entries: u64) -> u64 {
+        let record = unsafe { self.record.as_mut() };
+        let spent = u64::try_from(record.budget).unwrap_or(0).min(entries);
+        record.budget -= spent as i64;
+        spent
+    }
+
     #[inline]
     pub fn settle(&mut self, synced: i64, tail: u64, give_back: bool) -> Result<Progress, String> {
         let tail = i64::try_from(tail).map_err(|_| "block tail exceeds accounting range")?;

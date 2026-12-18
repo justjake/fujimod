@@ -276,6 +276,10 @@ pub struct Request {
     /// Empty (the default) checks nothing. A checked run uses the Unicorn CPU
     /// backend and never the boot cache. EXR II only.
     pub data_cache_checked: Vec<(u64, u64)>,
+    /// Charge data-cache fills and write-backs to virtual time, at the
+    /// cycles the body's catalog record declares. A timed run uses the
+    /// Unicorn CPU backend and never the boot cache. EXR II only.
+    pub data_cache_timing: bool,
     /// Named camera settings, such as `language: en`, written through the
     /// firmware's settings record before the first instruction.
     pub settings: BTreeMap<String, String>,
@@ -324,6 +328,7 @@ impl Request {
             raw_readback_ticks: None,
             image_work_data_ticks: None,
             data_cache_checked: Vec::new(),
+            data_cache_timing: false,
             settings: BTreeMap::new(),
             clock_seconds_2000: None,
             scene: None,
@@ -698,8 +703,9 @@ pub fn plan(library: &Library, request: &Request) -> Result<Plan, OpenError> {
         resolved.override_cpu_backend(backend).map_err(refuse)?;
     } else if request.engine.is_none()
         && request.policy == ExecutionPolicy::Exact
-        // Dynarmic cannot model the data cache the check follows.
+        // Dynarmic cannot model the data cache the check and timing follow.
         && request.data_cache_checked.is_empty()
+        && !request.data_cache_timing
     {
         boot::prefer_dynarmic(&mut resolved).map_err(refuse)?;
     }
@@ -882,10 +888,10 @@ pub fn open(library: &Library, state: &StateDir, request: Request) -> Result<Ope
     if !request.run_to_rec || plan.rec_unobserved.is_some() {
         return open_held(library, request, plan);
     }
-    // A checked run boots its own camera: a saved boot holds no data-cache
-    // lines to follow.
+    // A checked or timed run boots its own camera: a saved boot holds no
+    // data-cache lines to follow.
     let key = match request.cache {
-        BootCache::Reuse if request.data_cache_checked.is_empty() => {
+        BootCache::Reuse if request.data_cache_checked.is_empty() && !request.data_cache_timing => {
             Some(crate::cache::Key::new(library, state, &request, &plan)?)
         }
         BootCache::Reuse | BootCache::Bypass => None,
@@ -1163,6 +1169,7 @@ pub(crate) fn construct(
             card_layout: first.layout.clone(),
             card_initialization_fault: first.initialization_fault.clone(),
             data_cache_checked: request.data_cache_checked.clone(),
+            data_cache_timing: request.data_cache_timing,
             camera_settings: if path == StartupPath::Exr2 {
                 BTreeMap::new()
             } else if request.settings.is_empty() {
