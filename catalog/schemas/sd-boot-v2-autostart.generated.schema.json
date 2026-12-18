@@ -35,6 +35,119 @@
       ],
       "type": "object"
     },
+    "NandBootCardBridgeProgram": {
+      "additionalProperties": false,
+      "description": "Where the card bridge program lies in NAND, and how to decode it alone.\n\nThe update uploads the program with ATA command `0xF7` from a buffer a\ngetter returns. The program sits in a method 4 section; decoding the\ncontainer from `block_offset` of NAND block `block` with a zero-filled\nhistory yields `skip` bytes, then the program.",
+      "properties": {
+        "address": {
+          "description": "RAM address of the program.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "block": {
+          "description": "NAND block that holds the source pages.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "block_bytes": {
+          "description": "Bytes in each NAND block the bootloader reads.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "block_offset": {
+          "description": "Offset of the first source page in that block.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "bytes": {
+          "description": "Bytes in the program: whole 512-byte sectors, at most 255.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "getter": {
+          "description": "Address of the function that returns the program's address and size.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mask": {
+          "description": "Mask applied to each stored byte; NAND holds the container as decoded\nfrom the update, so it is 0.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "page_bytes": {
+          "description": "Bytes in each container page; every source page starts a token.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "section": {
+          "description": "Section-table index of the method 4 section that holds the program.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "section_load_address": {
+          "description": "RAM address the section unpacks to.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "section_nand_offset": {
+          "description": "NAND offset of the section's container.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sha256": {
+          "description": "SHA-256 of the program.",
+          "type": "string"
+        },
+        "skip": {
+          "description": "Decoded bytes before the program.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source_bytes": {
+          "description": "Container bytes to decode, whole pages.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "upload_call": {
+          "description": "Address of the call that uploads the program with command `0xF7`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "upload_call",
+        "getter",
+        "address",
+        "bytes",
+        "sha256",
+        "section",
+        "section_load_address",
+        "section_nand_offset",
+        "page_bytes",
+        "block_bytes",
+        "block",
+        "block_offset",
+        "source_bytes",
+        "skip",
+        "mask"
+      ],
+      "type": "object"
+    },
     "NandBootCodeSpace": {
       "additionalProperties": false,
       "description": "Stage-1 loader reservation for the NAND bootloader.",
@@ -241,6 +354,17 @@
     "boot_rom": {
       "description": "SHA-256 of the boot ROM whose card facts this document uses.",
       "type": "string"
+    },
+    "card_bridge_program": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/NandBootCardBridgeProgram"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The card bridge program the bootloader decodes from NAND, for a body\nwhose SD card slot sits behind a card bridge."
     },
     "code_space": {
       "$ref": "#/$defs/NandBootCodeSpace",

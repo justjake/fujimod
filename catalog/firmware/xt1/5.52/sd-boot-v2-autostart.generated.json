@@ -47,5 +47,22 @@
     "heap_base": null,
     "heap_bytes": null,
     "basis": "frozen-exr2-range"
+  },
+  "card_bridge_program": {
+    "upload_call": 9455296,
+    "getter": 9453504,
+    "address": 11408240,
+    "bytes": 25088,
+    "sha256": "07cb2c21ab38fc248aed1251cd258d78013fb3974dbe7d875c595284ce0daeff",
+    "section": 4,
+    "section_load_address": 7865344,
+    "section_nand_offset": 1441792,
+    "page_bytes": 16384,
+    "block_bytes": 131072,
+    "block": 24,
+    "block_offset": 49152,
+    "source_bytes": 32768,
+    "skip": 19284,
+    "mask": 0
   }
 }

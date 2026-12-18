@@ -107,3 +107,26 @@ fn control_links_fill_unset_facts_and_refuse_generated_ones() {
     .unwrap_err();
     assert!(error.contains("no generated control IDs"), "{error}");
 }
+
+#[test]
+fn bundles_the_card_bridge_program_only_for_the_body_with_a_card_bridge() {
+    let catalog = super::ReferenceCatalog::bundled().unwrap();
+    let program = catalog
+        .nand_boot("xt1-552")
+        .and_then(|boot| boot.card_bridge_program.as_ref())
+        .expect("the X-T1 NAND bootloader records its card bridge program");
+    assert_eq!(
+        (program.block, program.block_offset, program.source_bytes),
+        (24, 0xc000, 0x8000)
+    );
+    assert_eq!(
+        (program.skip, program.bytes, program.mask),
+        (19284, 0x6200, 0)
+    );
+    assert!(
+        catalog
+            .nand_boot_profiles()
+            .filter(|boot| boot.firmware_id != "xt1-552")
+            .all(|boot| boot.card_bridge_program.is_none())
+    );
+}
