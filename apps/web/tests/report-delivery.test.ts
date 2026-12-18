@@ -5,7 +5,7 @@ import { deliverReport } from '@fujimod/emulator-ui/ui/report-delivery';
 const report = {
   blob: new Blob(['ZIP']),
   name: 'report.zip',
-  issueURL: 'https://github.com/justjake/fujimod/issues/new',
+  issueURL: 'https://github.com/openfugaku/openfugaku-tools/issues/new',
 };
 test('download starts before GitHub is opened, including a blocked popup', () => {
   const events: unknown[][] = [];

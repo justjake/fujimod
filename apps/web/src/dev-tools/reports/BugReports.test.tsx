@@ -64,7 +64,7 @@ test('a connected camera lists its reports, and Report files one issue per repor
   const upload = vi.fn<UploadReport>(async (_archive, link, _message, id) => ({
     id,
     shareUrl: sharingUrl(`/contribution/${link.path.slice(-12, -4)}`),
-    issueURL: 'https://github.com/justjake/fujimod/issues/1',
+    issueURL: 'https://github.com/openfugaku/openfugaku-tools/issues/1',
   }));
   const files: string[] = [];
   const host = document.createElement('div');

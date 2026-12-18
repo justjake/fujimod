@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/justjake/fujimod/service-capture.schema.json",
+  "$id": "https://github.com/openfugaku/openfugaku-tools/service-capture.schema.json",
   "title": "Service capture facts (partial offline plans are allowed)",
   "type": "object",
   "additionalProperties": false,

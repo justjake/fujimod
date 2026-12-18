@@ -95,7 +95,7 @@ requests that replayed them onto main):
 | #970             | Faster DMP vector-renderer stroke coverage and pixmap copies                                                                                                                                 | both                    |
 | #976             | Pins Unicorn with page hook matches cached across watched-state changes                                                                                                                      | Unicorn                 |
 
-The [Dynarmic fork](https://github.com/justjake/dynarmic/tree/fujimod)
+The [Dynarmic fork](https://github.com/openfugaku/dynarmic/tree/fujimod)
 now contains the backend changes. Update the pinned submodule in
 `crates/emulator-cpu-dynarmic/vendor/dynarmic` to pick up changes to the JIT.
 

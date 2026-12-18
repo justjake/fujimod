@@ -22,7 +22,7 @@ async def check(args: argparse.Namespace) -> None:
             browser = await getattr(p, name).launch()
             context = await browser.new_context(viewport={"width": 390, "height": 844})
             await context.route(
-                "https://github.com/justjake/fujimod/issues/new?*",
+                "https://github.com/openfugaku/openfugaku-tools/issues/new?*",
                 lambda route: route.fulfill(body="GitHub issue destination"),
             )
             await context.add_init_script("""

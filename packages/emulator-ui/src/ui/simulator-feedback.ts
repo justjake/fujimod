@@ -12,7 +12,7 @@ export interface SimulatorIssueContext {
 
 /** Both entry points use the same template, with context captured at report time. */
 export function simulatorIssue(description: string, context: SimulatorIssueContext) {
-  const url = new URL('https://github.com/justjake/fujimod/issues/new');
+  const url = new URL('https://github.com/openfugaku/openfugaku-tools/issues/new');
   const labels = ['Simulator'];
   if (context.event === 'crash') labels.push('bug');
   if (context.camera) labels.push(`Camera: ${context.camera.model}`);

@@ -40,15 +40,15 @@ test('reads every page and counts from 0.0.1, including published prereleases', 
     .mockResolvedValueOnce(
       Response.json([oldest, { ...newest, tag_name: 'draft', draft: true }], {
         headers: {
-          Link: '<https://api.github.com/repos/justjake/fujimod/releases?page=2>; rel="next"',
+          Link: '<https://api.github.com/repos/openfugaku/openfugaku-tools/releases?page=2>; rel="next"',
         },
       }),
     )
     .mockResolvedValueOnce(Response.json([newest, start]));
   const data = await loadReleaseData({ preview: false }, request);
   expect(request.mock.calls.map(([url]) => url)).toEqual([
-    'https://api.github.com/repos/justjake/fujimod/releases?per_page=100',
-    'https://api.github.com/repos/justjake/fujimod/releases?page=2',
+    'https://api.github.com/repos/openfugaku/openfugaku-tools/releases?per_page=100',
+    'https://api.github.com/repos/openfugaku/openfugaku-tools/releases?page=2',
   ]);
   expect(data.current).toEqual({
     version: 'v2.0.0',

@@ -71,7 +71,7 @@ try {
       contentType: 'application/json',
       body: JSON.stringify({
         id: request.headers()['idempotency-key'],
-        issueURL: 'https://github.com/justjake/fujimod/issues/123',
+        issueURL: 'https://github.com/openfugaku/openfugaku-tools/issues/123',
       }),
     });
   });

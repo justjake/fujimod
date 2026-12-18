@@ -20,7 +20,7 @@ env:
 jobs:
   changed:
     name: Compare with the deployed commit
-    if: github.repository == 'justjake/fujimod' && github.ref == 'refs/heads/main'
+    if: github.repository == 'openfugaku/openfugaku-tools' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       deploy: ${{ steps.compare.outputs.deploy }}

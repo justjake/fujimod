@@ -13,7 +13,7 @@ import { byteRange, otaRoute } from './src/ota/routes.ts';
 import { siteRelease, sortReleases, type SiteRelease } from './src/site-releases.ts';
 import { errorPages, errorPageStatus } from './src/error-pages/routes.ts';
 
-const repository = 'justjake/fujimod';
+const repository = 'openfugaku/openfugaku-tools';
 const api = `https://api.github.com/repos/${repository}/releases`;
 const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'fujimod-web' };
 const downloads = `https://github.com/${repository}/releases/download`;

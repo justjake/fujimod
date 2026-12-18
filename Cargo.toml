@@ -165,7 +165,7 @@ exclude = ["crates/simulation"]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
-repository = "https://github.com/justjake/fujimod"
+repository = "https://github.com/openfugaku/openfugaku-tools"
 publish = false
 license = "GPL-2.0-only"
 
@@ -394,7 +394,7 @@ strip = "none"
 opt-level = 3
 
 [patch.crates-io]
-# justjake/openh264-rs#1 (itsties emscripten-target, d88b8d96): build.rs reads
+# openfugaku/openh264-rs#1 (itsties emscripten-target, d88b8d96): build.rs reads
 # CARGO_CFG_TARGET_FAMILY as a list ("unix,wasm" on wasm32-unknown-emscripten) and
 # builds the emscripten OS as Linux. Replace with the merged or released crate.
-openh264-sys2 = { git = "https://github.com/justjake/openh264-rs", rev = "d88b8d9612d5f445691378535b672180280b2fda" }
+openh264-sys2 = { git = "https://github.com/openfugaku/openh264-rs", rev = "d88b8d9612d5f445691378535b672180280b2fda" }

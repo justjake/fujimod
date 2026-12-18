@@ -22,7 +22,7 @@ a substitute for reviewing source and provenance.
 
 ## Use a fork, not the upstream main branch
 
-Create a fork of `justjake/fujimod` under the intended GitHub account, then add
+Create a fork of `openfugaku/openfugaku-tools` under the intended GitHub account, then add
 that fork as a separate remote. Replace YOUR_ACCOUNT with the chosen public
 account name. Do not put credentials in a remote URL.
 
@@ -31,7 +31,7 @@ git remote add xpro2-fork https://github.com/YOUR_ACCOUNT/fujimod.git
 git push xpro2-fork contrib/xpro2-research
 ```
 
-Open a **draft pull request** from that branch to `justjake/fujimod:main`, using
+Open a **draft pull request** from that branch to `openfugaku/openfugaku-tools:main`, using
 [PR-DRAFT.md](PR-DRAFT.md). The first review is for the reproducible research
 handoff. Actual current-runtime code ports can follow in smaller, tested PRs.
 

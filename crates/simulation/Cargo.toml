@@ -7,7 +7,7 @@ name = "fujimod-simulation"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.97.1"
-repository = "https://github.com/justjake/fujimod"
+repository = "https://github.com/openfugaku/openfugaku-tools"
 publish = false
 
 [lib]
