@@ -1077,8 +1077,12 @@ impl Devices {
         self.deadline_inputs.insert(id, Vec::new());
         Ok(())
     }
-    pub fn dsp(&mut self, wiring: &crate::definition::Dsp) -> Result<(), String> {
-        let model = crate::dsp::Dsp::new(wiring.irq, wiring.run_ticks)?;
+    pub fn dsp(
+        &mut self,
+        wiring: &crate::definition::Dsp,
+        core: crate::dsp::Core,
+    ) -> Result<(), String> {
+        let model = crate::dsp::Dsp::new(wiring.irq, wiring.run_ticks, core)?;
         let windows = model.windows();
         for &(lo, hi) in &windows {
             if let Some(&(a, b, id)) = self.windows.iter().find(|&&(a, b, _)| lo < b && a < hi) {

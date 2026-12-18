@@ -5,15 +5,6 @@
   "base": 4294223688,
   "size": 184,
   "kind": "address-window",
-  "registers": [
-    {
-      "name": "memory-type",
-      "offset": 24,
-      "width_bytes": 4,
-      "write_mask": 3,
-      "access": "read-write"
-    }
-  ],
   "evidence": [
     {
       "kind": "located",

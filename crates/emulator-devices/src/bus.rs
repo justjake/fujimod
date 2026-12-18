@@ -394,6 +394,12 @@ pub enum DeviceClass {
 /// A register-level device behind one or more address windows.
 pub trait Device: Send + std::any::Any {
     fn name(&self) -> &'static str;
+    /// A test intervention the device's configuration makes, such as a test
+    /// host supplying effects the model does not compute. Every board result
+    /// reports it, and a run with one never counts as a boot.
+    fn test_intervention(&self) -> Option<&'static str> {
+        None
+    }
     fn class(&self) -> DeviceClass {
         DeviceClass::Shared
     }

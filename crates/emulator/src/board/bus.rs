@@ -1900,6 +1900,17 @@ impl Bus {
             })
             .collect()
     }
+    /// The test interventions this bus's devices make, each with its device.
+    pub fn test_interventions(&self) -> Vec<Value> {
+        self.windows
+            .iter()
+            .filter_map(|window| {
+                window.device.test_intervention().map(|intervention| {
+                    json!({"device": window.device.name(), "intervention": intervention})
+                })
+            })
+            .collect()
+    }
     pub fn has_host_requests(&self) -> bool {
         self.windows
             .iter()

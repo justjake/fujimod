@@ -36,6 +36,7 @@ mod spi_dma;
 mod stabilizer_link;
 mod standalone_dma;
 mod still_develop;
+mod still_dsp;
 mod still_resize;
 mod support;
 mod write_ranges;
