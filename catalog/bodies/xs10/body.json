@@ -126,7 +126,7 @@
         "jedec_id": 2145056
       },
       "shutter": {
-        "basis": "X-S10 3.11 GPIO source table at 0x0172d7e4 maps shutter sensors 0x22 and 0x23 to bank 0 bit 3 and bank 10 bit 2, input 0x24 to bank 10 bit 8, and motor outputs 0x1d and 0x1e to bank 1 pins 0 and 1, as the X-T30 2.01 table does. The end-of-sequence check 0x0246a404 (adjustment 0x1e45a reads 1 in the emulator) wants 0x22 and 0x23 high and 0x24 low. Mode latch [1, 3], interrupt line 3, positions [(0,1), (1,1), (0,0)] and the 48000/1440000 tick timings are the X-T30 declaration's (borrowed from the X-T2), not measured on an X-S10. Without a shutter the strict boot posts ERR_FOCAL_PLANE_SHUTTER_ERROR (0x9032) from 0x0247db38 and REC shows TURN OFF THE CAMERA AND TURN ON AGAIN; with these inputs no shutter error is posted through the strict boot to the shooting screen (checked to 1.2 billion instructions).",
+        "basis": "X-S10 3.11 GPIO source table at 0x0172d7e4 maps shutter sensors 0x22 and 0x23 to bank 0 bit 3 and bank 10 bit 2, input 0x24 to bank 10 bit 8, and motor outputs 0x1d and 0x1e to bank 1 pins 0 and 1, as the X-T30 2.01 table does. The end-of-sequence check 0x0246a404 (adjustment 0x1e45a reads 1 in the emulator) wants 0x22 and 0x23 high and 0x24 low. Mode latch [1, 3], interrupt line 3 and the 48000/1440000 tick timings are the X-T30 declaration's (borrowed from the X-T2), not measured on an X-S10. The positions alternate both sensors low and both high: the X-S10 3.11 boot sequence and a still capture's sequence each turn the motor for 4 steps, and the end check must read both high after each. With the X-T30's three positions [(0,1), (1,1), (0,0)] the boot ended high but the capture ended at (0,1) after 8 more steps, so 0x0246a404 failed, the capture failure callback 0x02204d9c posted ERR_FOCAL_PLANE_SHUTTER_ERROR and REC showed TURN OFF THE CAMERA AND TURN ON AGAIN after every still capture. With two positions a still capture runs 4 steps and posts no error. The intermediate positions are inferred, not measured. Without a shutter the strict boot posts ERR_FOCAL_PLANE_SHUTTER_ERROR (0x9032) from 0x0247db38 and REC shows TURN OFF THE CAMERA AND TURN ON AGAIN; with these inputs no shutter error is posted through the strict boot to the shooting screen (checked to 1.2 billion instructions).",
         "line": 3,
         "mode": [
           1,
@@ -140,15 +140,11 @@
         "positions": [
           [
             false,
-            true
+            false
           ],
           [
             true,
             true
-          ],
-          [
-            false,
-            false
           ]
         ],
         "sensors": [
