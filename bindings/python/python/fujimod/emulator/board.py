@@ -869,7 +869,12 @@ class Board:
         of physical memory. `None` for a processor whose data cache is not
         timed (open the camera with `data_cache_timing=True`)."""
         self._ensure_open()
-        return json.loads(self._native.data_cache_profiles())
+        profiles = json.loads(self._native.data_cache_profiles())
+        if not isinstance(profiles, list):
+            raise TypeError("Native data-cache profiles must be a JSON array")
+        return [
+            None if profile is None else _json_object(profile) for profile in profiles
+        ]
 
     def reset_data_cache_profiles(self) -> None:
         """Start every processor's data-cache profile again, for example
