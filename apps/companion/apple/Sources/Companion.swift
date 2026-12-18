@@ -89,26 +89,6 @@ struct Root: View {
   }
 }
 
-struct CameraPicker: View {
-  @EnvironmentObject private var session: Session
-  var body: some View {
-    if let selected = session.view.selected {
-      Menu {
-        Picker(
-          "Camera", selection: Binding(get: { selected }, set: { session.send(.selectCamera($0)) })
-        ) {
-          ForEach(session.view.cameras, id: \.self) { Text($0).tag($0) }
-        }
-      } label: {
-        HStack(spacing: 6) {
-          Text(selected).fontWeight(.semibold)
-          Image(systemName: "chevron.down").font(.caption.bold())
-        }
-      }.foregroundStyle(.primary).accessibilityLabel("Camera, " + selected)
-    }
-  }
-}
-
 struct ConnectionHeader: View {
   let title: String
   let kind: PairingKind
@@ -188,7 +168,7 @@ private struct CameraHome: View {
       }
       .scrollDismissesKeyboard(.immediately)
       .toolbar {
-        ToolbarItem(placement: .topBarLeading) { ReceiverPicker() }
+        CameraToolbar()
         ToolbarItem(placement: .topBarTrailing) {
           Text("Build " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"))
             .font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(.primary).padding(.horizontal, 8)
@@ -478,11 +458,7 @@ private struct CameraSettings: View {
         .navigationTitle("Settings")
         .toolbar {
           if session.view.selected != nil {
-            #if os(iOS)
-              ToolbarItem(placement: .topBarLeading) { CameraPicker() }
-            #else
-              ToolbarItem(placement: .navigation) { CameraPicker() }
-            #endif
+            CameraToolbar()
           }
         }
         .navigationDestination(for: SettingsRoute.self) { page in

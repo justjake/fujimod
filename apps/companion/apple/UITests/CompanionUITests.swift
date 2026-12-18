@@ -93,7 +93,7 @@ import XCTest
     app.launchArguments = ["-Studio", "success"]
     app.launch()
     XCTAssertTrue(app.buttons["Set as Current"].firstMatch.waitForExistence(timeout: 10))
-    app.buttons["Camera"].firstMatch.tap()
+    app.tabBars.buttons["Camera"].firstMatch.tap()
     let transfer = app.buttons["transfer"].firstMatch
     XCTAssertTrue(transfer.waitForExistence(timeout: 5))
     XCTAssertEqual(transfer.label, "Pause import")
@@ -125,7 +125,7 @@ import XCTest
     capture("Selected")
     app.buttons["Import 1"].firstMatch.tap()
     XCTAssertTrue(transfer.waitForExistence(timeout: 4))
-    app.buttons["Camera"].firstMatch.tap()
+    app.tabBars.buttons["Camera"].firstMatch.tap()
     XCTAssertTrue(app.staticTexts["1 photo saved"].firstMatch.waitForExistence(timeout: 12))
     capture("Dashboard")
 

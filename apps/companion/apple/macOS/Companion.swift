@@ -58,26 +58,6 @@ struct Root: View {
   }
 }
 
-struct CameraPicker: View {
-  @EnvironmentObject private var session: Session
-  var body: some View {
-    if let selected = session.view.selected {
-      Menu {
-        Picker(
-          "Camera", selection: Binding(get: { selected }, set: { session.send(.selectCamera($0)) })
-        ) {
-          ForEach(session.view.cameras, id: \.self) { Text($0).tag($0) }
-        }
-      } label: {
-        HStack(spacing: 6) {
-          Text(selected).fontWeight(.semibold)
-          Image(systemName: "chevron.down").font(.caption.bold())
-        }
-      }.foregroundStyle(.primary).accessibilityLabel("Camera, " + selected)
-    }
-  }
-}
-
 private struct CameraHome: View {
   @EnvironmentObject var session: Session
   var body: some View {
@@ -85,7 +65,7 @@ private struct CameraHome: View {
     List { controls(v) }
       .toolbar {
         if v.cameras.count > 1 {
-          ToolbarItem(placement: .navigation) { ReceiverPicker() }
+          CameraToolbar()
         }
       }
       .scrollContentBackground(.hidden).background(.black)
@@ -306,11 +286,7 @@ private struct CameraSettings: View {
         .navigationTitle("Settings")
         .toolbar {
           if session.view.selected != nil {
-            #if os(iOS)
-              ToolbarItem(placement: .topBarLeading) { CameraPicker() }
-            #else
-              ToolbarItem(placement: .navigation) { CameraPicker() }
-            #endif
+            CameraToolbar()
           }
         }
         .navigationDestination(for: SettingsRoute.self) { page in
