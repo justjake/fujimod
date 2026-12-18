@@ -33965,6 +33965,15 @@
                 "null"
               ]
             },
+            "optical_black_level": {
+              "description": "Optical-black level the statistics DMA bank 8 reports.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "pixels_per_tick": {
               "description": "Statistics throughput.",
               "format": "uint64",

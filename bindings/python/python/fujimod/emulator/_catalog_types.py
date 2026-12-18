@@ -6998,6 +6998,7 @@ class RunNativeDeviceInputsVariant13(TypedDict, total=False):
     histogram: Required[bool]
     kind: Required[Literal["statistics"]]
     metering: NotRequired[str | None]
+    optical_black_level: NotRequired[int | None]
     pixels_per_tick: NotRequired[int | None]
     stop_ticks: Required[int]
 

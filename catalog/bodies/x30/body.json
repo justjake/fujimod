@@ -2904,6 +2904,7 @@
           "histogram": true,
           "external_statistics": false,
           "diagnostic_reads": true,
+          "optical_black_level": 1024,
           "contrast": {
             "kind": "squared_horizontal_gradients",
             "luma_bits": 12

@@ -1292,6 +1292,7 @@ fn producer_with_metering(
             histogram: hist,
             external_statistics: false,
             diagnostic_reads: true,
+            optical_black_level: None,
             base: 0xfff18000,
             parameter_base: 0xfff28000,
             irq: 0x2e,

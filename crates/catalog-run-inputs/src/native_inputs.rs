@@ -480,6 +480,9 @@ pub struct NativeStatisticsInputs {
     pub external_statistics: bool,
     #[serde(default)]
     pub diagnostic_reads: bool,
+    /// Optical-black level the statistics DMA bank 8 reports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optical_black_level: Option<u32>,
     /// Contrast arithmetic of a body with contrast autofocus.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contrast: Option<Contrast>,

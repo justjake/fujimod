@@ -17,6 +17,9 @@ pub struct Options {
     pub metering: Option<super::metering::Arithmetic>,
     #[serde(default)]
     pub diagnostic_reads: bool,
+    /// Optical-black level (14-bit counts) the statistics DMA bank 8 reports for the masked sensor rows.
+    #[serde(default)]
+    pub optical_black_level: Option<u32>,
     /// Producer register window (0x1000 bytes). The X70 places it at FFF18000; EXR Processor Pro (X-Pro1) at
     /// FFF22000 with the same register layout.
     #[serde(default = "default_base")]

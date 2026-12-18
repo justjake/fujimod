@@ -300,11 +300,17 @@ impl Device for StillProcessor {
                 ));
                 return;
             }
-            if !matches!(v, 1 | 3) {
+            // Bit 24 arms the optical-black measurement window (the driver
+            // at 0x92d8f0 sets it when the pass's OB geometry, context +0xe8,
+            // is nonzero). The measured level reaches the firmware through the
+            // statistics optical-black bank, not this pass's output, so the
+            // pass itself is the same as without it.
+            let pass = v & !0x100_0000;
+            if !matches!(pass, 1 | 3) {
                 cx.fail(format!("unmodeled still processor START {v:#x}"));
                 return;
             }
-            if let Err(e) = self.start(cx, v as u32) {
+            if let Err(e) = self.start(cx, pass as u32) {
                 cx.fail(e);
                 return;
             }
