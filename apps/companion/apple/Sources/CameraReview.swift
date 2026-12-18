@@ -297,14 +297,15 @@ struct CameraReview: View {
             .selectAll(
               saved: filter == .all ? nil : filter == .saved, minimum: ratings.lowerBound,
               maximum: ratings.upperBound))
+        },
+        trash: {
+          Button("Delete from camera", systemImage: "trash") {
+            showingDeleteUnavailable = true
+          }
+          .accessibilityHint("Camera deletion unavailable")
+          .disabled(view.selected == 0)
         }
-      ) {
-        Button("Delete from camera", systemImage: "trash") {
-          showingDeleteUnavailable = true
-        }
-        .accessibilityHint("Camera deletion unavailable")
-        .disabled(view.selected == 0)
-      }
+      )
     }
   }
 }
