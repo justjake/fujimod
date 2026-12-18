@@ -173,19 +173,17 @@ fn single_photo_import(port: u16, trial: Trial) -> Result<Vec<(String, Vec<u8>)>
         }
         let info = object_info(&mut session, 1).await?;
         let bytes = download(&mut session, 1, &info).await?;
-        progress(&mut session, 1, 1).await?;
         if trial == Trial::DeleteAfterImport {
             // Only the disposable virtual SD card. Try the single unprotected
             // original after transfer, before finish closes the session.
             assert_eq!(info.protection, 0);
             assert_eq!(bytes, photo());
-            // A normal request still succeeds after the final progress update.
+            // Probe while the session is active, before reporting completion.
             assert_eq!(object_info(&mut session, 1).await?.filename, info.filename);
             let refusal = session.delete_object(1).await.unwrap_err();
-            // PC AUTO SAVE replies with the explicit PTP end marker.
-            assert_eq!(refusal.to_string(), "the device ended the session");
-            return Ok(vec![(info.filename, bytes)]);
+            assert_eq!(refusal.to_string(), "operation 0x100b returned 0x2002");
         }
+        progress(&mut session, 1, 1).await?;
         finish(session).await?;
         Ok(vec![(info.filename, bytes)])
     })
