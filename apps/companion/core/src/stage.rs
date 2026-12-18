@@ -294,8 +294,8 @@ impl Inbox<'_> {
             .as_ref()
             .ok_or_else(|| fail("Missing import run"))?;
         let receipt = Receipt {
-            run_id: Some(run.id.clone()),
-            run_started: Some(run.started),
+            run_id: run.id.clone(),
+            run_started: run.started,
             model,
             shooting,
             item,
@@ -511,8 +511,8 @@ mod tests {
             assert_eq!(inbox.last_asset_id(), Some("asset"));
             let first = inbox.run_id().to_owned();
             let saved = history(&folder).pop().unwrap();
-            assert_eq!(saved.run_id.as_deref(), Some(first.as_str()));
-            let started = saved.run_started.unwrap();
+            assert_eq!(saved.run_id, first);
+            let started = saved.run_started;
             assert!((started - inbox.run.as_ref().unwrap().started).abs() < 0.00001);
             assert!((started - saved.saved - crate::transfer::APPLE_EPOCH).abs() < 60.);
             // One gallery can publish several originals, then start a new import.
@@ -532,7 +532,7 @@ mod tests {
                 inbox.complete("camera", &next).await.unwrap();
                 let path = folder.join(format!("{}.saved", id("camera", &next)));
                 let receipt = committed(&path).unwrap();
-                assert_eq!(receipt.run_id.as_deref(), Some(inbox.run_id()));
+                assert_eq!(receipt.run_id, inbox.run_id());
                 if filename == "b.jpg" {
                     assert_eq!(receipt.run_id, saved.run_id);
                     assert_eq!(receipt.run_started, saved.run_started);
@@ -632,8 +632,8 @@ mod tests {
         let key = id("camera", &photo);
         let interrupt = |asset| {
             let receipt = Receipt {
-                run_id: None,
-                run_started: None,
+                run_id: "recovered".into(),
+                run_started: 123.,
                 item: Delivery {
                     id: key.clone(),
                     camera: "camera".into(),
@@ -687,7 +687,7 @@ mod tests {
         assert_eq!(receipts.len(), 1);
         assert!(receipts[0].tagged);
         assert_eq!(receipts[0].asset_id.as_deref(), Some("second"));
-        assert!(receipts[0].run_id.is_none() && receipts[0].run_started.is_none());
+        assert_eq!(receipts[0].run_id, "recovered");
         drop(inbox);
         fs::remove_file(folder.join(format!("{key}.saved"))).unwrap();
         fs::remove_dir(folder).unwrap();
