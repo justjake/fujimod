@@ -141,6 +141,7 @@ impl Receiver {
         } else if !enabled && self.state.armed {
             self.state.armed = false;
             self.state.active = false;
+            self.sensor.forget_frames();
             self.state.generation = self.state.generation.wrapping_add(1);
             self.state.frame_deadline = None;
             self.state.end_deadline = None;
@@ -311,13 +312,15 @@ impl Device for Receiver {
                 }
                 // A frame of a decoded readout may be shorter than the stand-in's active
                 // phase (see `Sensor::frame_ticks`): the frame ends within its own period.
-                let active = self
-                    .active_ticks
-                    .min(self.sensor.frame_ticks(self.period_ticks) / 2)
-                    .max(1);
+                let period = self.sensor.frame_ticks(self.period_ticks);
+                let active = self.active_ticks.min(period / 2).max(1);
+                self.sensor.note_frame_start(at, period, active);
                 let deadline = at.saturating_add(active);
                 self.state.end_deadline = Some(deadline);
                 cx.schedule(deadline, self.state.generation | (1 << 63));
+            } else if !end {
+                // A sensor that left streaming delivers no frame: nothing follows its clock.
+                self.sensor.forget_frames();
             }
             if !end {
                 let deadline = at.saturating_add(self.sensor.frame_ticks(self.period_ticks));
@@ -505,6 +508,42 @@ mod tests {
         receiver.write(&mut cx, BASE + 0x10c, 4, 3);
         receiver.write(&mut cx, BASE, 4, 0x11);
         assert!(cx.refusal().is_none());
+    }
+    #[test]
+    fn the_sensor_keeps_the_delivered_frame_clock_in_any_readout() {
+        // A live-view readout on the stand-in period (no decoded frame length).
+        let (sensor, mut receiver, mut host) = rig(true);
+        enable(&mut receiver, &mut host);
+        // No frame delivered yet: nothing to follow.
+        assert_eq!(sensor.next_delivered_frame_end(0), None);
+        host.now = PERIOD;
+        receiver.advance(&mut Cx::new(&mut host, 0, 0, 0));
+        // Frames start at PERIOD, 2 PERIOD, ... and end ACTIVE ticks later.
+        assert_eq!(
+            sensor.next_delivered_frame_end(PERIOD),
+            Some(PERIOD + ACTIVE)
+        );
+        assert_eq!(
+            sensor.next_delivered_frame_end(PERIOD + ACTIVE),
+            Some(2 * PERIOD + ACTIVE)
+        );
+        assert_eq!(
+            sensor.next_delivered_frame_end(2 * PERIOD + ACTIVE),
+            Some(3 * PERIOD + ACTIVE)
+        );
+        // The clock follows the frames actually delivered.
+        host.now = PERIOD + ACTIVE;
+        receiver.advance(&mut Cx::new(&mut host, 0, 0, 0));
+        host.now = 2 * PERIOD;
+        receiver.advance(&mut Cx::new(&mut host, 0, 0, 0));
+        assert_eq!(
+            sensor.next_delivered_frame_end(2 * PERIOD),
+            Some(2 * PERIOD + ACTIVE)
+        );
+        // A stopped receiver delivers no frames: there is no clock to follow.
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        receiver.write(&mut cx, BASE, 4, 0);
+        assert_eq!(sensor.next_delivered_frame_end(2 * PERIOD), None);
     }
     #[test]
     fn a_programmed_sensor_streams_once_its_standby_bits_are_clear() {
