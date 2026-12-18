@@ -249,7 +249,7 @@ pub(super) fn observe_delete_handler(camera: &Camera, previous: &mut u32) {
     if table != *previous && (0x01ce_0000..0x01f3_fc14).contains(&table) {
         eprintln!(
             "X70 PTP operations {table:#010x}, delete callback {:#010x}",
-            word(table + 0x28)
+            word(u64::from(table) + 0x28)
         );
         *previous = table;
     }
