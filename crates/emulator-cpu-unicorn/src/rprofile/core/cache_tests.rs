@@ -248,7 +248,11 @@ const TIMING: data_cache::Timing = data_cache::Timing {
 /// Sixteen loads of consecutive lines from `address`, then WFI, run in
 /// slices of at most `slice` entries; the entries every slice took.
 fn sixteen_lines(cpu: &Core, address: u32, slice: usize) -> Vec<u64> {
-    words(cpu, 0x1000, &[[LDR_POST_32; 16].as_slice(), &[WFI]].concat());
+    words(
+        cpu,
+        0x1000,
+        &[[LDR_POST_32; 16].as_slice(), &[WFI]].concat(),
+    );
     set(cpu, arm::CORE[1], address);
     let mut slices = Vec::new();
     let mut exit = run(cpu, 0x1000, slice);
@@ -270,7 +274,10 @@ fn line_fills_cost_their_cycles_in_virtual_time() {
     let entries: u64 = sixteen_lines(&timed, 0x4000, 10_000).iter().sum();
     assert_eq!(entries, untimed + 16 * 50);
     let profile = timed.data_cache_profile().unwrap().unwrap();
-    assert_eq!((profile.accesses, profile.fills, profile.write_backs), (16, 16, 0));
+    assert_eq!(
+        (profile.accesses, profile.fills, profile.write_backs),
+        (16, 16, 0)
+    );
     assert_eq!(profile.stall_entries, 800);
     assert_eq!(profile.granules.len(), 1);
     assert_eq!(profile.granules[0].address, 0x4000);
@@ -281,7 +288,9 @@ fn line_fills_cost_their_cycles_in_virtual_time() {
     assert_eq!(timed.data_cache_profile().unwrap().unwrap().fills, 0);
     // Uncached loads bypass the cache.
     let (timed, _, _backing) = cluster_with(Vec::new(), Some(TIMING));
-    let uncached: u64 = sixteen_lines(&timed, UNCACHED | 0x4000, 10_000).iter().sum();
+    let uncached: u64 = sixteen_lines(&timed, UNCACHED | 0x4000, 10_000)
+        .iter()
+        .sum();
     assert_eq!(uncached, untimed);
 }
 
@@ -302,6 +311,9 @@ fn an_untimed_cache_leaves_virtual_time_alone() {
     let (plain, _, _backing) = cluster_with(Vec::new(), None);
     let untimed: u64 = sixteen_lines(&plain, 0x4000, 10_000).iter().sum();
     let (checked, _, _backing) = cluster();
-    assert_eq!(sixteen_lines(&checked, 0x4000, 10_000).iter().sum::<u64>(), untimed);
+    assert_eq!(
+        sixteen_lines(&checked, 0x4000, 10_000).iter().sum::<u64>(),
+        untimed
+    );
     assert_eq!(checked.data_cache_profile().unwrap(), None);
 }

@@ -124,7 +124,13 @@ fn five_lines_of_one_set_thrash_four_ways() {
     for _ in 0..10 {
         for way in 0..5 {
             cache
-                .access(false, Policy::WriteBackAllocate, way * set_stride, 4, || Ok(0))
+                .access(
+                    false,
+                    Policy::WriteBackAllocate,
+                    way * set_stride,
+                    4,
+                    || Ok(0),
+                )
                 .unwrap();
         }
     }
@@ -134,7 +140,13 @@ fn five_lines_of_one_set_thrash_four_ways() {
     for _ in 0..10 {
         for way in 0..4 {
             cache
-                .access(false, Policy::WriteBackAllocate, way * set_stride, 4, || Ok(0))
+                .access(
+                    false,
+                    Policy::WriteBackAllocate,
+                    way * set_stride,
+                    4,
+                    || Ok(0),
+                )
                 .unwrap();
         }
     }
@@ -168,7 +180,11 @@ fn dirty_victims_are_written_back() {
 #[test]
 fn uncached_and_non_allocating_stores_cost_nothing() {
     let mut cache = timed(Vec::new());
-    for policy in [Policy::NonCacheable, Policy::WriteBack, Policy::WriteThrough] {
+    for policy in [
+        Policy::NonCacheable,
+        Policy::WriteBack,
+        Policy::WriteThrough,
+    ] {
         cache.access(true, policy, 0x100, 4, || Ok(0)).unwrap();
     }
     assert_eq!(counts(&cache), (2, 0, 0));
@@ -207,10 +223,13 @@ fn execution_takes_owed_entries_up_to_its_limit() {
     // The profile keeps what was owed; a reset starts it again.
     assert_eq!(cache.profile().stall_entries, 150);
     cache.reset_profile();
-    assert_eq!(cache.profile(), fujimod_emulator_cpu::DataCacheProfile {
-        granule_bytes: 1024,
-        ..Default::default()
-    });
+    assert_eq!(
+        cache.profile(),
+        fujimod_emulator_cpu::DataCacheProfile {
+            granule_bytes: 1024,
+            ..Default::default()
+        }
+    );
 }
 
 #[test]
@@ -240,7 +259,9 @@ fn snapshots_keep_dirty_ways_and_owed_entries() {
     // The restored dirty line is written back when the set's ways refill.
     for way in 1..=4 {
         restored
-            .access(false, Policy::WriteBackAllocate, way * 128 * 32, 4, || Ok(0))
+            .access(false, Policy::WriteBackAllocate, way * 128 * 32, 4, || {
+                Ok(0)
+            })
             .unwrap();
     }
     assert_eq!(counts(&restored), (4, 4, 1));

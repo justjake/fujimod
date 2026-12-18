@@ -211,7 +211,11 @@ const ENTRIES: u64 = 20_000;
 fn timed_run(
     timed: bool,
     uncached: bool,
-) -> (u64, u64, Vec<Option<fujimod_emulator_cpu::DataCacheProfile>>) {
+) -> (
+    u64,
+    u64,
+    Vec<Option<fujimod_emulator_cpu::DataCacheProfile>>,
+) {
     let selection = ReferenceCatalog::bundled()
         .unwrap()
         .resolve("x70", "x70-110")
@@ -221,10 +225,16 @@ fn timed_run(
         time_data_cache(&mut graph, &selection).unwrap();
     }
     let mut board = board(graph);
-    board.write_memory(0, CODE, &lines(INSIDE, uncached)).unwrap();
-    board.run_for_instructions(ENTRIES, ENTRIES as usize).unwrap();
+    board
+        .write_memory(0, CODE, &lines(INSIDE, uncached))
+        .unwrap();
+    board
+        .run_for_instructions(ENTRIES, ENTRIES as usize)
+        .unwrap();
     (
-        board.read_register(0, fujimod_emulator_cpu::arm::CORE[5]).unwrap(),
+        board
+            .read_register(0, fujimod_emulator_cpu::arm::CORE[5])
+            .unwrap(),
         board.now(),
         board.data_cache_profiles().unwrap(),
     )
@@ -267,8 +277,7 @@ fn timing_survives_the_graph_value_a_board_is_rebuilt_from() {
         .unwrap();
     let mut timed = graph();
     time_data_cache(&mut timed, &selection).unwrap();
-    let rebuilt: factory::Graph =
-        serde_json::from_value(value(&selection, &timed, RATE)).unwrap();
+    let rebuilt: factory::Graph = serde_json::from_value(value(&selection, &timed, RATE)).unwrap();
     for processor in &rebuilt.processors {
         let cache = processor
             .rprofile

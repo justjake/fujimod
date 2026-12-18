@@ -1339,7 +1339,10 @@ impl Board {
     pub fn data_cache_profiles(
         &self,
     ) -> Result<Vec<Option<fujimod_emulator_cpu::DataCacheProfile>>, String> {
-        self.cpus.iter().map(|cpu| cpu.data_cache_profile()).collect()
+        self.cpus
+            .iter()
+            .map(|cpu| cpu.data_cache_profile())
+            .collect()
     }
     /// Start every processor's data-cache profile again.
     pub fn reset_data_cache_profiles(&self) -> Result<(), String> {
