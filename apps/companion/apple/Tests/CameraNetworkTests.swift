@@ -3,32 +3,40 @@ import XCTest
 @testable import FujiMod
 
 @MainActor final class CameraNetworkTests: XCTestCase {
-  func testHotspotSettingsLinks() async {
-    await checkSettingsLinks(.hotspot, [
-      "settings-navigation://com.apple.Settings.PersonalHotspot",
-      "prefs:root=INTERNET_TETHERING",
-      "App-Prefs:root=INTERNET_TETHERING",
-    ])
-  }
+  func testSettingsShortcuts() async throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    for (pane, name, url) in [
+      (NetworkSettings.wifi, "Fujimod Open Wi-Fi", "shortcuts://run-shortcut?name=Fujimod%20Open%20Wi-Fi"),
+      (.hotspot, "Fujimod Open Personal Hotspot", "shortcuts://run-shortcut?name=Fujimod%20Open%20Personal%20Hotspot"),
+    ] {
+      var opened = [URL]()
+      let shortcuts = SettingsShortcuts(defaults: defaults) { opened.append($0); return true }
+      await shortcuts.request(pane)
+      XCTAssertEqual(shortcuts.setup, pane)
+      XCTAssertTrue(opened.isEmpty)
+      shortcuts.setup = nil
+      await shortcuts.add(pane)
+      let file = try XCTUnwrap(opened.first)
+      XCTAssertTrue(file.isFileURL)
+      XCTAssertEqual(file.lastPathComponent, name + ".shortcut")
+      XCTAssertTrue(try Data(contentsOf: file).starts(with: "AEA1".utf8))
 
-  func testWiFiSettingsLinks() async {
-    await checkSettingsLinks(.wifi, [
-      "settings-navigation://com.apple.Settings.WiFi",
-      "prefs:root=WIFI",
-      "App-Prefs:root=WIFI",
-    ])
-  }
+      // A canceled import must leave Add available.
+      await shortcuts.request(pane)
+      XCTAssertEqual(shortcuts.setup, pane)
+      await shortcuts.run(pane)
+      let nextLaunch = SettingsShortcuts(defaults: defaults) { opened.append($0); return true }
+      await nextLaunch.request(pane)
+      XCTAssertNil(nextLaunch.setup)
+      XCTAssertEqual(opened.map(\.absoluteString), [file.absoluteString, url, url])
 
-  private func checkSettingsLinks(_ destination: NetworkSettings, _ expected: [String]) async {
-    let links = expected + [UIApplication.openSettingsURLString]
-    // Include the case where iOS rejects every URL.
-    for acceptedIndex in 0...links.count {
-      var attempts = [String]()
-      await destination.open { url in
-        attempts.append(url.absoluteString)
-        return attempts.count == acceptedIndex + 1
-      }
-      XCTAssertEqual(attempts, Array(links.prefix(acceptedIndex + 1)))
+      let missing = SettingsShortcuts(defaults: defaults) { _ in false }
+      await missing.request(pane)
+      XCTAssertEqual(missing.unavailable, pane)
+      await nextLaunch.request(pane)
+      XCTAssertEqual(nextLaunch.setup, pane)
     }
   }
 
