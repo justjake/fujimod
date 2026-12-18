@@ -145,12 +145,13 @@ struct Gallery: View {
       ReviewActionBar(
         importTitle: camera.importTitle, canImport: camera.canImport,
         canSelectAll: !camera.days.isEmpty,
-        download: { send(.download) }, selectAll: { send(.selectVisible) }
-      ) {
-        Button("Trash", systemImage: "trash", role: .destructive) {
-          confirmingTrash = true
-        }.disabled(camera.trashConfirmation == nil)
-      }
+        download: { send(.download) }, selectAll: { send(.selectVisible) },
+        trash: {
+          Button("Trash", systemImage: "trash", role: .destructive) {
+            confirmingTrash = true
+          }.disabled(camera.trashConfirmation == nil)
+        }
+      )
     } else if camera.transfer == nil {
       Button(camera.importTitle, systemImage: "square.and.arrow.down") { send(.download) }
         .labelStyle(.titleAndIcon).disabled(!camera.canImport).reviewActions()
