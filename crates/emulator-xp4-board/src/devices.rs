@@ -1363,7 +1363,7 @@ impl Devices {
         if let Some((base, irq, reset, sram, bank_size, scene)) = ibuf {
             use fujimod_emulator_sensor_input::{
                 input_buffer::{InputBuffer, OpticalBlack, Output, Wiring},
-                statistics::{Planes, Statistics},
+                statistics::{FocusAreas, FocusUnits, Planes, Statistics},
             };
             if base != 0xfff70000
                 || sram != 0xfff10000
@@ -1394,6 +1394,10 @@ impl Devices {
                     &serde_json::from_str(&scene).map_err(|e| format!("statistics scene: {e}"))?,
                 )?;
             }
+            // The focus (contrast AF) planes measure the board's picture, blurred by the
+            // virtual focus of an attached lens, also under the declared uniform scene
+            // (`Statistics::with_focus_scene`). Without a picture they stay zero.
+            let statistics = statistics.with_focus_scene(shared_sensor.exposure());
             let input = InputBuffer::new(
                 Wiring {
                     base,
@@ -1405,17 +1409,86 @@ impl Devices {
                     write_limit: 0x2e4,
                     enables: [0x3ff, 0x3df],
                     causes: [0x100, 0],
-                    outputs: vec![Output {
-                        enable_word: 0,
-                        bit: 0x100,
-                        low: 0x254,
-                        high: 0x258,
-                        high_mask: 3,
-                        columns: 16,
-                        rows: 16,
-                        planes: Planes::Rgb,
-                        window: None,
-                    }],
+                    // Destinations, X-S10 3.11: the bank planes come from 0x02314e68 (bank +
+                    // offset of a plane id) through 0x0231505c, and 0x02192fb4 programs them
+                    // under the same software output bits that 0x011ad810 maps to the enable
+                    // words +0x04 / +0x08 (bit 0x1 -> +0x04 bit 8, 0x8 -> +0x04 bit 5,
+                    // 0x10 -> +0x04 bit 7, 0x10000 -> +0x08 bit 4).
+                    outputs: vec![
+                        // Plane 6 (+0x1060): the colour cells the AE and AWB meter.
+                        Output {
+                            enable_word: 0,
+                            bit: 0x100,
+                            low: 0x254,
+                            high: 0x258,
+                            high_mask: 3,
+                            columns: 16,
+                            rows: 16,
+                            planes: Planes::Rgb,
+                            window: None,
+                        },
+                        // Planes 4 and 5 (+0x1000, +0x1028; destination +0x234): two band-pass
+                        // sums over each of the five AF areas of window words +0x74/+0x78 ..
+                        // +0x94/+0x98 (`statistics::FocusAreas`), which the AF collector
+                        // 0x02472638 reads (PCs 0x02472710..0x02472778).
+                        Output {
+                            enable_word: 0,
+                            bit: 0x20,
+                            low: 0x234,
+                            high: 0x238,
+                            high_mask: 3,
+                            columns: 5,
+                            rows: 1,
+                            planes: Planes::FocusAreas(FocusAreas {
+                                first: (0x74, 0x78),
+                                stride: 8,
+                                count: 5,
+                                units: FocusUnits::XP4,
+                            }),
+                            window: None,
+                        },
+                        // Focus (contrast AF) statistics, 13 x 9 cells (`statistics::FocusFrame`).
+                        // X-S10 3.11's AF collector 0x02472638 reads them in the layout of the
+                        // X-T5's (0x2fec7d8): plane 0x20 (+0x4000, destination +0x23c) as rows of
+                        // 0x200 bytes with eight u32 a cell, copied to eight arrays of 117, and
+                        // planes 0xe (+0x21a0, +0x244) and 0xf (+0x25a0, +0x24c) as rows of 0x40
+                        // bytes with one u32 a cell, 0xe split into its high and low halves. A
+                        // strict emulator half press in AF-S read exactly these cells (PCs
+                        // 0x024727b0/b8, 0x02472890/98, 0x024729dc).
+                        Output {
+                            enable_word: 1,
+                            bit: 0x10,
+                            low: 0x23c,
+                            high: 0x240,
+                            high_mask: 3,
+                            columns: 13,
+                            rows: 9,
+                            planes: Planes::FocusCells,
+                            window: None,
+                        },
+                        Output {
+                            enable_word: 0,
+                            bit: 0x80,
+                            low: 0x244,
+                            high: 0x248,
+                            high_mask: 3,
+                            columns: 13,
+                            rows: 9,
+                            planes: Planes::FocusLevels,
+                            window: None,
+                        },
+                        Output {
+                            enable_word: 0,
+                            bit: 0x80,
+                            low: 0x24c,
+                            high: 0x250,
+                            high_mask: 3,
+                            columns: 13,
+                            rows: 9,
+                            planes: Planes::FocusSums,
+                            window: None,
+                        },
+                    ],
                     reset_ticks: reset,
                     period_ticks: None,
                 },
@@ -1687,6 +1760,25 @@ impl Devices {
         let base = config.base;
         let lens = fujimod_emulator_xp4_io::lens_link::LensLink::new(pins, config)?;
         lens.set_discovery(discovery)?;
+        if let Some(port) = lens.mounted_lens()? {
+            // Virtual focus (fujimod_emulator_imaging::focus), as on the XP5 X-mount wire: the
+            // focus statistics (`statistics::FocusFrame`) blur the board's picture by the
+            // distance of the lens's focus motor from the picture's focus position, so a stock
+            // contrast scan finds a peak. The lens gives its blur circle in micrometres; the
+            // picture is the width of the APS-C sensor.
+            const SENSOR_WIDTH_UM: f64 = 23_500.;
+            let (min, max) = port.focus_range();
+            let blur = port
+                .defocus_circle_um()
+                .map(|um| f64::from(um) / SENSOR_WIDTH_UM);
+            let motor = port.clone();
+            fujimod_emulator_imaging::focus::attach_lens(
+                move |now| motor.focus(now).0.max(0) as u16,
+                min.max(0) as u16,
+                max.max(0) as u16,
+                blur,
+            );
+        }
         self.pin_peers.push(self.models.len());
         self.spi_input(base, Box::new(lens.clone()))?;
         Ok(lens)

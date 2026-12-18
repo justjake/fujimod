@@ -28,6 +28,54 @@ pub enum Planes {
     FocusSums,
     /// The four focus filters, planes 0..3 (0x1000 bytes): see [`FocusFrame`].
     FocusFilters,
+    /// Two band-pass sums (u64) over each of the programmed AF areas: see
+    /// [`FocusFrame::area_sums`] and [`FocusAreas`].
+    FocusAreas(FocusAreas),
+}
+
+/// The AF areas of an input buffer whose focus statistics include whole-area sums (XP4).
+///
+/// X-S10 3.11: the AF collector 0x02472638 reads two planes of five u64 each, plane 4 at bank
+/// +0x1000 and plane 5 at +0x1028 (0x02314e68), from the destination at input buffer +0x234.
+/// It takes the entry its area index (0x031b334b) names, scaled, and the other four as they
+/// are. During an AF-S half press the five window word pairs +0x74/+0x78 .. +0x94/+0x98 all
+/// hold one cell over the AF point (x 0x5800131, y 0x1c20097: the 3 x 3 cells of +0x124 /
+/// +0x128 as a single area), so the five entries are taken as the five areas' sums and the
+/// two planes as two band-pass filters: plane 4 the finest band of [`FocusFrame`], plane 5 the
+/// next. Which filters the hardware applies is not decoded.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FocusAreas {
+    /// Register offsets of the first area's x and y words.
+    pub first: (u64, u64),
+    /// Offset from one area's words to the next area's.
+    pub stride: u64,
+    /// Number of areas (entries a plane).
+    pub count: usize,
+    /// The units of the window words.
+    pub units: FocusUnits,
+}
+
+/// How window words map to the picture: a fraction is `(word value - origin) / span`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FocusUnits {
+    pub x: (f64, f64),
+    pub y: (f64, f64),
+}
+
+impl FocusUnits {
+    /// X-T5 4.31 (see [`FocusWindow`]).
+    pub const XT5: Self = Self {
+        x: (47., 3777.),
+        y: (20.5, 304.),
+    };
+    /// X-S10 3.11: before an AF-S half press the input buffer grid words +0x124 / +0x128 hold
+    /// 16 x 16 cells from (0x1b, 0x19), each 0xbf x 0x3e units (0x001bf0bf, 0x0019f03e), taken
+    /// as the whole picture; the AF-S window then programmed over the centre AF point (+0x124
+    /// 0x05802065, +0x128 0x01c42031) centres at 0.501, 0.504 of it. Calibrated, not decoded.
+    pub const XP4: Self = Self {
+        x: (27., 16. * 191.),
+        y: (25., 16. * 62.),
+    };
 }
 
 /// Samples a line and lines of the picture the focus statistics are measured on. The width
@@ -71,11 +119,15 @@ pub struct FocusWindow {
 }
 
 impl FocusWindow {
-    const X: (f64, f64) = (47., 3777.);
-    const Y: (f64, f64) = (20.5, 304.);
-
-    /// The window of the input buffer's x and y words; `None` for an unprogrammed (zero) word.
+    /// The window of the input buffer's x and y words in X-T5 units; `None` for an
+    /// unprogrammed (zero) word.
     pub fn from_words(x: u32, y: u32) -> Option<Self> {
+        Self::from_words_in(x, y, FocusUnits::XT5)
+    }
+
+    /// The window of the input buffer's x and y words in `units`; `None` for an unprogrammed
+    /// (zero) word.
+    pub fn from_words_in(x: u32, y: u32, units: FocusUnits) -> Option<Self> {
         let field = |word: u32| {
             (
                 f64::from(word >> 16),
@@ -90,10 +142,10 @@ impl FocusWindow {
         Some(Self {
             columns,
             rows,
-            x: (x0 - Self::X.0) / Self::X.1,
-            y: (y0 - Self::Y.0) / Self::Y.1,
-            width: width / Self::X.1,
-            height: height / Self::Y.1,
+            x: (x0 - units.x.0) / units.x.1,
+            y: (y0 - units.y.0) / units.y.1,
+            width: width / units.x.1,
+            height: height / units.y.1,
         })
     }
 }
@@ -202,6 +254,35 @@ impl FocusFrame {
         };
         *KEPT.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, made.clone()));
         Ok(made)
+    }
+
+    /// The whole-area sums of [`Planes::FocusAreas`] at board time `now`: for each area, the
+    /// finest and the next band-pass sums of a 1 x 1 [`FocusWindow`] over it (cell words 0 and
+    /// 1), as two planes of one little-endian u64 an area, the second after the first. An area
+    /// that is not programmed sums to zero, as does every area without a picture.
+    pub fn area_sums(
+        now: u64,
+        exposure: f64,
+        areas: &[Option<FocusWindow>],
+        scene: Option<&std::sync::Arc<fujimod_emulator_imaging::frame::Scene>>,
+        focus: Option<fujimod_emulator_imaging::focus::SceneFocus>,
+    ) -> Result<Vec<u8>, String> {
+        let mut bytes = vec![0; areas.len() * 16];
+        for (index, area) in areas.iter().enumerate() {
+            let Some(area) = area else { continue };
+            let window = FocusWindow {
+                columns: 1,
+                rows: 1,
+                ..*area
+            };
+            let frame = Self::at(now, exposure, Some(window), scene, focus)?;
+            for band in 0..2 {
+                let word = u32::from_le_bytes(frame.cells[band * 4..band * 4 + 4].try_into().unwrap());
+                let at = band * areas.len() * 8 + index * 8;
+                bytes[at..at + 8].copy_from_slice(&u64::from(word).to_le_bytes());
+            }
+        }
+        Ok(bytes)
     }
 
     /// The planes of an sRGB raster of [`FOCUS_WIDTH`] x [`FOCUS_LINES`] (or of no picture:
@@ -606,6 +687,9 @@ pub struct Statistics {
     /// The sensor whose still read-out frames sum cells of another size, and that size
     /// ([`Statistics::with_still_cells`]).
     still_cells: Option<(Arc<Mutex<crate::sensor::SensorState>>, u32)>,
+    /// The sensor exposure the focus planes measure the host scene through while the colour
+    /// planes keep a declared scene ([`Statistics::with_focus_scene`]).
+    focus_exposure: Option<ExposureHandle>,
 }
 impl Statistics {
     /// Statistics whose SRAM is plain guest memory rather than a device window.
@@ -644,7 +728,22 @@ impl Statistics {
             daylight: None,
             cell_samples: None,
             still_cells: None,
+            focus_exposure: None,
         })
+    }
+
+    /// Let the focus planes ([`Planes::FocusCells`], [`Planes::FocusLevels`],
+    /// [`Planes::FocusSums`], [`Planes::FocusFilters`]) measure the host scene through the
+    /// exposure `exposure` holds at each completion, also while a declared statistics scene
+    /// ([`Device::set_scene`]) replaces the sensor scene of the colour planes. A declared scene
+    /// is uniform, so its focus planes would otherwise be zero and a contrast scan could never
+    /// find a peak. Without a host picture the focus planes stay zero, as before.
+    ///
+    /// XP4 live view keeps the body's declared uniform metering scene (no sensor exposure law
+    /// is decoded for live view) and takes its focus planes from here.
+    pub fn with_focus_scene(mut self, exposure: ExposureHandle) -> Self {
+        self.focus_exposure = Some(exposure);
+        self
     }
 
     /// Measure the host scene through the X-T5 sensor response at the exposure `exposure`
@@ -730,7 +829,13 @@ impl Statistics {
             ),
             _ => None,
         };
-        let focus = |frame: &dyn Fn(FocusFrame) -> Vec<u8>, size: usize| match relative {
+        let focus_relative = relative.or_else(|| {
+            self.focus_exposure.as_ref().map(|exposure| {
+                exposure.lock().map_or(1., |e| e.relative())
+                    * fujimod_emulator_imaging::frame::scene_luminance(cx)
+            })
+        });
+        let focus = |frame: &dyn Fn(FocusFrame) -> Vec<u8>, size: usize| match focus_relative {
             // A declared (uniform) statistics scene has no contrast.
             None => Ok(vec![0; size]),
             Some(relative) => FocusFrame::at(
@@ -747,6 +852,9 @@ impl Statistics {
             (Planes::FocusLevels, _) => focus(&|f| f.levels, 0x400)?,
             (Planes::FocusSums, _) => focus(&|f| f.sums, 0x400)?,
             (Planes::FocusFilters, _) => focus(&|f| f.filters, 0x1000)?,
+            (Planes::FocusAreas(_), _) => {
+                return Err("focus area sums complete through complete_areas".into());
+            }
             (_, Some(relative)) => {
                 let response = self.daylight.map_or_else(
                     || xtrans::Response::xt5(relative),
@@ -781,6 +889,39 @@ impl Statistics {
         s.frames += 1;
         s.last_destination = destination;
         Ok(())
+    }
+}
+impl Statistics {
+    /// Complete the whole-area focus sums of [`Planes::FocusAreas`] for the programmed `areas`
+    /// ([`FocusFrame::area_sums`]) at `destination`. Like the other focus planes they measure
+    /// the host scene only with a sensor or focus exposure, and are zero otherwise.
+    pub fn complete_areas(
+        &self,
+        cx: &mut Cx<'_>,
+        destination: u64,
+        areas: &[Option<FocusWindow>],
+    ) -> Result<(), String> {
+        if destination == 0 {
+            return Ok(());
+        }
+        let explicit = self.state.lock().unwrap().explicit;
+        let exposure = match (&self.exposure, &self.focus_exposure) {
+            (Some(exposure), _) if !explicit => Some(exposure),
+            (_, Some(exposure)) => Some(exposure),
+            _ => None,
+        };
+        let bytes = match exposure {
+            None => vec![0; areas.len() * 16],
+            Some(exposure) => FocusFrame::area_sums(
+                cx.now(),
+                exposure.lock().map_or(1., |e| e.relative())
+                    * fujimod_emulator_imaging::frame::scene_luminance(cx),
+                areas,
+                fujimod_emulator_imaging::frame::scene_of(cx).as_ref(),
+                fujimod_emulator_imaging::frame::focus_of(cx),
+            )?,
+        };
+        self.write_raw(cx, destination, &bytes)
     }
 }
 impl Device for Statistics {
@@ -1129,6 +1270,37 @@ mod tests {
         );
         let frame = FocusFrame::measure(&raster, 1., 0., Some(moved));
         assert!(frame.cells.iter().all(|v| *v == 0) && frame.filters.iter().all(|v| *v == 0));
+    }
+
+    /// A declared statistics scene keeps the colour planes uniform; `with_focus_scene` lets the
+    /// focus planes measure the board's picture all the same (XP4 live view), and without a
+    /// picture they stay zero.
+    #[test]
+    fn the_focus_scene_measures_the_picture_under_a_declared_scene() {
+        use fujimod_emulator_devices::test_host::TestHost;
+        use fujimod_emulator_imaging::frame::{HostScene, Scene};
+        let cells = |focus_scene: bool, picture: Option<Scene>| {
+            let mut statistics = Statistics::in_memory(0x1000, 0x2000).unwrap();
+            statistics
+                .set_scene(&serde_json::json!({"luma": 2048}))
+                .unwrap();
+            if focus_scene {
+                statistics = statistics.with_focus_scene(ExposureHandle::default());
+            }
+            let shown = HostScene::new(picture);
+            let mut host = TestHost {
+                ram: vec![0; 0x5000],
+                scene: Some(shown.slot()),
+                ..TestHost::default()
+            };
+            statistics
+                .complete(&mut host.cx(), 0x1000, 13, 9, Planes::FocusCells, None)
+                .unwrap();
+            host.ram[0x1000..0x3000].to_vec()
+        };
+        assert!(cells(false, Some(Scene::Bars)).iter().all(|v| *v == 0));
+        assert!(cells(true, None).iter().all(|v| *v == 0));
+        assert!(cells(true, Some(Scene::Bars)).iter().any(|v| *v != 0));
     }
 
     /// Boards of one process can show different pictures at the same tick: the kept focus
