@@ -125,6 +125,7 @@ pub fn request(camera: &CameraDescription, base: &Path) -> Result<Request, Strin
                     })
             })
             .collect::<Result<_, _>>()?,
+        data_cache_timing: camera.data_cache_timing,
         settings: camera.settings.clone(),
         clock_seconds_2000: camera.date.as_deref().map(clock_seconds).transpose()?,
         scene: camera.scene.as_deref().map(path),

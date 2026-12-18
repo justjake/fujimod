@@ -849,6 +849,28 @@ pub struct DataCacheGeometry {
     pub sets: u32,
     /// Associativity.
     pub ways: u32,
+    /// What line traffic costs the processor. A run that times its data
+    /// cache charges these to virtual time; without them it cannot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing: Option<DataCacheTiming>,
+}
+
+/// Processor cycles of L1 data-cache line traffic, as camera measurements
+/// fit them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify),
+    tsify(hashmap_as_object, missing_as_null)
+)]
+pub struct DataCacheTiming {
+    /// Cycles a load or an allocating store waits for a line fill.
+    pub fill_cycles: u32,
+    /// Cycles a dirty victim's write-back costs.
+    pub write_back_cycles: u32,
 }
 
 /// A-profile application-processor state, tagged by architecture.

@@ -998,6 +998,7 @@ fn run_exr2(mut boot_options: Boot) -> Result<Outcome, String> {
         card_layout: first.layout.clone(),
         card_initialization_fault: first.initialization_fault.clone(),
         data_cache_checked: Vec::new(),
+        data_cache_timing: false,
     };
     let screenshot = boot_options.path(&run.screenshot);
     let limit = run.instruction_limit.unwrap_or(2_000_000_000);
@@ -1560,6 +1561,7 @@ fn run_window(mut options: Boot) -> Result<Outcome, String> {
         card_layout: None,
         card_initialization_fault: None,
         data_cache_checked: Vec::new(),
+        data_cache_timing: false,
         camera_settings: if boot::startup_path(&options.resolved)? == StartupPath::Exr2 {
             BTreeMap::new()
         } else {

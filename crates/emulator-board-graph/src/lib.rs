@@ -199,6 +199,7 @@ fn build_processor(
                         sets: cache.sets,
                         ways: cache.ways,
                         checked: Vec::new(),
+                        timing: None,
                     }
                 }),
                 ..Default::default()
@@ -332,6 +333,54 @@ pub fn check_data_cache(graph: &mut factory::Graph, ranges: &[(u64, u64)]) -> Re
         return Err(
             "a data-cache check was requested, but no processor of this board has a \
                     data-cache model"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+/// Charge every processor's data-cache fills and write-backs to its virtual
+/// time, at the cycles its catalog record declares. The caches then follow
+/// every access to RAM, a slow-path callback per load and store, so a run
+/// asks for it. A graph whose processors have no data-cache model, or whose
+/// catalog record declares no timing, is refused. The model needs the
+/// Unicorn backend; Dynarmic cannot run it and the board build says so.
+pub fn time_data_cache(
+    graph: &mut factory::Graph,
+    selection: &ResolvedSelection,
+) -> Result<(), String> {
+    let mut timed = 0;
+    for (index, processor) in graph.processors.iter_mut().enumerate() {
+        let Some(cache) = processor
+            .rprofile
+            .as_mut()
+            .and_then(|rprofile| rprofile.data_cache.as_mut())
+        else {
+            continue;
+        };
+        let timing = selection
+            .soc
+            .processors
+            .get(index)
+            .and_then(|processor| processor.rprofile)
+            .and_then(|profile| profile.data_cache)
+            .and_then(|cache| cache.timing)
+            .ok_or_else(|| {
+                format!(
+                    "processor {index}'s catalog record declares no data-cache timing \
+                     to charge"
+                )
+            })?;
+        cache.timing = Some(fujimod_emulator_cpu_unicorn::rprofile::data_cache::Timing {
+            fill_cycles: timing.fill_cycles,
+            write_back_cycles: timing.write_back_cycles,
+        });
+        timed += 1;
+    }
+    if timed == 0 {
+        return Err(
+            "data-cache timing was requested, but no processor of this board has a \
+             data-cache model"
                 .into(),
         );
     }
@@ -704,13 +753,13 @@ pub fn value(
                 })
             });
             let mut rprofile = rprofile;
-            // The checked ranges are run input, not catalog data: a board
-            // rebuilt from this value must keep following them.
+            // The checked ranges and timing are run input, not catalog data:
+            // a board rebuilt from this value must keep following them.
             if let Some(cache) = processor
                 .rprofile
                 .as_ref()
                 .and_then(|state| state.data_cache.as_ref())
-                .filter(|cache| !cache.checked.is_empty())
+                .filter(|cache| !cache.checked.is_empty() || cache.timing.is_some())
                 && let Some(profile) = rprofile.as_mut()
             {
                 profile["data_cache"] = json!({
@@ -718,6 +767,7 @@ pub fn value(
                     "sets": cache.sets,
                     "ways": cache.ways,
                     "checked": cache.checked,
+                    "timing": cache.timing,
                 });
             }
             let mut value = json!({

@@ -11987,6 +11987,17 @@
           "minimum": 0,
           "type": "integer"
         },
+        "timing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DataCacheTiming"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What line traffic costs the processor. A run that times its data\ncache charges these to virtual time; without them it cannot."
+        },
         "ways": {
           "description": "Associativity.",
           "format": "uint32",
@@ -11998,6 +12009,29 @@
         "line_bytes",
         "sets",
         "ways"
+      ],
+      "type": "object"
+    },
+    "DataCacheTiming": {
+      "additionalProperties": false,
+      "description": "Processor cycles of L1 data-cache line traffic, as camera measurements\nfit them.",
+      "properties": {
+        "fill_cycles": {
+          "description": "Cycles a load or an allocating store waits for a line fill.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "write_back_cycles": {
+          "description": "Cycles a dirty victim's write-back costs.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "fill_cycles",
+        "write_back_cycles"
       ],
       "type": "object"
     },

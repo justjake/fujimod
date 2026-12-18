@@ -2675,7 +2675,13 @@ class CursorLayout(TypedDict, total=False):
 class DataCacheGeometry(TypedDict, total=False):
     line_bytes: Required[int]
     sets: Required[int]
+    timing: NotRequired[DataCacheTiming | None]
     ways: Required[int]
+
+
+class DataCacheTiming(TypedDict, total=False):
+    fill_cycles: Required[int]
+    write_back_cycles: Required[int]
 
 
 type DeadlineUnit = Literal["epoch-seconds"]

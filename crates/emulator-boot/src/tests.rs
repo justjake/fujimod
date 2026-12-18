@@ -634,6 +634,7 @@ fn shipped_preparation_opens_the_same_board_as_selected_files() {
                 card_layout: None,
                 card_initialization_fault: None,
                 data_cache_checked: Vec::new(),
+                data_cache_timing: false,
             },
             Mode::Strict,
         )
@@ -685,6 +686,7 @@ fn restart_payload_reconstructs_the_rom_board_after_wake() {
             card_layout: None,
             card_initialization_fault: None,
             data_cache_checked: Vec::new(),
+            data_cache_timing: false,
         },
         Mode::Strict,
     )

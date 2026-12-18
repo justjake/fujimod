@@ -151,6 +151,9 @@ pub struct Options {
     /// stale or dirty line exposed through the uncached alias is refused.
     /// Empty checks nothing. A checked run needs the Unicorn CPU backend.
     pub data_cache_checked: Vec<(u64, u64)>,
+    /// Charge data-cache fills and write-backs to virtual time, at the
+    /// catalog's cycles. A timed run needs the Unicorn CPU backend.
+    pub data_cache_timing: bool,
 }
 
 /// A declared FAT card geometry for a stock SD card.
@@ -1107,6 +1110,8 @@ pub struct Request {
     /// Physical `[begin, end)` RAM ranges the EXR II data-cache model follows
     /// (see [`Options::data_cache_checked`]).
     pub data_cache_checked: Vec<(u64, u64)>,
+    /// Time the EXR II data caches (see [`Options::data_cache_timing`]).
+    pub data_cache_timing: bool,
     /// Named camera settings the firmware's settings record writes before the
     /// first instruction (XP5 user profile, XP4 journal). EXR II runs take
     /// theirs through the run's power-on settings.
@@ -1155,6 +1160,9 @@ pub fn open_request(
     if !request.data_cache_checked.is_empty() && path != StartupPath::Exr2 {
         return Err("data-cache checks apply only to EXR II runs".into());
     }
+    if request.data_cache_timing && path != StartupPath::Exr2 {
+        return Err("data-cache timing applies only to EXR II runs".into());
+    }
     let mut cards = request.cards;
     let mut card_after_open = None;
     let inputs = match path {
@@ -1192,6 +1200,7 @@ pub fn open_request(
                     card_layout: request.card_layout.clone(),
                     card_initialization_fault: request.card_initialization_fault.clone(),
                     data_cache_checked: request.data_cache_checked.clone(),
+                    data_cache_timing: request.data_cache_timing,
                 },
                 mode: discovery_mode(request.discovery),
             }
@@ -1507,6 +1516,9 @@ fn open_exr2(
         prepared.set_card_initialization_fault(fault)?;
     }
     prepared.set_data_cache_checked(&options.data_cache_checked)?;
+    if options.data_cache_timing {
+        prepared.time_data_cache()?;
+    }
     let update = checked_update(options.update, &prepared.update)?;
     let boot_rom = options
         .boot_rom
@@ -1545,6 +1557,18 @@ impl Prepared {
         }
         graph::check_data_cache(&mut self.execution, ranges)?;
         // The checked ranges are part of the definition a copy is rebuilt from.
+        self.execution_value = graph::value(
+            &self.resolved.reference,
+            &self.execution,
+            self.execution_policy.instructions_per_tick,
+        );
+        Ok(())
+    }
+
+    /// Charge the processors' data-cache traffic to their virtual time.
+    fn time_data_cache(&mut self) -> Result<(), String> {
+        graph::time_data_cache(&mut self.execution, &self.resolved.reference)?;
+        // The timing is part of the definition a copy is rebuilt from.
         self.execution_value = graph::value(
             &self.resolved.reference,
             &self.execution,

@@ -104,7 +104,84 @@ impl Execution {
             }
             Operation::InvalidateAll => cache().invalidate_all(),
         }
+        self.charge_data_cache();
         Ok(())
+    }
+
+    /// Charge owed entries to the instruction count, as far as this run's
+    /// limit allows. The count is settled: at a block boundary or an
+    /// observed instruction.
+    pub(super) fn charge_data_cache_to_count(&self) -> bool {
+        let mut cache = self.data_cache.borrow_mut();
+        let Some(cache) = cache.as_mut().filter(|cache| cache.pending() != 0) else {
+            return false;
+        };
+        let room = if self.policy.get() == ExecutionPolicy::Interactive && !self.thumb.get() {
+            // Coarse runs may overshoot; the board stops time at its deadline.
+            u64::MAX
+        } else {
+            self.cap.get().saturating_sub(self.count.get())
+        };
+        let taken = cache.take_pending(room);
+        self.count.set(self.count.get() + taken);
+        cache.pending() != 0
+    }
+
+    /// Whether a wait for an event or interrupt at `word` must not execute
+    /// yet: its processor still owes stall entries that this run's limit
+    /// cannot take. The stall comes before the wait, so the next run charges
+    /// it and then executes the wait.
+    pub(super) fn data_cache_delays_wait(&self, word: u32, size: u32) -> bool {
+        if self
+            .data_cache
+            .borrow()
+            .as_ref()
+            .is_none_or(|cache| cache.pending() == 0)
+        {
+            return false;
+        }
+        let wait = if self.thumb.get() && size == 2 {
+            matches!(word & 0xffff, 0xbf20 | 0xbf30)
+        } else if self.thumb.get() {
+            matches!(word.rotate_left(16), 0xf3af8002 | 0xf3af8003)
+        } else {
+            word >> 28 != 15 && matches!(word & 0x0fff_ffff, 0x0320_f002 | 0x0320_f003)
+        };
+        wait && self.charge_data_cache_to_count()
+    }
+
+    /// Charge owed fill and write-back entries to this run, as far as its
+    /// instruction limit allows; the rest waits for a later access, block or
+    /// run.
+    /// ARM blocks are debited from the accounting budget, which already
+    /// holds the current block's instructions; Thumb counts each instruction.
+    fn charge_data_cache(&self) {
+        let mut cache = self.data_cache.borrow_mut();
+        let Some(cache) = cache.as_mut().filter(|cache| cache.pending() != 0) else {
+            return;
+        };
+        if self.accounting_mode() == 0 {
+            let taken = cache.take_pending(self.cap.get().saturating_sub(self.count.get()));
+            self.count.set(self.count.get() + taken);
+        } else {
+            let mut accounting = self.accounting();
+            let taken = accounting.charge(cache.pending());
+            cache.take_pending(taken);
+        }
+    }
+
+    pub(super) fn data_cache_profile(&self) -> Option<fujimod_emulator_cpu::DataCacheProfile> {
+        self.data_cache
+            .borrow()
+            .as_ref()
+            .filter(|cache| cache.timed())
+            .map(|cache| cache.profile())
+    }
+
+    pub(super) fn reset_data_cache_profile(&self) {
+        if let Some(cache) = self.data_cache.borrow_mut().as_mut() {
+            cache.reset_profile();
+        }
     }
 
     /// The physical address and cache policy of a processor address, or
@@ -167,7 +244,7 @@ impl Execution {
         let Some((physical, policy)) = self.cache_policy(address)? else {
             return Ok(());
         };
-        if !self.data_cache.borrow().as_ref().unwrap().checks(physical) {
+        if !self.data_cache.borrow().as_ref().unwrap().follows(physical) {
             return Ok(());
         }
         let write = access == Access::Write;
@@ -178,6 +255,7 @@ impl Execution {
             bytes,
             || self.scalar(arm::PC),
         )?;
+        self.charge_data_cache();
         let Some(hazard) = hazard else {
             return Ok(());
         };

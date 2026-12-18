@@ -1334,6 +1334,19 @@ impl Board {
     ) -> Vec<Result<std::collections::BTreeMap<&'static str, u64>, String>> {
         self.cpus.iter().map(|cpu| cpu.exit_counters()).collect()
     }
+    /// Each processor's data-cache profile, `None` where its data cache is
+    /// not timed.
+    pub fn data_cache_profiles(
+        &self,
+    ) -> Result<Vec<Option<fujimod_emulator_cpu::DataCacheProfile>>, String> {
+        self.cpus.iter().map(|cpu| cpu.data_cache_profile()).collect()
+    }
+    /// Start every processor's data-cache profile again.
+    pub fn reset_data_cache_profiles(&self) -> Result<(), String> {
+        self.cpus
+            .iter()
+            .try_for_each(|cpu| cpu.reset_data_cache_profile())
+    }
     /// Whether the processors constructed for this epoch have executed.
     pub fn epoch_is_unexecuted(&self) -> bool {
         let state = self.state.borrow();
