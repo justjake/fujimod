@@ -49,6 +49,7 @@ struct CameraPicker: View {
       #endif
     } label: {
       HStack(spacing: 5) {
+        Image(systemName: "camera").accessibilityHidden(true)
         Text(verbatim: String(name.trimmingPrefix("FUJIFILM-")))
           .fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
           .frame(maxWidth: 120).fixedSize(horizontal: true, vertical: false)
