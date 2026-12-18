@@ -40,7 +40,7 @@
         ]
       },
       "gpio_input": {
-        "basis": "Declared catalog input, not measured. Port 0 bits 0 and 1 (shutter S1/S2) and bit 13 (Q), and port 8 bits 5 (DRIVE/delete) and 6 (playback), rest high: their scanner rows read them active low, so a low resting level would read as held keys. The X-T30 declares the same port 8 bits high. Port 0 bit 11 is the lens-detect pad the X-S10 lens driver (0x01216000..0x0121f000, X-T4 lens pins) reads active low: it rests high, no lens mounted, because the board models no lens and a mounted lens that never answers posts ERR_LENS_TERMINAL_ERROR (0x9039). Port 10 bit 2 is shutter sensor 0x23 (see shutter), high at power-on, which the first shutter check expects.",
+        "basis": "Declared catalog input, not measured. Port 0 bits 0 and 1 (shutter S1/S2) and bit 13 (Q), and port 8 bits 5 (DRIVE/delete) and 6 (playback), rest high: their scanner rows read them active low, so a low resting level would read as held keys. The X-T30 declares the same port 8 bits high. Port 0 bit 11 is the lens-detect pad the X-S10 lens driver (0x01216000..0x0121f000, X-T4 lens pins) reads active low: it rests high, no lens mounted, because the board models no lens and a mounted lens that never answers posts ERR_LENS_TERMINAL_ERROR (0x9039). Port 10 bit 2 is shutter sensor 0x23 (see shutter), high at power-on, which the first shutter check expects. Port 6 bit 4 is the MIC/REMOTE jack detect: control row physical key 29 (KEY_CODE_EXT_MICROPHONE) reads jack detector 0x1b (0x017b5f54: GPIO 0x00060004, a device plugged in when it reads 0), and the stock MIC/REMOTE RELEASE setting (byte +0xb of the settings block at [0x02b3127c], 0 = REMOTE at boot) decides whether that device is a microphone or a remote release (KEY_CODE_REMOTE_S1/S2 rows 0x0122f060 and 0x0122efe0). It rests high, nothing plugged in, as the X-T4 2.12 camera reads it. Low, the camera sees a remote release cable: entering the movie position shows CHECK MIC/REMOTE RELEASE SETTING, later mode dial positions are not processed while it is open, and a stock-lens run starts a still RAW conversion while closing the menu.",
         "levels": [
           10243,
           0,
@@ -48,7 +48,7 @@
           0,
           0,
           0,
-          0,
+          16,
           0,
           96,
           0,
