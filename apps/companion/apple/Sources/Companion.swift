@@ -16,7 +16,7 @@ import SwiftUI
 }
 
 struct Root: View {
-  @StateObject private var shortcuts = SettingsShortcuts()
+  @State private var shortcuts = SettingsShortcuts()
   @StateObject private var network = CameraNetwork()
   @Environment(\.scenePhase) private var scenePhase
   @EnvironmentObject var session: Session
@@ -28,7 +28,7 @@ struct Root: View {
         }.tag(destination.tab)
       }
     }.reviewAccessory(session)
-      .environmentObject(shortcuts)
+      .environment(shortcuts)
       .cameraRegistration(session)
       .modifier(ImportConfirmation())
       .onChange(of: scenePhase, initial: true) {
