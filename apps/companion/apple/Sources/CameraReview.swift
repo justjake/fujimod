@@ -276,47 +276,67 @@ struct CameraReview: View {
       rating.map { "\($0.comparison.rawValue) \($0.stars) stars" } ?? "Any Rating")
   }
 
-  private var dock: some View {
-    HStack(spacing: 8) {
-      if let completed = view.scanning {
-        VStack(alignment: .leading, spacing: 6) {
-          Text("Checking \(completed) of \(view.galleryCount)").font(.subheadline.monospacedDigit())
-          ProgressView(value: Double(completed), total: Double(max(1, view.galleryCount)))
-        }.padding().background(.regularMaterial, in: .capsule)
-      } else {
-        Button("Select All") {
+  @ViewBuilder private var dock: some View {
+    if let completed = view.scanning {
+      VStack(alignment: .leading, spacing: 6) {
+        Text("Checking \(completed) of \(view.galleryCount)").font(.subheadline.monospacedDigit())
+        ProgressView(value: Double(completed), total: Double(max(1, view.galleryCount)))
+      }.padding().frame(maxWidth: 560).background(.regularMaterial, in: .capsule)
+    } else {
+      ReviewActionBar(
+        importTitle: view.importCount > 0 ? "Import \(view.importCount)" : "Import",
+        canImport: view.importCount > 0, canSelectAll: !view.galleryLoading,
+        selectionValue: selecting ? "\(view.selected) selected" : "",
+        download: {
+          selecting = false
+          send(.download)
+        },
+        selectAll: {
           selecting = true
           send(
             .selectAll(
               saved: filter == .all ? nil : filter == .saved, minimum: ratings.lowerBound,
               maximum: ratings.upperBound))
         }
-        .accessibilityValue(selecting ? "\(view.selected) selected" : "")
-        .disabled(view.galleryLoading)
-        .frame(maxWidth: .infinity, alignment: .leading)
-
-        Button(view.importCount > 0 ? "Import \(view.importCount)" : "Import") {
-          selecting = false
-          send(.download)
-        }
-        .disabled(view.importCount == 0)
-
+      ) {
         Button("Delete from camera", systemImage: "trash") {
           showingDeleteUnavailable = true
         }
-        .labelStyle(.iconOnly)
-        .buttonBorderShape(.circle)
         .accessibilityHint("Camera deletion unavailable")
         .disabled(view.selected == 0)
-        .frame(maxWidth: .infinity, alignment: .trailing)
       }
+    }
+  }
+}
+
+struct ReviewActionBar<Trash: View>: View {
+  let importTitle: String
+  let canImport: Bool
+  let canSelectAll: Bool
+  var selectionValue = ""
+  let download: () -> Void
+  let selectAll: () -> Void
+  @ViewBuilder var trash: Trash
+
+  var body: some View {
+    HStack(spacing: 8) {
+      Button(importTitle, systemImage: "square.and.arrow.down", action: download)
+        .labelStyle(.iconOnly).buttonBorderShape(.circle)
+        .disabled(!canImport)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      Button("Select All", action: selectAll)
+        .accessibilityValue(selectionValue)
+        .disabled(!canSelectAll)
+      trash
+        .labelStyle(.iconOnly).buttonBorderShape(.circle)
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
     .lineLimit(1).minimumScaleFactor(0.75).frame(maxWidth: 560).reviewActions()
   }
 }
 
 extension View {
-  @ViewBuilder fileprivate func reviewActions() -> some View {
+  @ViewBuilder func reviewActions() -> some View {
     if #available(iOS 26, macOS 26, *) {
       buttonStyle(.glass).controlSize(.large)
     } else {
