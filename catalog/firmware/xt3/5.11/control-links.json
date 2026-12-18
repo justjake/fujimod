@@ -1,0 +1,1414 @@
+{
+  "$schema": "https://fujimod.com/schemas/control-links.schema.json",
+  "schema": 1,
+  "id": "xt3-511-control-links",
+  "firmware_id": "xt3-511",
+  "inputs": [
+    {
+      "id": "row-4",
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "xt3-shutter-s1",
+        "expected_level": false,
+        "scanner": {
+          "kind": "combined",
+          "source": 0,
+          "lower": 1,
+          "upper": 1
+        }
+      },
+      "basis": "The shutter stage is the active-low GPIO contact of xt3-shutter-s1, tested by the scanner row source 0 with bounds 1 and 1."
+    },
+    {
+      "id": "row-5",
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "xt3-shutter-s2",
+        "expected_level": false,
+        "scanner": {
+          "kind": "combined",
+          "source": 1,
+          "lower": 1,
+          "upper": 2
+        }
+      },
+      "basis": "The shutter stage is the active-low GPIO contact of xt3-shutter-s2, tested by the scanner row source 1 with bounds 1 and 2."
+    },
+    {
+      "id": "row-14",
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "xt3-playback-button",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "The K_PLAY scanner row is the active-low GPIO contact of xt3-playback-button, as the body declares it."
+    },
+    {
+      "id": "row-15",
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "xt3-delete-button",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "The DELETE scanner row is the active-low GPIO contact of xt3-delete-button, as the body declares it."
+    },
+    {
+      "id": "row-16",
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "xt3-rear-dial-press",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "The CMD_PUSH scanner row is the active-low GPIO contact of xt3-rear-dial-press, as the body declares it."
+    },
+    {
+      "id": "row-22",
+      "target": {
+        "kind": "control",
+        "control_id": "focus_stick"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-3",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 2893,
+            "upper": 2893
+          }
+        ],
+        "callback": 17586480,
+        "expected_result": 1
+      },
+      "basis": "The focus stick press callback reads the measured focus stick rung on ADC channel 3. The body measured 2893..2893 while the control was held (research/xt3-511/controls.md, \"Buttons\")."
+    },
+    {
+      "id": "row-25",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14246,
+            "upper": 14244
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 1 compares the configuration u16 bounds at offsets 14246 and 14244, matching the body ADC connection xt3-key-ladder-1."
+    },
+    {
+      "id": "row-26",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14250,
+            "upper": 14248
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 1 compares the configuration u16 bounds at offsets 14250 and 14248, matching the body ADC connection xt3-key-ladder-1."
+    },
+    {
+      "id": "row-27",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14254,
+            "upper": 14252
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 1 compares the configuration u16 bounds at offsets 14254 and 14252, matching the body ADC connection xt3-key-ladder-1."
+    },
+    {
+      "id": "row-28",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14258,
+            "upper": 14256
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 1 compares the configuration u16 bounds at offsets 14258 and 14256, matching the body ADC connection xt3-key-ladder-1."
+    },
+    {
+      "id": "row-29",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14262,
+            "upper": 14260
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 1 compares the configuration u16 bounds at offsets 14262 and 14260, matching the body ADC connection xt3-key-ladder-1."
+    },
+    {
+      "id": "row-30",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14266,
+            "upper": 14264
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 1 compares the configuration u16 bounds at offsets 14266 and 14264, matching the body ADC connection xt3-key-ladder-1."
+    },
+    {
+      "id": "row-31",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14270,
+            "upper": 14268
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 1 compares the configuration u16 bounds at offsets 14270 and 14268, matching the body ADC connection xt3-key-ladder-1."
+    },
+    {
+      "id": "row-32",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-1",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14274,
+            "upper": 14272
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 1 compares the configuration u16 bounds at offsets 14274 and 14272, matching the body ADC connection xt3-key-ladder-1."
+    },
+    {
+      "id": "row-33",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-2",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14278,
+            "upper": 14276
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 2 compares the configuration u16 bounds at offsets 14278 and 14276, matching the body ADC connection xt3-key-ladder-2."
+    },
+    {
+      "id": "row-34",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-2",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14282,
+            "upper": 14280
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 2 compares the configuration u16 bounds at offsets 14282 and 14280, matching the body ADC connection xt3-key-ladder-2."
+    },
+    {
+      "id": "row-35",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-2",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14286,
+            "upper": 14284
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 2 compares the configuration u16 bounds at offsets 14286 and 14284, matching the body ADC connection xt3-key-ladder-2."
+    },
+    {
+      "id": "row-36",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-2",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14290,
+            "upper": 14288
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 2 compares the configuration u16 bounds at offsets 14290 and 14288, matching the body ADC connection xt3-key-ladder-2."
+    },
+    {
+      "id": "row-38",
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "xt3-fn1-button",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "The FUNCTION scanner row is the active-low GPIO contact of xt3-fn1-button, as the body declares it."
+    },
+    {
+      "id": "row-39",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-11",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 3376,
+            "upper": 3376
+          }
+        ],
+        "callback": 17584708,
+        "expected_result": 1
+      },
+      "basis": "The AF-L callback reads the measured AF-L rung on ADC channel 11. The body measured 3376..3376 while the control was held (research/xt3-511/controls.md, \"Buttons\")."
+    },
+    {
+      "id": "row-40",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-11",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 2811,
+            "upper": 2811
+          }
+        ],
+        "callback": 17584792,
+        "expected_result": 1
+      },
+      "basis": "The AE-L callback reads the measured AE-L rung on ADC channel 11. The body measured 2811..2811 while the control was held (research/xt3-511/controls.md, \"Buttons\")."
+    },
+    {
+      "id": "row-41",
+      "target": {
+        "kind": "control",
+        "control_id": "view_mode_button"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-11",
+        "intervals": [
+          {
+            "kind": "literal",
+            "lower": 2232,
+            "upper": 2232
+          }
+        ],
+        "callback": 17584872,
+        "expected_result": 1
+      },
+      "basis": "The VIEW MODE callback reads the measured VIEW MODE rung on ADC channel 11. The body measured 2232..2232 while the control was held (research/xt3-511/controls.md, \"Buttons\")."
+    },
+    {
+      "id": "row-42",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 13986,
+            "upper": 13984
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 6 compares the configuration u16 bounds at offsets 13986 and 13984, matching the body ADC connection xt3-key-ladder-6."
+    },
+    {
+      "id": "row-43",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 13990,
+            "upper": 13988
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 6 compares the configuration u16 bounds at offsets 13990 and 13988, matching the body ADC connection xt3-key-ladder-6."
+    },
+    {
+      "id": "row-44",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 13994,
+            "upper": 13992
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 6 compares the configuration u16 bounds at offsets 13994 and 13992, matching the body ADC connection xt3-key-ladder-6."
+    },
+    {
+      "id": "row-45",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 13998,
+            "upper": 13996
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 6 compares the configuration u16 bounds at offsets 13998 and 13996, matching the body ADC connection xt3-key-ladder-6."
+    },
+    {
+      "id": "row-46",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14002,
+            "upper": 14000
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 6 compares the configuration u16 bounds at offsets 14002 and 14000, matching the body ADC connection xt3-key-ladder-6."
+    },
+    {
+      "id": "row-47",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14006,
+            "upper": 14004
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 6 compares the configuration u16 bounds at offsets 14006 and 14004, matching the body ADC connection xt3-key-ladder-6."
+    },
+    {
+      "id": "row-48",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14010,
+            "upper": 14008
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 6 compares the configuration u16 bounds at offsets 14010 and 14008, matching the body ADC connection xt3-key-ladder-6."
+    },
+    {
+      "id": "row-49",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14014,
+            "upper": 14012
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 6 compares the configuration u16 bounds at offsets 14014 and 14012, matching the body ADC connection xt3-key-ladder-6."
+    },
+    {
+      "id": "row-50",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14018,
+            "upper": 14016
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 6 compares the configuration u16 bounds at offsets 14018 and 14016, matching the body ADC connection xt3-key-ladder-6."
+    },
+    {
+      "id": "row-51",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14022,
+            "upper": 14020
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 6 compares the configuration u16 bounds at offsets 14022 and 14020, matching the body ADC connection xt3-key-ladder-6."
+    },
+    {
+      "id": "row-52",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14026,
+            "upper": 14024
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 6 compares the configuration u16 bounds at offsets 14026 and 14024, matching the body ADC connection xt3-key-ladder-6."
+    },
+    {
+      "id": "row-53",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14030,
+            "upper": 14028
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 6 compares the configuration u16 bounds at offsets 14030 and 14028, matching the body ADC connection xt3-key-ladder-6."
+    },
+    {
+      "id": "row-54",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14034,
+            "upper": 14032
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 6 compares the configuration u16 bounds at offsets 14034 and 14032, matching the body ADC connection xt3-key-ladder-6."
+    },
+    {
+      "id": "row-55",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14038,
+            "upper": 14036
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 6 compares the configuration u16 bounds at offsets 14038 and 14036, matching the body ADC connection xt3-key-ladder-6."
+    },
+    {
+      "id": "row-56",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14042,
+            "upper": 14040
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 6 compares the configuration u16 bounds at offsets 14042 and 14040, matching the body ADC connection xt3-key-ladder-6."
+    },
+    {
+      "id": "row-57",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14046,
+            "upper": 14044
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 6 compares the configuration u16 bounds at offsets 14046 and 14044, matching the body ADC connection xt3-key-ladder-6."
+    },
+    {
+      "id": "row-58",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-6",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14050,
+            "upper": 14048
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 6 compares the configuration u16 bounds at offsets 14050 and 14048, matching the body ADC connection xt3-key-ladder-6."
+    },
+    {
+      "id": "row-59",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14154,
+            "upper": 14152
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 5 compares the configuration u16 bounds at offsets 14154 and 14152, matching the body ADC connection xt3-key-ladder-5."
+    },
+    {
+      "id": "row-60",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14158,
+            "upper": 14156
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 5 compares the configuration u16 bounds at offsets 14158 and 14156, matching the body ADC connection xt3-key-ladder-5."
+    },
+    {
+      "id": "row-61",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14162,
+            "upper": 14160
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 5 compares the configuration u16 bounds at offsets 14162 and 14160, matching the body ADC connection xt3-key-ladder-5."
+    },
+    {
+      "id": "row-62",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14166,
+            "upper": 14164
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 5 compares the configuration u16 bounds at offsets 14166 and 14164, matching the body ADC connection xt3-key-ladder-5."
+    },
+    {
+      "id": "row-63",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14170,
+            "upper": 14168
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 5 compares the configuration u16 bounds at offsets 14170 and 14168, matching the body ADC connection xt3-key-ladder-5."
+    },
+    {
+      "id": "row-64",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14174,
+            "upper": 14172
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 5 compares the configuration u16 bounds at offsets 14174 and 14172, matching the body ADC connection xt3-key-ladder-5."
+    },
+    {
+      "id": "row-65",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14178,
+            "upper": 14176
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 5 compares the configuration u16 bounds at offsets 14178 and 14176, matching the body ADC connection xt3-key-ladder-5."
+    },
+    {
+      "id": "row-66",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14182,
+            "upper": 14180
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 5 compares the configuration u16 bounds at offsets 14182 and 14180, matching the body ADC connection xt3-key-ladder-5."
+    },
+    {
+      "id": "row-67",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14186,
+            "upper": 14184
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 5 compares the configuration u16 bounds at offsets 14186 and 14184, matching the body ADC connection xt3-key-ladder-5."
+    },
+    {
+      "id": "row-68",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14190,
+            "upper": 14188
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 5 compares the configuration u16 bounds at offsets 14190 and 14188, matching the body ADC connection xt3-key-ladder-5."
+    },
+    {
+      "id": "row-69",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14194,
+            "upper": 14192
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 5 compares the configuration u16 bounds at offsets 14194 and 14192, matching the body ADC connection xt3-key-ladder-5."
+    },
+    {
+      "id": "row-70",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14198,
+            "upper": 14196
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 5 compares the configuration u16 bounds at offsets 14198 and 14196, matching the body ADC connection xt3-key-ladder-5."
+    },
+    {
+      "id": "row-71",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14202,
+            "upper": 14200
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 5 compares the configuration u16 bounds at offsets 14202 and 14200, matching the body ADC connection xt3-key-ladder-5."
+    },
+    {
+      "id": "row-72",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14206,
+            "upper": 14204
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 5 compares the configuration u16 bounds at offsets 14206 and 14204, matching the body ADC connection xt3-key-ladder-5."
+    },
+    {
+      "id": "row-73",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14210,
+            "upper": 14208
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 5 compares the configuration u16 bounds at offsets 14210 and 14208, matching the body ADC connection xt3-key-ladder-5."
+    },
+    {
+      "id": "row-74",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14214,
+            "upper": 14212
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 5 compares the configuration u16 bounds at offsets 14214 and 14212, matching the body ADC connection xt3-key-ladder-5."
+    },
+    {
+      "id": "row-75",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14218,
+            "upper": 14216
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 5 compares the configuration u16 bounds at offsets 14218 and 14216, matching the body ADC connection xt3-key-ladder-5."
+    },
+    {
+      "id": "row-76",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14222,
+            "upper": 14220
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 5 compares the configuration u16 bounds at offsets 14222 and 14220, matching the body ADC connection xt3-key-ladder-5."
+    },
+    {
+      "id": "row-77",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14226,
+            "upper": 14224
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 5 compares the configuration u16 bounds at offsets 14226 and 14224, matching the body ADC connection xt3-key-ladder-5."
+    },
+    {
+      "id": "row-78",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14230,
+            "upper": 14228
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 5 compares the configuration u16 bounds at offsets 14230 and 14228, matching the body ADC connection xt3-key-ladder-5."
+    },
+    {
+      "id": "row-79",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14234,
+            "upper": 14232
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 5 compares the configuration u16 bounds at offsets 14234 and 14232, matching the body ADC connection xt3-key-ladder-5."
+    },
+    {
+      "id": "row-80",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14238,
+            "upper": 14236
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 5 compares the configuration u16 bounds at offsets 14238 and 14236, matching the body ADC connection xt3-key-ladder-5."
+    },
+    {
+      "id": "row-81",
+      "target": {
+        "kind": "control",
+        "control_id": "sensitivity_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-5",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14242,
+            "upper": 14240
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 5 compares the configuration u16 bounds at offsets 14242 and 14240, matching the body ADC connection xt3-key-ladder-5."
+    },
+    {
+      "id": "row-82",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14074,
+            "upper": 14072
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 7 compares the configuration u16 bounds at offsets 14074 and 14072, matching the body ADC connection xt3-key-ladder-7."
+    },
+    {
+      "id": "row-83",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14078,
+            "upper": 14076
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 7 compares the configuration u16 bounds at offsets 14078 and 14076, matching the body ADC connection xt3-key-ladder-7."
+    },
+    {
+      "id": "row-84",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14082,
+            "upper": 14080
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 7 compares the configuration u16 bounds at offsets 14082 and 14080, matching the body ADC connection xt3-key-ladder-7."
+    },
+    {
+      "id": "row-85",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14086,
+            "upper": 14084
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 7 compares the configuration u16 bounds at offsets 14086 and 14084, matching the body ADC connection xt3-key-ladder-7."
+    },
+    {
+      "id": "row-86",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14090,
+            "upper": 14088
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 7 compares the configuration u16 bounds at offsets 14090 and 14088, matching the body ADC connection xt3-key-ladder-7."
+    },
+    {
+      "id": "row-87",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14094,
+            "upper": 14092
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 7 compares the configuration u16 bounds at offsets 14094 and 14092, matching the body ADC connection xt3-key-ladder-7."
+    },
+    {
+      "id": "row-88",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14098,
+            "upper": 14096
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 7 compares the configuration u16 bounds at offsets 14098 and 14096, matching the body ADC connection xt3-key-ladder-7."
+    },
+    {
+      "id": "row-89",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14102,
+            "upper": 14100
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 7 compares the configuration u16 bounds at offsets 14102 and 14100, matching the body ADC connection xt3-key-ladder-7."
+    },
+    {
+      "id": "row-90",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14106,
+            "upper": 14104
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 7 compares the configuration u16 bounds at offsets 14106 and 14104, matching the body ADC connection xt3-key-ladder-7."
+    },
+    {
+      "id": "row-91",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14110,
+            "upper": 14108
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 7 compares the configuration u16 bounds at offsets 14110 and 14108, matching the body ADC connection xt3-key-ladder-7."
+    },
+    {
+      "id": "row-92",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14114,
+            "upper": 14112
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 7 compares the configuration u16 bounds at offsets 14114 and 14112, matching the body ADC connection xt3-key-ladder-7."
+    },
+    {
+      "id": "row-93",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14118,
+            "upper": 14116
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 7 compares the configuration u16 bounds at offsets 14118 and 14116, matching the body ADC connection xt3-key-ladder-7."
+    },
+    {
+      "id": "row-94",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14122,
+            "upper": 14120
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 7 compares the configuration u16 bounds at offsets 14122 and 14120, matching the body ADC connection xt3-key-ladder-7."
+    },
+    {
+      "id": "row-95",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14126,
+            "upper": 14124
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 7 compares the configuration u16 bounds at offsets 14126 and 14124, matching the body ADC connection xt3-key-ladder-7."
+    },
+    {
+      "id": "row-96",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14130,
+            "upper": 14128
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 7 compares the configuration u16 bounds at offsets 14130 and 14128, matching the body ADC connection xt3-key-ladder-7."
+    },
+    {
+      "id": "row-97",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14134,
+            "upper": 14132
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 7 compares the configuration u16 bounds at offsets 14134 and 14132, matching the body ADC connection xt3-key-ladder-7."
+    },
+    {
+      "id": "row-98",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14138,
+            "upper": 14136
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 7 compares the configuration u16 bounds at offsets 14138 and 14136, matching the body ADC connection xt3-key-ladder-7."
+    },
+    {
+      "id": "row-99",
+      "target": {
+        "kind": "control",
+        "control_id": "exposure_compensation_dial"
+      },
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14142,
+            "upper": 14140
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 7 compares the configuration u16 bounds at offsets 14142 and 14140, matching the body ADC connection xt3-key-ladder-7."
+    },
+    {
+      "id": "row-100",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14146,
+            "upper": 14144
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 7 compares the configuration u16 bounds at offsets 14146 and 14144, matching the body ADC connection xt3-key-ladder-7."
+    },
+    {
+      "id": "row-101",
+      "electrical": {
+        "kind": "adc",
+        "connection_id": "xt3-key-ladder-7",
+        "intervals": [
+          {
+            "kind": "configuration_u16",
+            "lower": 14150,
+            "upper": 14148
+          }
+        ]
+      },
+      "basis": "A kind_1 scanner row on ADC channel 7 compares the configuration u16 bounds at offsets 14150 and 14148, matching the body ADC connection xt3-key-ladder-7."
+    },
+    {
+      "id": "row-102",
+      "target": {
+        "kind": "control",
+        "control_id": "front_command_dial"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "xt3-front-dial-press",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "The CMD2_PUSH scanner row is the active-low GPIO contact of xt3-front-dial-press, as the body declares it."
+    },
+    {
+      "id": "row-103",
+      "target": {
+        "kind": "control",
+        "control_id": "fn2_button"
+      },
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "xt3-fn2-button",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      },
+      "basis": "The FUNCTION2 scanner row is the active-low GPIO contact of xt3-fn2-button, as the body declares it."
+    }
+  ]
+}
