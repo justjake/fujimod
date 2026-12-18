@@ -91,6 +91,17 @@
 //!   reset output before then starts it as before; a rise of the reset output
 //!   while powered still stops it. Both starts speak the same frames and
 //!   sessions.
+//! - Command log (observation only; replies never depend on it). Every
+//!   command frame with a nonzero id counts under its id: frames, the data
+//!   and tick of the latest one, and frames per data value (the first
+//!   `LOGGED_VALUES` distinct values; later ones count as `other`). Each id
+//!   also keeps its latest `LOGGED_CHANGES` data changes (the first command
+//!   with the id and every one whose data differs from the previous one with
+//!   that id), oldest first, with their ticks: periodic status traffic with
+//!   other ids does not push them out. The log spans link restarts: it is
+//!   what the camera sent since the board started, so a walkthrough can read
+//!   which commands followed a stock setting (device state `input.commands`
+//!   of the SPI controller).
 //! - Busy. After the write session opens and after each write packet that is
 //!   not answered 0xff00, the ready pad goes low at the last word and high
 //!   `busy_ticks` later: the camera waits for the pad, read high, through
@@ -108,6 +119,10 @@ const KIND: &str = "xp4-stabilizer-link";
 /// deadline far from overflow.
 const MAX_BOOT_TICKS: u64 = 1 << 38;
 const RESYNC: u32 = 0xa55a_3cc3;
+/// Distinct data values counted per command id.
+const LOGGED_VALUES: usize = 32;
+/// Data changes kept per command id, latest last.
+const LOGGED_CHANGES: usize = 16;
 const RESYNC_REPLY: u32 = 0xc33c_a55a;
 
 /// One GPIO pad.
@@ -265,6 +280,32 @@ enum Session {
     },
 }
 
+/// The commands with one id the camera sent (module documentation).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CommandLog {
+    /// Frames with this id.
+    count: u64,
+    /// Data and tick of the latest one.
+    data: u16,
+    tick: u64,
+    /// Frames by data value, for the first `LOGGED_VALUES` distinct values.
+    values: BTreeMap<u16, u64>,
+    /// Frames whose data value is not among `values`.
+    #[serde(default)]
+    other: u64,
+    /// The latest data changes, oldest first.
+    #[serde(default)]
+    changes: Vec<Change>,
+}
+/// A command whose data differs from the previous one with its id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Change {
+    data: u16,
+    tick: u64,
+}
+
 /// Block transfer state (module documentation).
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -327,6 +368,9 @@ struct State {
     /// Block transfers; empty unless the loader is declared.
     #[serde(default)]
     loader: LoaderState,
+    /// Commands received since the board started, by id.
+    #[serde(default)]
+    commands: BTreeMap<u16, CommandLog>,
 }
 impl State {
     fn start_link(&mut self) {
@@ -369,7 +413,31 @@ impl State {
     }
     /// The four bytes of the frame in progress have shifted. Returns the
     /// ticks the controller is busy for when the frame opened a write session.
-    fn complete(&mut self) -> Result<Option<u64>, String> {
+    /// Logs one command frame (module documentation).
+    fn log_command(&mut self, id: u16, data: u16, tick: u64) {
+        if id == 0 {
+            return;
+        }
+        let log = self.commands.entry(id).or_default();
+        let changed = log.count == 0 || log.data != data;
+        log.count += 1;
+        log.data = data;
+        log.tick = tick;
+        if let Some(count) = log.values.get_mut(&data) {
+            *count += 1;
+        } else if log.values.len() < LOGGED_VALUES {
+            log.values.insert(data, 1);
+        } else {
+            log.other += 1;
+        }
+        if changed {
+            if log.changes.len() == LOGGED_CHANGES {
+                log.changes.remove(0);
+            }
+            log.changes.push(Change { data, tick });
+        }
+    }
+    fn complete(&mut self, tick: u64) -> Result<Option<u64>, String> {
         let word = u32::from_be_bytes(self.frame);
         let contradicts = || {
             format!(
@@ -400,6 +468,7 @@ impl State {
                 self.delivered = true;
             }
             self.last_id = (word >> 6 & 0x1ff) as u16;
+            self.log_command(self.last_id, (word >> 16) as u16, tick);
             return self.loader_command(self.last_id, (word >> 16) as u16);
         }
         if let Some((id, _)) = &self.loader.armed {
@@ -661,6 +730,7 @@ impl StabilizerLink {
             dseq: 0,
             delivered: false,
             loader: LoaderState::default(),
+            commands: BTreeMap::new(),
         }));
         let watcher: SharedWatcher = state.clone();
         bank.watch(0, watcher);
@@ -695,6 +765,15 @@ impl StabilizerLink {
                     || !state.loader.blocks.is_empty()))
             || state.loader.packet.len() > state.loader.reply.len()
             || state.loader.session.is_none() && !state.loader.packet.is_empty()
+            || state.commands.keys().any(|id| *id == 0 || *id >= 512)
+            || state.commands.values().any(|log| {
+                log.count == 0
+                    || log.values.len() > LOGGED_VALUES
+                    || log.values.values().sum::<u64>() + log.other != log.count
+                    || log.changes.is_empty()
+                    || log.changes.len() > LOGGED_CHANGES
+                    || log.changes.last().map(|c| c.data) != Some(log.data)
+            })
         {
             return Err("Invalid stabilizer link checkpoint or wiring".into());
         }
@@ -759,7 +838,7 @@ impl Input for StabilizerLink {
         let mut report = false;
         let mut busy = None;
         if phase == 3 {
-            busy = state.complete()?;
+            busy = state.complete(tick)?;
             report = !state.reported;
             state.reported = true;
         }
@@ -1006,6 +1085,67 @@ mod tests {
             r.frame(3010, [0; 4]).unwrap(),
             seal(0x29 << 6).to_be_bytes()
         );
+    }
+    #[test]
+    fn the_command_log_counts_ids_data_and_changes() {
+        let command =
+            |id: u16, data: u16| seal(u32::from(data) << 16 | u32::from(id) << 6).to_be_bytes();
+        let mut r = rig();
+        r.open();
+        // A mode command twice with data 1, a poll and a dummy between, then
+        // data 2, and the periodic status 0x29 with data 0.
+        for (tick, frame) in [
+            (2000, command(0x51, 1)),
+            (2010, seal(0x0810_8000 | 0x51 << 6).to_be_bytes()),
+            (2020, [0; 4]),
+            (2030, command(0x51, 1)),
+            (2040, command(0x29, 0)),
+            (2050, command(0x51, 2)),
+        ] {
+            r.frame(tick, frame).unwrap();
+        }
+        let saved = r.link.save();
+        assert_eq!(
+            saved["commands"],
+            serde_json::json!({
+                "41": {"count": 1, "data": 0, "tick": 2044, "values": {"0": 1}, "other": 0,
+                       "changes": [{"data": 0, "tick": 2044}]},
+                "81": {"count": 3, "data": 2, "tick": 2054, "values": {"1": 2, "2": 1}, "other": 0,
+                       "changes": [{"data": 1, "tick": 2004}, {"data": 2, "tick": 2054}]},
+            }),
+            "polls and the dummy command are not logged"
+        );
+        // The log survives a power cycle and a checkpoint.
+        r.output(3000, 1, 14, false);
+        let checkpoint = r.link.checkpoint().unwrap();
+        let mut other = rig();
+        other.link.restore_checkpoint(&checkpoint).unwrap();
+        assert_eq!(other.link.save()["commands"], saved["commands"]);
+        // Values past the first LOGGED_VALUES count as other; changes keep the latest.
+        r.output(3010, 1, 14, true);
+        r.output(3020, 12, 6, true);
+        r.output(3030, 12, 6, false);
+        r.settle(3030 + BOOT);
+        for value in 0..(LOGGED_VALUES as u16 + 40) {
+            r.frame(5000 + u64::from(value) * 10, command(0x52, value))
+                .unwrap();
+        }
+        let saved = r.link.save();
+        let log = &saved["commands"]["82"];
+        assert_eq!(log["other"], 40);
+        assert_eq!(log["changes"].as_array().unwrap().len(), LOGGED_CHANGES);
+        assert_eq!(
+            log["changes"][LOGGED_CHANGES - 1]["data"],
+            LOGGED_VALUES + 39
+        );
+        assert_eq!(
+            saved["commands"]["81"]["count"], 3,
+            "other ids keep their own changes"
+        );
+        // A checkpoint whose counts disagree is refused.
+        let mut state: State = checkpoint.decode(KIND).unwrap();
+        state.commands.get_mut(&0x51).unwrap().count += 1;
+        assert!(r.link.validate(&state).is_err());
     }
     #[test]
     fn frames_outside_the_protocol_are_refused() {
