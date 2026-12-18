@@ -143,6 +143,14 @@
             ]
           }
         },
+        "2": {
+          "basis": "Virtual X100V startup input with MISO held low. The physical SPI level is unmeasured.",
+          "level": "low"
+        },
+        "3": {
+          "basis": "Virtual X100V startup input with MISO held low. The physical SPI level is unmeasured.",
+          "level": "low"
+        },
         "4": {
           "basis": "Declared virtual X100V startup input; the physical SPI level is unmeasured.",
           "level": "low"
