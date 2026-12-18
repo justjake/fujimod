@@ -1063,6 +1063,14 @@ impl ImageInput {
             let exposure_frame = !gated && self.state.frame_start == Some((true, raster));
             self.state.frame_start = Some((global_reset, raster));
             let latched = self.frame(cx)?;
+            // The frame that latches the receiver raster runs at that raster's
+            // length (X-E2S card 64, 1/250 CL: the frame begun at 91.33 ms,
+            // after the frame that changed raster, ended 82.8 ms later at
+            // 174.15 ms). Its end follows the period the sensor publishes for
+            // the latched raster, whether or not a sensor command republished
+            // it during the frame before.
+            let period = self.selected_period(self.options.sensor_period_ticks.unwrap())?;
+            self.state.sensor_due = Some(due(self.state.frame_tick, period)?);
             // X-E2S cards 49, 62 and 63: with 0xfff1038c reading 0x10200, a
             // restarted comparator fired at its point after the next source
             // selection (0.2 ms after it at line 0), never in the free-running

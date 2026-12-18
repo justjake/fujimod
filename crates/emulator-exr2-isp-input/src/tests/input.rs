@@ -489,6 +489,17 @@ fn curtain_sensor(
     fujimod_emulator_parts_sensor::sensor::Sensor,
     std::sync::Arc<std::sync::Mutex<fujimod_emulator_imaging::scene::SensorFrames>>,
 ) {
+    clocked_sensor(synced_modes, curtains, Default::default())
+}
+/// A sensor that publishes its frame period, at 12 MHz, on `frame_clock`.
+fn clocked_sensor(
+    synced_modes: Vec<u8>,
+    curtains: Option<fujimod_emulator_parts_sensor::xtrans16::Curtains>,
+    frame_clock: fujimod_emulator_imaging::timing::FramePeriod,
+) -> (
+    fujimod_emulator_parts_sensor::sensor::Sensor,
+    std::sync::Arc<std::sync::Mutex<fujimod_emulator_imaging::scene::SensorFrames>>,
+) {
     use fujimod_emulator_imaging::exposure::{Calibration, Exposure};
     use fujimod_emulator_imaging::scene::{Frame, FramePixels, SensorFrames};
     use std::sync::{Arc, Mutex};
@@ -528,7 +539,7 @@ fn curtain_sensor(
                 )
                 .unwrap();
                 controls
-                    .attach_frame_clock(std::sync::Arc::new(std::sync::Mutex::new(0)), 12_000_000)
+                    .attach_frame_clock(frame_clock, 12_000_000)
                     .unwrap();
                 controls
             }),
@@ -580,6 +591,60 @@ fn sensor_frames_after_a_drive_mode_change_raise_no_edge() {
     let edge = frames.lock().unwrap().edge.unwrap();
     assert_eq!(edges.lock().unwrap()[0], Some(edge));
     assert_eq!(h.irqs, [(0, 39), (0, 40)]);
+}
+#[test]
+fn the_frame_that_latches_a_raster_runs_at_its_length() {
+    // X-E2S card 64 (camera, 1/250, CL): the frame that changed raster ended
+    // at 91.33 ms, and the frame begun there with 3373 receiver lines ended
+    // 82.8 ms later (174.15 ms), at the new raster's length. The receiver
+    // latches the raster at the frame edge; no sensor command in between
+    // republishes the period.
+    let period: fujimod_emulator_imaging::timing::FramePeriod = Default::default();
+    let (sensor, frames) = clocked_sensor(vec![], None, period.clone());
+    let mut w = input_wiring();
+    w.frame_period = Some(period.clone());
+    w.sensor = Some(sensor);
+    let mut o = input_options();
+    o.sensor_period_ticks = Some(100);
+    o.clock = Some(fujimod_emulator_imaging::exr2_isp::options::input::Clock {
+        mode: fujimod_emulator_imaging::exr2_isp::options::input::ClockMode::InputEnable,
+        source: fujimod_emulator_imaging::exr2_isp::options::input::ClockSource::Sensor {},
+        secondary: false,
+        companion_secondary: false,
+        gate_start_edges: false,
+    });
+    let mut d = ImageInput::new(o, w).unwrap();
+    let mut h = TestHost::new();
+    // 2750 pixel clocks per line at 33 MHz: 1000 ticks a line at 12 MHz.
+    // Ten lines make 10000-tick frames.
+    for (o, v) in [(0x54, 2749), (0x58, 9), (0x48, 1), (0x38c, 0x10201)] {
+        write(&mut d, &mut h, 0xfff10000 + o, v);
+    }
+    let edge = |d: &mut ImageInput, h: &mut TestHost| {
+        let last = frames.lock().unwrap().edge.map(|e| e.tick);
+        for _ in 0..200 {
+            let tick = d.next_deadline(h.now).expect("a sensor clock deadline");
+            advance(d, h, tick);
+            if let Some(e) = frames.lock().unwrap().edge
+                && Some(e.tick) != last
+            {
+                return e.tick;
+            }
+        }
+        panic!("no sensor frame edge");
+    };
+    let first = edge(&mut d, &mut h);
+    let second = edge(&mut d, &mut h);
+    assert_eq!(second - first, 10_000);
+    // Thirty lines, written during a frame: that frame keeps its length.
+    write(&mut d, &mut h, 0xfff10058, 29);
+    let changed = edge(&mut d, &mut h);
+    assert_eq!(changed - second, 10_000);
+    // The frame begun with thirty lines runs 30000 ticks, as do later ones.
+    let latched = edge(&mut d, &mut h);
+    assert_eq!(latched - changed, 30_000);
+    assert_eq!(edge(&mut d, &mut h) - latched, 30_000);
+    assert_eq!(*period.lock().unwrap(), 30_000);
 }
 #[test]
 fn a_global_reset_frame_ends_without_a_phase_0_edge() {
