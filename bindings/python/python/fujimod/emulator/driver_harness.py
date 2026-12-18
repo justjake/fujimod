@@ -863,7 +863,13 @@ class DriverHarness:
         """Declare a NativeNode before the first CPU operation; no Python models."""
         return self.board.attach(device)
 
-    def _resolve(self, entry: Target) -> tuple[str | None, int]:
+    def _resolve(self, entry: Target) -> tuple[str | None, int, bool]:
+        """(label, physical instruction address, Thumb state) of ``entry``.
+
+        Bit 0 of an address selects Thumb state, as in a BX target or an
+        interworking function symbol; the instruction itself starts at the
+        address with bit 0 clear.
+        """
         label = None
         if isinstance(entry, str):
             try:
@@ -875,19 +881,21 @@ class DriverHarness:
                         "Choose an exact unique declared function name"
                     ) from None
                 label, entry = entry, matches[0]
-        if type(entry) is not int or entry & 1:
+        if type(entry) is not int or not 0 <= entry < WORD:
             raise ValueError(
                 "Driver entry must be an aligned address in a chosen mapped image or payload"
             )
-        return label, self._memory.physical(entry)
+        return label, self._memory.physical(entry & ~1), bool(entry & 1)
 
-    def _entry(self, entry: Target) -> int:
-        entry = self._resolve(entry)[1]
-        if entry & 3 or not any(lo <= entry < hi for lo, hi in self._code_ranges()):
+    def _entry(self, entry: Target) -> tuple[int, bool]:
+        _, address, thumb = self._resolve(entry)
+        if (not thumb and address & 3) or not any(
+            lo <= address < hi for lo, hi in self._code_ranges()
+        ):
             raise ValueError(
                 "Driver entry must be an aligned address in a chosen mapped image or payload"
             )
-        return entry
+        return address, thumb
 
     def functions(self, executed: Iterable[int]) -> list[FunctionSummary]:
         """Map executed PCs using the injected function labels and ranges.
@@ -960,7 +968,11 @@ class DriverHarness:
     def _register(
         self, target: Target, kind: BreakpointKind, label: str | None, **action: object
     ) -> int:
-        name, address = self._resolve(target)
+        name, address, thumb = self._resolve(target)
+        if kind == "substitute" and (thumb or address & 3):
+            raise ValueError(
+                "Instruction substitution requires an ARM instruction address"
+            )
         if not any(lo <= address < hi for lo, hi in self._code_ranges()):
             raise ValueError(
                 "Breakpoint target must be an aligned address in a chosen mapped image or payload"
@@ -977,17 +989,23 @@ class DriverHarness:
     def stub(
         self, target: Target, returns: StubReturn = 0, *, label: str | None = None
     ) -> int:
-        """Replace a callee: its first instruction never runs; PC=LR, r0=returns.
+        """Replace a callee: its first instruction never runs; r0=returns, then BX LR.
 
         ``returns`` is an int (r0), or a callable ``fn(ctx)`` yielding an int
-        or None (r0 unchanged). LR with the Thumb bit set fails the call.
+        or None (r0 unchanged). ``target`` with bit 0 set names a Thumb
+        callee. The return interworks like ``BX LR``: LR bit 0 selects Thumb
+        state, otherwise ARM state at a word-aligned LR.
         """
         if not callable(returns):
             _word(returns, "Stub return value")
         return self._register(target, "stub", label, returns=returns)
 
     def observe(self, target: Target, fn: Handler, *, label: str | None = None) -> int:
-        """Call ``fn(ctx)`` at ``target``, then run the instruction normally."""
+        """Call ``fn(ctx)`` at ``target``, then run the instruction normally.
+
+        ``target`` with bit 0 set names a Thumb instruction; ``ctx.ret()``
+        returns like a stub.
+        """
         if not callable(fn):
             raise ValueError("Observer must be callable")
         return self._register(target, "observe", label, fn=fn)
@@ -1024,7 +1042,8 @@ class DriverHarness:
         ``target + 4``. ``fn`` supplies the effect through ``ctx.set_reg`` /
         ``ctx.write`` (e.g. a CP15 ID read the engine cannot answer) and must
         honour the instruction's condition itself. Each hit is reported with
-        the replaced instruction word. Thumb state fails the call.
+        the replaced instruction word. A Thumb target is refused, and
+        reaching ``target`` in Thumb state fails the call.
         """
         if not callable(fn):
             raise ValueError("Substitution handler must be callable")
@@ -1072,7 +1091,7 @@ class DriverHarness:
                 cpu,
                 core,
                 "Native breakpoint at an unregistered address",
-                pc=hex(address),
+                breakpoint=hex(address),
             )
             return
         if len(self._hits) >= self._hit_limit:
@@ -1110,7 +1129,7 @@ class DriverHarness:
                     cpu,
                     core,
                     f"Breakpoint handler {record['label']} changed PC; use stub() or ret()",
-                    pc=hex(address),
+                    breakpoint=hex(address),
                 )
                 return
             reason = context.stopped[0] if context.stopped is not None else None
@@ -1128,7 +1147,7 @@ class DriverHarness:
                 cpu,
                 core,
                 f"Breakpoint handler {record['label']} changed PC; use stub() or ret()",
-                pc=hex(address),
+                breakpoint=hex(address),
             )
             return
         if kind == "substitute":
@@ -1137,19 +1156,20 @@ class DriverHarness:
                     cpu,
                     core,
                     "Instruction substitution requires ARM state",
-                    pc=hex(address),
+                    breakpoint=hex(address),
                 )
                 return
             hit["word"] = int.from_bytes(board.read_memory(address, 4, core), "little")
             cpu.reg_write(PC, address + 4)
             return
-        if (kind == "stub" or hit["kind"] == "observe_return") and lr & 1:
+        if (kind == "stub" or hit["kind"] == "observe_return") and lr & 3 == 2:
+            # BX to an ARM address with bit 1 set is UNPREDICTABLE.
             board._stop(
                 cpu,
                 core,
-                "Stub return address has the Thumb bit set",
+                "Stub return address is neither a Thumb nor a word-aligned ARM address",
                 lr=hex(lr),
-                pc=hex(address),
+                breakpoint=hex(address),
             )
             return
         if kind == "stub" or hit["kind"] == "observe_return":
@@ -1158,6 +1178,8 @@ class DriverHarness:
                 hit["return_value"] = value & 0xFFFFFFFF
             else:
                 hit["return_value"] = cpu.reg_read(R0)
+            # BX LR: a PC write in interworking form, whose bit 0 selects
+            # Thumb or ARM state, as the board defines it.
             cpu.reg_write(PC, lr)
 
     # -- execution -------------------------------------------------------
@@ -1344,6 +1366,10 @@ class DriverHarness:
     ) -> dict[str, object]:
         """Run a whole ARM routine to its real LR return or a strict failure.
 
+        ``entry`` with bit 0 set (an address or a Thumb function symbol)
+        starts in Thumb state, like a BX to it; ``lr`` with bit 0 set names a
+        Thumb-state return address. Stub returns interwork like ``BX LR``.
+
         Arguments use r0-r3 and then the ordinary caller stack. Interrupts are
         masked by default. Enabling them requires explicitly prepared vectors,
         kernel state and guest controller configuration. A stopped/failing
@@ -1408,7 +1434,7 @@ class DriverHarness:
         undefined exception entry (recorded in ``delivered_faults``); the vector
         word must be fetchable.
         """
-        entry = self._entry(entry)
+        entry, thumb = self._entry(entry)
         args = tuple(args)
         if len(args) > 16 or any(
             type(arg) is not int or not -(1 << 31) <= arg < 1 << 32 for arg in args
@@ -1420,9 +1446,13 @@ class DriverHarness:
             raise ValueError("Store bound must be an integer in 1..16777216")
         core = self._core_arg(cpu)
         parsed = self._parse_registers(registers, stack_pointer, lr)
-        if lr is not None and (type(lr) is not int or not 0 <= lr < WORD or lr & 3):
-            raise ValueError("lr must be an aligned 32-bit ARM address")
-        return_address = self._return_address if lr is None else lr
+        if lr is not None and (
+            type(lr) is not int or not 0 <= lr < WORD or lr & 3 == 2
+        ):
+            raise ValueError(
+                "lr must be a word-aligned ARM or a bit-0 Thumb 32-bit address"
+            )
+        return_address = self._return_address if lr is None else lr & ~1
         initial_lr = parsed.get("lr", self._return_address if lr is None else lr)
         if "cpsr" in parsed:
             if cpsr != 0xD3 and cpsr != parsed["cpsr"]:
@@ -1435,7 +1465,7 @@ class DriverHarness:
             or cpsr & 31 not in CALL_MODES
         ):
             raise ValueError(
-                "Driver caller must use an ARM user, FIQ, IRQ, supervisor, abort, undefined or system mode"
+                "Driver caller must use a user, FIQ, IRQ, supervisor, abort, undefined or system mode without the T bit; entry bit 0 selects Thumb state"
             )
         if cpsr & 31 in (0x10, 0x1F) and "spsr" in parsed:
             raise ValueError("User and system modes have no SPSR")
@@ -1549,7 +1579,7 @@ class DriverHarness:
                 regs.write_register(cpu_obj, name, value)
         cpu_obj.reg_write(SP, sp)
         cpu_obj.reg_write(LR, initial_lr)
-        cpu_obj.reg_write(PC, entry)
+        cpu_obj.reg_write(PC, entry | thumb)  # Bit 0 enters Thumb state.
         for index, register in enumerate(regs.GENERAL[:4]):
             cpu_obj.reg_write(
                 register, args[index] & 0xFFFFFFFF if index < len(args) else 0
