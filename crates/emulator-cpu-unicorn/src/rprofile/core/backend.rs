@@ -64,9 +64,7 @@ impl Cpu for Core {
         e.cpu.invalidate_code(None)?;
         Ok(profile)
     }
-    fn data_cache_profile(
-        &self,
-    ) -> Result<Option<fujimod_emulator_cpu::DataCacheProfile>, String> {
+    fn data_cache_profile(&self) -> Result<Option<fujimod_emulator_cpu::DataCacheProfile>, String> {
         Ok(self.execution.data_cache_profile())
     }
     fn reset_data_cache_profile(&self) -> Result<(), String> {

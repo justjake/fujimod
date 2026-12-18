@@ -2980,9 +2980,7 @@ impl Cpu for CpuWorker {
             _ => Err("Unicorn CPU worker returned an unexpected reply".into()),
         }
     }
-    fn data_cache_profile(
-        &self,
-    ) -> Result<Option<fujimod_emulator_cpu::DataCacheProfile>, String> {
+    fn data_cache_profile(&self) -> Result<Option<fujimod_emulator_cpu::DataCacheProfile>, String> {
         match self.rpc(Operation::DataCacheProfile)? {
             Value::DataCacheProfile(profile) => Ok(profile),
             _ => Err("Unicorn CPU worker returned an unexpected reply".into()),

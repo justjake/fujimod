@@ -27,8 +27,8 @@
 //! per instruction and nothing for memory, so code whose data misses the cache
 //! otherwise looks as fast as code whose data fits it. Only the addresses of
 //! accesses decide the cost, never the code that makes them.
-use std::collections::BTreeMap;
 use fujimod_emulator_cpu::armv7r::{Region, matching_region};
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
