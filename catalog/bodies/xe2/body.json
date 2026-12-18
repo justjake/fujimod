@@ -660,6 +660,37 @@
                       }
                     ]
                   }
+                },
+                {
+                  "endpoint": {
+                    "kind": "panel",
+                    "options": {
+                      "used_mask": 65535
+                    }
+                  },
+                  "gpio": "serial_gpio",
+                  "options": {
+                    "base": 4294459456,
+                    "queue": "single",
+                    "selection": [
+                      {
+                        "high": false,
+                        "pin": {
+                          "pin": 1,
+                          "port": 11
+                        }
+                      }
+                    ],
+                    "transfer_ticks": 4,
+                    "transports": [
+                      {
+                        "bits": 16,
+                        "configuration": 24,
+                        "control": 224,
+                        "receive": false
+                      }
+                    ]
+                  }
                 }
               ]
             }
