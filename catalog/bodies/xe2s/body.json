@@ -3609,7 +3609,7 @@
             0,
             62
           ],
-          "dma_ticks": 1000,
+          "dma_ticks": 153600,
           "height": 3362,
           "period_ticks": 1200000,
           "width": 4992
