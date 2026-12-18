@@ -22,8 +22,6 @@ pub struct Movdc {
     reset_ticks: u64,
     period_ticks: u64,
     luma: u8,
-    /// See [`Movdc::accept_packed10`]; construction input, not state.
-    packed10: bool,
     /// See [`Movdc::with_frame_source`]; construction input, not state.
     frame_source: Option<FrameSource>,
     state: State,
@@ -50,7 +48,6 @@ impl Movdc {
             reset_ticks,
             period_ticks,
             luma,
-            packed10: false,
             frame_source: None,
             state: State {
                 regs: vec![0; 0x10c / 4],
@@ -108,23 +105,31 @@ impl Movdc {
         // [8, 6, 16, 4] beside 01111818's row units [0x100, 0xc0, 0x200,
         // 0x80]. Format 1 (X-T3 5.11 FHD movie recording, 1920x1080) is the
         // pixel format 0x80402 (code 1 in 01e74404): 10-bit 4:2:2 lines of
-        // 8n/3 bytes for n pixels (011563bc), six pixels to 16 bytes; it is
-        // accepted only with `accept_packed10`.
-        // Format 3 (0x103, X-T4 2.12 4K movie live view 1920x1080, exp 5,
-        // stride 0x2400) is 10-bit 4:2:0 Y0L2 in line pairs: `width * 4`
-        // bytes per 2-line pitch row, single plane, divisor factor 4.
+        // 8n/3 bytes for n pixels (011563bc), six pixels to 16 bytes. X-T3
+        // 5.11 programs it for FHD movie recording and whenever the record
+        // mode turns to movie (a movie setting applied from the menu), so it is
+        // the block's own format, read from +08 like format 0.
+        // Format 3 is the pixel format 0x80802 (code 3 in 01e74404): 2n
+        // bytes a line for n pixels (011563bc), the 10-bit 4:2:0 Y0L2 that
+        // RECC writes for the 4K movie (emulator-xp4-board still.rs), two
+        // lines to a row of 2 x 2 blocks of 8 bytes. Its factor 4 is four
+        // pixel columns to 16 bytes of such a row. X-T3 5.11 programs it
+        // (640x360) when the record mode turns to movie from the menu. The
+        // rows are written at the programmed stride (+d0); a stride shorter
+        // than a row of blocks refuses. X-T4 2.12 programs it for its 4K movie
+        // live view (1920x1080, stride 0x2400).
         let exponent = (self.r(0xd4) >> 16) & 7;
         let selector = [3, 3, 3, 2, 1, 0].get(exponent as usize);
         let width = (self.r(0x18) & 0x7ff) + 1;
         let d8 = self.r(0xd8);
-        let packed10 = self.packed10 && self.r(8) == 0x101;
-        let y0l2 = self.r(8) == 0x103;
-        let factor = match self.r(8) {
-            0x101 if packed10 => 6,
+        let format = self.r(8);
+        let factor = match format {
+            0x100 => 8,
+            0x101 => 6,
             0x103 => 4,
-            _ => 8,
+            _ => 0,
         };
-        if !(self.r(8) == 0x100 || packed10 || y0l2)
+        if factor == 0
             || selector.is_none_or(|selector| d8 & !0xf != 0x10000000 | selector << 16)
             || !matches!(d8 & 0xf, 2..=4)
             || self.r(0xd4) & !0x10070000 != 0
@@ -134,17 +139,31 @@ impl Movdc {
             || self.r(0xc8) != 0
             || self.r(0xcc) != 0
         {
-            return Err("Unsupported XP4 MOVDC output mode/size/address".into());
+            return Err(format!(
+                "Unsupported XP4 MOVDC output mode/size/address at {:#x} \
+                 (+08 {:#x}, +18 {:#x}, +c0 {:#x}, +c4 {:#x}, +c8 {:#x}, +cc {:#x}, \
+                 +d0 {:#x}, +d4 {:#x}, +d8 {:#x})",
+                self.base,
+                self.r(8),
+                self.r(0x18),
+                self.r(0xc0),
+                self.r(0xc4),
+                self.r(0xc8),
+                self.r(0xcc),
+                self.r(0xd0),
+                self.r(0xd4),
+                d8
+            ));
         }
         let size = self.r(0x18);
         let address = (u64::from(self.r(0xc0)) << 32) | u64::from(self.r(0xc4));
         if address == 0 || address & 7 != 0 {
             return Err("XP4 MOVDC needs a nonzero aligned DMA destination".into());
         }
-        if packed10 {
+        if format == 0x101 {
             return self.packed10_rows(cx, address, width, (size >> 16) + 1);
         }
-        if y0l2 {
+        if format == 0x103 {
             return self.y0l2_rows(cx, address, width, (size >> 16) + 1);
         }
         if !frame::paint_scene(
@@ -254,13 +273,6 @@ impl Movdc {
         self.frame_source = Some(source);
         self
     }
-    /// Also accept output format 1 (`+08 = 0x101`), which X-T3 5.11 programs
-    /// for FHD movie recording, as 10-bit 4:2:2 lines with the firmware's
-    /// width divisor 6.
-    pub fn accept_packed10(mut self) -> Self {
-        self.packed10 = true;
-        self
-    }
     fn known(offset: u64) -> bool {
         // This is the DMA front end with an explicit processed-frame input.
         // ISP coefficients, crop/filter controls, watermark fields and +e0
@@ -279,8 +291,6 @@ struct SavedMovdc {
     reset_ticks: u64,
     period_ticks: u64,
     luma: u8,
-    #[serde(default)]
-    packed10: bool,
     state: State,
 }
 
@@ -293,14 +303,12 @@ impl Movdc {
             saved.reset_ticks,
             saved.period_ticks,
             saved.luma,
-            saved.packed10,
         ) != (
             self.base,
             self.irq,
             self.reset_ticks,
             self.period_ticks,
             self.luma,
-            self.packed10,
         ) || s.regs.len() != 0x10c / 4
             || s.regs[1] > 1
             || s.frame_deadline.is_some()
@@ -425,7 +433,6 @@ impl Device for Movdc {
                 reset_ticks: self.reset_ticks,
                 period_ticks: self.period_ticks,
                 luma: self.luma,
-                packed10: self.packed10,
                 state: self.state.clone(),
             },
         )
@@ -453,7 +460,6 @@ impl Device for Movdc {
             reset_ticks: self.reset_ticks,
             period_ticks: self.period_ticks,
             luma: self.luma,
-            packed10: self.packed10,
             state: s.clone(),
         })?;
         self.state = s;
@@ -704,27 +710,8 @@ mod tests {
         output_size(d, format, width, 2, exponent, stride)
     }
     #[test]
-    fn format_one_stays_refused_without_the_option() {
-        let (mut d, mut h) = output(
-            Movdc::new(0xfff73000, 108, 3, 20, 81).unwrap(),
-            0x101,
-            192,
-            5,
-            200,
-        );
-        let mut cx = Cx::new(&mut h, 0, 0, 0);
-        d.advance(&mut cx);
-        assert!(cx.refusal().unwrap().contains("output mode"));
-        assert_eq!(d.state.frames, 0);
-        assert!(h.ram.iter().all(|v| *v == 0xaa));
-    }
-    #[test]
     fn format_one_writes_neutral_10_bit_4_2_2_lines_with_the_firmware_divisor() {
-        let new = || {
-            Movdc::new(0xfff73000, 108, 3, 20, 81)
-                .unwrap()
-                .accept_packed10()
-        };
+        let new = || Movdc::new(0xfff73000, 108, 3, 20, 81).unwrap();
         // Luma 81 is 324 in 10 bits; chroma is 512. Six pixels are the words
         // Cb0 Y0 Cr0, Y1 Cb2 Y2, Cr2 Y3 Cb4, Y4 Cr4 Y5 (bits 0, 10, 20).
         let (cyc, ycy) = (512 | 324 << 10 | 512 << 20, 324 | 512 << 10 | 324 << 20);
@@ -756,7 +743,7 @@ mod tests {
             assert!(d.state.pending);
         }
         // A width the factor 6 does not divide and a pitch shorter than the
-        // line stay refused, as do format 2 and non-0x100 formats.
+        // line stay refused, as do format 2 and a write without the enable bit.
         for (width, stride) in [(1920 - 64, 0x1800), (1920, 5120 - 4)] {
             let (mut d, mut h) = output(new(), 0x101, width, 5, stride);
             let mut cx = Cx::new(&mut h, 0, 0, 0);
@@ -771,6 +758,47 @@ mod tests {
             d.advance(&mut cx);
             assert!(cx.refusal().is_some(), "{format:#x}");
             assert_eq!(d.state.frames, 0);
+        }
+    }
+    #[test]
+    fn format_three_writes_neutral_y0l2_rows_of_two_lines() {
+        let new = || Movdc::new(0xfff73000, 108, 3, 20, 81).unwrap();
+        // Luma 81 is 324 in 10 bits; chroma is 512. A 2 x 2 block is one
+        // little-endian word: Y0 9..0, Cb 19..10, Y1 29..20, Y2 41..32, Cr
+        // 51..42, Y3 61..52.
+        let block: u64 = 324 | 512 << 10 | 324 << 20 | 324 << 32 | 512 << 42 | 324 << 52;
+        // 640 = 10 x (4 << 4): the X-T3 5.11 movie-mode output, two lines to
+        // a row of 2560 bytes.
+        for (width, exponent, stride) in [(640, 4, 2560), (64, 4, 300), (8, 1, 32)] {
+            let (mut d, mut h) = output(new(), 0x103, width, exponent, stride);
+            let mut cx = Cx::new(&mut h, 0, 0, 0);
+            d.advance(&mut cx);
+            assert_eq!(cx.refusal(), None, "{width}");
+            let w = width as usize * 4;
+            assert_eq!(
+                h.ram[64..64 + w],
+                block.to_le_bytes().repeat(width as usize / 2)
+            );
+            // Two lines are one row: nothing past it.
+            assert!(
+                h.ram[..64]
+                    .iter()
+                    .chain(&h.ram[64 + w..])
+                    .all(|v| *v == 0xaa)
+            );
+            assert!(h.irqs.contains(&(33, 108, true)));
+            assert_eq!(d.state.frames, 1);
+            assert!(d.state.pending);
+        }
+        // A width the factor 4 does not divide and a stride shorter than a
+        // row of blocks are refused.
+        for (width, stride) in [(640 - 32, 2560), (640, 2560 - 4)] {
+            let (mut d, mut h) = output(new(), 0x103, width, 4, stride);
+            let mut cx = Cx::new(&mut h, 0, 0, 0);
+            d.advance(&mut cx);
+            assert!(cx.refusal().is_some(), "{width} {stride}");
+            assert_eq!(d.state.frames, 0);
+            assert!(h.ram.iter().all(|v| *v == 0xaa));
         }
     }
     #[test]
@@ -867,17 +895,6 @@ mod tests {
         }
     }
     #[test]
-    fn the_option_leaves_format_zero_unchanged() {
-        let (mut d, mut h) = setup(0x1000, 0x10030002);
-        d.packed10 = true;
-        h.now = 33;
-        d.advance(&mut Cx::new(&mut h, 0, 0x1000, 0));
-        let (mut f, mut g) = setup(0x1000, 0x10030002);
-        g.now = 33;
-        f.advance(&mut Cx::new(&mut g, 0, 0x1000, 0));
-        assert_eq!((d.save(), &h.ram, &h.irqs), (f.save(), &g.ram, &g.irqs));
-    }
-    #[test]
     fn frames_follow_a_source_frame_clock_once_it_has_one() {
         // A source whose frames end at 40, 80, 120, ... and that has no frame clock before 40.
         let source: FrameSource =
@@ -895,20 +912,5 @@ mod tests {
         assert_eq!(at(&mut d, 53), Some(81));
         assert_eq!(at(&mut d, 81), Some(121));
         assert_eq!(d.state.frames, 3);
-    }
-    #[test]
-    fn checkpoints_keep_the_format_option() {
-        let plain = Movdc::new(0xfff73000, 108, 3, 20, 81).unwrap();
-        let packed10 = Movdc::new(0xfff73000, 108, 3, 20, 81)
-            .unwrap()
-            .accept_packed10();
-        let saved = packed10.checkpoint().unwrap();
-        assert!(packed10.validate_checkpoint(&saved).is_ok());
-        assert!(plain.validate_checkpoint(&saved).is_err());
-        assert!(
-            packed10
-                .validate_checkpoint(&plain.checkpoint().unwrap())
-                .is_err()
-        );
     }
 }

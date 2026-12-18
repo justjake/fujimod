@@ -1,0 +1,31 @@
+{
+  "$schema": "https://fujimod.com/schemas/soc-block.schema.json",
+  "schema": 1,
+  "id": "sd-host-2",
+  "ip": "sdhci",
+  "base": 4294754304,
+  "size": 4096,
+  "kind": "sd-card-controller",
+  "device": {
+    "model": "sd_host",
+    "capabilities": 635973808,
+    "capabilities_2": 8311,
+    "clock_ticks": 8,
+    "slot_and_version": 16908288,
+    "transfer_ticks": 4800,
+    "vendor_offsets": [
+      256,
+      264,
+      268,
+      272,
+      276,
+      292,
+      304,
+      336,
+      340,
+      480,
+      484
+    ],
+    "basis": "Third SDHCI host page. Stock XP4 drivers index three hosts at 0xfffc4000 + 0x4000 x n for n below 3 (X-T3 5.11: the Host Control 2 update at 0x108a484, the +0x24 and +0x28 accesses at 0x108b0dc and 0x108b150), and X-T3 5.11 programs this one when WIRELESS COMMUNICATION starts. Its status interrupt is not located: the host interrupt registration (0x1083c3c) wires only hosts 0 and 1, so no line is declared. The capability, version and vendor words and the clock and transfer times are the second host's declared values, not read from this host."
+  }
+}
