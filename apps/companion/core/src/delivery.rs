@@ -112,6 +112,8 @@ pub(crate) struct Monitor {
     paused: bool,
     last_receipt: Option<String>,
     pending: Option<String>,
+    // A Sync queue spans connections, retries and changes of active camera.
+    sync_run: Option<crate::transfer::ImportBatch>,
 }
 
 #[derive(Clone, Debug, Serialize, Facet)]
@@ -215,6 +217,12 @@ impl Monitor {
         self.offer(size, depth, now);
         self.view.current.as_mut().unwrap().filename = Some(filename.to_owned());
         self.pending = Some(id);
+    }
+
+    pub fn sync_run(&mut self) -> crate::transfer::ImportBatch {
+        self.sync_run
+            .get_or_insert_with(crate::transfer::ImportBatch::start)
+            .clone()
     }
 
     pub fn offer(&mut self, size: u32, depth: u32, now: Instant) {
@@ -347,6 +355,9 @@ impl Monitor {
             format!("{left} left"),
         );
         if left == 0 {
+            if self.last_receipt.is_some() {
+                self.sync_run = None;
+            }
             self.stop();
         }
     }

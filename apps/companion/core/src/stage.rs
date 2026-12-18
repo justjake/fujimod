@@ -1,6 +1,6 @@
 use crate::{
     Shell,
-    transfer::{Delivery, Interrupted, Receipt, Transfers},
+    transfer::{Delivery, ImportBatch, Interrupted, Receipt, Transfers},
 };
 use fujimod_fuji_wireless::{Error, Photo, Result, import::Destination};
 use sha2::{Digest, Sha256};
@@ -14,6 +14,8 @@ use std::{
 pub(super) struct Inbox<'a> {
     pub(super) folder: &'a Path,
     shell: &'a Shell<'a>,
+    run: Option<ImportBatch>,
+    last_asset_id: Option<String>,
     active: Option<File>,
     last_display: Option<std::time::Instant>,
     offset: u32,
@@ -116,6 +118,24 @@ impl Drop for Publication {
 }
 
 impl<'a> Inbox<'a> {
+    pub(super) fn begin_import(&mut self) {
+        self.run = Some(ImportBatch::start());
+        self.last_asset_id = None;
+    }
+
+    pub(crate) fn begin_sync(&mut self) {
+        self.run = Some(self.shell.core.monitor().sync_run());
+        self.last_asset_id = None;
+    }
+
+    pub(crate) fn run_id(&self) -> &str {
+        &self.run.as_ref().expect("import started").id
+    }
+
+    pub(crate) fn last_asset_id(&self) -> Option<&str> {
+        self.last_asset_id.as_deref()
+    }
+
     fn check_pending(&self, key: &str) -> Result<()> {
         let path = self.folder.join(format!("{key}.publishing"));
         if !path.try_exists().map_err(fail)? {
@@ -159,6 +179,8 @@ impl<'a> Inbox<'a> {
         Ok(Self {
             folder,
             shell,
+            run: None,
+            last_asset_id: None,
             active: None,
             last_display: None,
             offset: 0,
@@ -173,6 +195,7 @@ impl Destination for Inbox<'_> {
         committed(&path).is_some()
     }
     async fn resume(&mut self, camera: &str, photo: &Photo) -> Result<u32> {
+        self.last_asset_id = None;
         let key = id(camera, photo);
         self.check_pending(&key)?;
         if photo.size == 0
@@ -261,12 +284,18 @@ impl Inbox<'_> {
             .duration_since(UNIX_EPOCH)
             .map_err(fail)?
             .as_secs_f64()
-            - 978_307_200.0;
+            - crate::transfer::APPLE_EPOCH;
         let Header::Parsed(model, shooting) = std::mem::replace(&mut self.header, Header::new(0))
         else {
             return Err(fail("Incomplete photo header"));
         };
+        let run = self
+            .run
+            .as_ref()
+            .ok_or_else(|| fail("Missing import run"))?;
         let receipt = Receipt {
+            run_id: Some(run.id.clone()),
+            run_started: Some(run.started),
             model,
             shooting,
             item,
@@ -295,6 +324,7 @@ impl Inbox<'_> {
             restore_locked(self.shell.core, self.folder, None, |_| false);
             return Err(fail(error));
         }
+        self.last_asset_id = publication.receipt.asset_id.clone();
         self.shell
             .core
             .archive
@@ -471,12 +501,44 @@ mod tests {
         };
         block_on(async {
             let mut inbox = Inbox::new(&folder, &shell).unwrap();
+            inbox.begin_import();
             inbox.resume("camera", &photo).await.unwrap();
             for (i, bytes) in header.chunks(7).enumerate() {
                 inbox.write((i * 7) as u32, bytes).await.unwrap();
             }
             assert!(history(&folder).is_empty());
             inbox.complete("camera", &photo).await.unwrap();
+            assert_eq!(inbox.last_asset_id(), Some("asset"));
+            let first = inbox.run_id().to_owned();
+            let saved = history(&folder).pop().unwrap();
+            assert_eq!(saved.run_id.as_deref(), Some(first.as_str()));
+            let started = saved.run_started.unwrap();
+            assert!((started - inbox.run.as_ref().unwrap().started).abs() < 0.00001);
+            assert!((started - saved.saved - crate::transfer::APPLE_EPOCH).abs() < 60.);
+            // One gallery can publish several originals, then start a new import.
+            for filename in ["b.jpg", "c.jpg"] {
+                if filename == "c.jpg" {
+                    inbox.begin_import();
+                    assert_ne!(inbox.run_id(), first);
+                    assert_eq!(inbox.last_asset_id(), None);
+                }
+                let next = Photo {
+                    filename: filename.into(),
+                    ..photo.clone()
+                };
+                inbox.resume("camera", &next).await.unwrap();
+                assert_eq!(inbox.last_asset_id(), None);
+                inbox.write(0, header).await.unwrap();
+                inbox.complete("camera", &next).await.unwrap();
+                let path = folder.join(format!("{}.saved", id("camera", &next)));
+                let receipt = committed(&path).unwrap();
+                assert_eq!(receipt.run_id.as_deref(), Some(inbox.run_id()));
+                if filename == "b.jpg" {
+                    assert_eq!(receipt.run_id, saved.run_id);
+                    assert_eq!(receipt.run_started, saved.run_started);
+                }
+                fs::remove_file(path).unwrap();
+            }
         });
         let path = folder.join(format!("{}.saved", id("camera", &photo)));
         let contents = fs::read(&path).unwrap();
@@ -513,6 +575,44 @@ mod tests {
         fs::remove_dir(folder).unwrap();
     }
     #[test]
+    fn sync_run_survives_retries_and_other_cameras_until_the_queue_drains() {
+        let folder = std::env::temp_dir().join(format!("sync-runs-{}", std::process::id()));
+        let shell = Shell {
+            context: std::ptr::null_mut(),
+            callback: without_receipt,
+            core: &Transfers::default(),
+            canceled: &AtomicBool::new(false),
+        };
+        let offer = |camera: &str, key: &str, depth| {
+            {
+                let mut monitor = shell.core.monitor();
+                monitor.activate(camera);
+                monitor.live_offer(key.into(), "photo.JPG", 1, depth, std::time::Instant::now());
+            }
+            // Sync opens a new inbox on every connection.
+            let mut inbox = Inbox::new(&folder, &shell).unwrap();
+            inbox.begin_sync();
+            inbox.run_id().to_owned()
+        };
+        let first = offer("a", "1", 1);
+        shell
+            .core
+            .monitor()
+            .advisory(2, false, 1, std::time::Instant::now());
+        shell.core.monitor().acknowledged(false);
+        assert_ne!(offer("b", "3", 1), first);
+        shell.core.monitor().acknowledged(false);
+        assert_eq!(offer("a", "1", 2), first);
+        shell.core.monitor().acknowledged(true);
+        assert_eq!(offer("a", "2", 1), first);
+        shell.core.monitor().interrupted();
+        assert_eq!(offer("a", "2", 1), first);
+        shell.core.monitor().acknowledged(true);
+        assert_ne!(offer("a", "4", 1), first);
+        fs::remove_dir(folder).unwrap();
+    }
+
+    #[test]
     fn recovery_requires_an_exact_asset_or_an_explicit_current_retry() {
         let folder =
             std::env::temp_dir().join(format!("companion-recovery-{}", std::process::id()));
@@ -532,6 +632,8 @@ mod tests {
         let key = id("camera", &photo);
         let interrupt = |asset| {
             let receipt = Receipt {
+                run_id: None,
+                run_started: None,
                 item: Delivery {
                     id: key.clone(),
                     camera: "camera".into(),
@@ -585,6 +687,7 @@ mod tests {
         assert_eq!(receipts.len(), 1);
         assert!(receipts[0].tagged);
         assert_eq!(receipts[0].asset_id.as_deref(), Some("second"));
+        assert!(receipts[0].run_id.is_none() && receipts[0].run_started.is_none());
         drop(inbox);
         fs::remove_file(folder.join(format!("{key}.saved"))).unwrap();
         fs::remove_dir(folder).unwrap();
@@ -617,10 +720,12 @@ mod tests {
         };
         block_on(async {
             let mut inbox = Inbox::new(&folder, &shell).unwrap();
+            inbox.begin_import();
             inbox.resume("camera", &photo).await.unwrap();
             inbox.write(0, b"abc").await.unwrap();
             assert!(inbox.complete("camera", &photo).await.is_err());
             assert!(!inbox.saved("camera", &photo));
+            assert_eq!(inbox.last_asset_id(), None);
             assert_eq!(inbox.resume("camera", &photo).await.unwrap(), 0);
         });
         fs::remove_dir(folder).unwrap();
@@ -642,6 +747,7 @@ mod tests {
         };
         block_on(async {
             let mut inbox = Inbox::new(&folder, &shell).unwrap();
+            inbox.begin_import();
             assert_eq!(inbox.resume("camera", &photo).await.unwrap(), 0);
             inbox.write(0, b"a").await.unwrap();
             assert!(inbox.write(2, b"b").await.is_err());
@@ -649,6 +755,7 @@ mod tests {
             drop(inbox);
             assert!(!folder.join("incoming.part").exists());
             let mut inbox = Inbox::new(&folder, &shell).unwrap();
+            inbox.begin_import();
             assert_eq!(inbox.resume("camera", &photo).await.unwrap(), 0);
             inbox.write(0, b"abc").await.unwrap();
             assert!(inbox.complete("camera", &photo).await.is_err());

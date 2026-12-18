@@ -613,6 +613,7 @@ async fn transfer<S: AsyncRead + AsyncWrite + Unpin>(
     p: &mut Progress,
 ) -> Result<()> {
     if p.offered > 0 && choose_all(session, camera, shell, actions).await? {
+        inbox.begin_import();
         return wifi::import::receive_unsaved(session, camera, inbox, p, |progress| {
             shell.stock_progress(progress);
             !shell.stopped()
@@ -620,6 +621,7 @@ async fn transfer<S: AsyncRead + AsyncWrite + Unpin>(
         .await;
     }
     let selected = select(session, camera, inbox, shell, actions, p.offered, None).await?;
+    inbox.begin_import();
     p.total = selected.len() as u32;
     wifi::progress(session, 0, p.total).await?;
     for (handle, photo) in selected.into_iter().rev() {

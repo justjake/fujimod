@@ -5,6 +5,8 @@
 //! See companion.proto for framing and authentication.
 #[path = "benchmark.rs"]
 mod benchmark;
+#[path = "cleanup.rs"]
+mod cleanup;
 #[path = "diagnostics.rs"]
 mod diagnostics;
 #[path = "idle_probe.rs"]
@@ -251,6 +253,7 @@ impl<'a> Listener<'a> {
             }
             Request::Photo(offer) => offer,
         };
+        let token = <[u8; 16]>::try_from(&offer.erase_token[..]).ok();
         let Ok((photo, depth)) = validate_photo(offer, conn) else {
             shell.refresh();
             return Ok(());
@@ -274,6 +277,7 @@ impl<'a> Listener<'a> {
         let status = block_on(receive(
             &mut stream,
             &session,
+            token,
             depth,
             &self.camera,
             photo,
@@ -502,6 +506,7 @@ fn validate(offer: live_protocol::Offer) -> Result<(Photo, u8)> {
         capture_date,
         size,
         depth,
+        ..
     } = offer;
     if !(1..=64).contains(&depth)
         || !(4..=64 * 1024 * 1024).contains(&size)
@@ -529,6 +534,7 @@ fn validate(offer: live_protocol::Offer) -> Result<(Photo, u8)> {
 async fn receive(
     stream: &mut (impl Read + Write),
     session: &Session,
+    token: Option<[u8; 16]>,
     mut depth: u8,
     camera: &str,
     photo: Photo,
@@ -545,6 +551,7 @@ async fn receive(
         conn.emit(Stage::ReadTransfer, Detail::Stopped, status.bytes);
         return Err("Stopped".into());
     }
+    inbox.begin_sync();
     if inbox.saved(camera, &photo) {
         conn.ok(Stage::Duplicate);
         trace(Step::Duplicate);
@@ -568,6 +575,8 @@ async fn receive(
     conn.run(Stage::SendWant, || {
         session.send(stream, 2, Some(Body::Decision(Decision::Want as i32)))
     })?;
+    use sha2::{Digest, Sha256};
+    let mut hash = token.map(|_| Sha256::new());
     let mut record = 3u32;
     let mut paused = false;
     let mut progress_at = std::time::Instant::now();
@@ -668,6 +677,9 @@ async fn receive(
             );
             trace(Step::LastChunk);
         }
+        if let Some(hash) = &mut hash {
+            hash.update(&bytes);
+        }
         inbox
             .write(status.bytes, &bytes)
             .await
@@ -721,20 +733,49 @@ async fn receive(
     conn.ok(Stage::Recorded);
     trace(Step::Recorded);
     status.saved = 1;
+    // STORED alone never authorizes deletion. Only a new PhotoKit commit
+    // with a fresh token can request a short, interactive confirmation.
+    let review = match (token, hash, inbox.last_asset_id()) {
+        (Some(token), Some(hash), Some(asset)) => {
+            shell
+                .core
+                .cleanup
+                .record(inbox.run_id(), asset, token, hash.finalize().into())
+                && depth == 1
+                && !shell.stopped()
+        }
+        _ => false,
+    };
+    let receipt = if review {
+        Decision::StoredReview
+    } else {
+        Decision::Stored
+    };
     // A lost reply is harmless. The next offer gets STORED without a file body.
     if conn
         .run(Stage::SendReceipt, || {
-            session.send(
-                stream,
-                u32::MAX,
-                Some(Body::Decision(Decision::Stored as i32)),
-            )
+            session.send(stream, u32::MAX, Some(Body::Decision(receipt as i32)))
         })
         .is_ok()
     {
         conn.ok(Stage::Replied);
         trace(Step::Replied);
         shell.core.monitor().acknowledged(false);
+        if review {
+            shell.refresh();
+            let name = shell
+                .core
+                .archive
+                .lock()
+                .unwrap()
+                .items
+                .iter()
+                .rev()
+                .find(|r| r.run_id.as_deref() == Some(inbox.run_id()))
+                .and_then(|r| r.model.clone())
+                .unwrap_or_else(|| "Camera".into());
+            cleanup::review(stream, session, inbox.run_id(), name, shell);
+        }
     } else {
         shell.core.monitor().interrupted();
     }
@@ -1035,6 +1076,7 @@ mod tests {
             let result = block_on(receive(
                 &mut peer,
                 &session,
+                None,
                 1,
                 "X70",
                 photo,
@@ -1307,6 +1349,7 @@ mod tests {
                 let session = Session::new(&key, &salt);
                 assert_eq!(session.read(&mut stream, 0, |_| {}).unwrap(), None);
                 let offer = live_protocol::Offer {
+                    erase_token: Default::default(),
                     filename: "DSCF0001.JPG".into(),
                     capture_date: "20261212T111213".into(),
                     size: image.len() as u32,
@@ -1399,6 +1442,7 @@ mod tests {
                         "DSCF0001.JPG"
                     };
                     let offer = live_protocol::Offer {
+                        erase_token: Default::default(),
                         filename: filename.into(),
                         capture_date: "20261212T111213".into(),
                         size: data.len() as u32,
