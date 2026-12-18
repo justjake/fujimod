@@ -1,0 +1,131 @@
+{
+  "$schema": "https://fujimod.com/schemas/restart.generated.schema.json",
+  "schema": 2,
+  "id": "xh2-533-restart",
+  "firmware_id": "xh2-533",
+  "product": "X-H2",
+  "internal_version": "3.55",
+  "code_alias": 0,
+  "code_checks": [
+    {
+      "name": "power_off_sender",
+      "address": 47405516,
+      "size": 248,
+      "sha256": "d62aece903ba389d72fac1bb771c7a5067494090bb8b89aa6ef748d440c9296b"
+    },
+    {
+      "name": "power_off",
+      "address": 48781252,
+      "size": 604,
+      "sha256": "620d7b20b92c6068f48df554089c5971781707c1d486fab193e7a18df7000dbf"
+    },
+    {
+      "name": "power_cut",
+      "address": 20456432,
+      "size": 252,
+      "sha256": "f6808f15bc08d5bc08e3854f1229163123c6f1173e60600cf91b8f19c438e101"
+    },
+    {
+      "name": "console_handler",
+      "address": 20173608,
+      "size": 300,
+      "sha256": "a88fcc496c02fa234e1549a5d755ce799d60704c0fb5b7753f73ff9eb83b70a9"
+    },
+    {
+      "name": "console_callback",
+      "address": 46945552,
+      "size": 768,
+      "sha256": "576969efb1aa8f8969c90742d7407d2a333f82e24977ee5f5fa1b37e01b35fca"
+    },
+    {
+      "name": "data_cache_clean",
+      "address": 21792732,
+      "size": 264,
+      "sha256": "afdc6f2f708fb0b88ac65e78ff2bafbee2c3432b8231d68188fbeec0f7953b0b"
+    },
+    {
+      "name": "instruction_cache_sync",
+      "address": 374904,
+      "size": 380,
+      "sha256": "da344f492ec3bd2a4a75c92be95d1a1e36b0977a233f63c12163047201bfedcf"
+    }
+  ],
+  "mechanism": {
+    "transport": {
+      "kind": "console_callback",
+      "slot": 33895288,
+      "stock_callback": 46945552,
+      "stub_area": 2162624,
+      "stub_bytes": 64,
+      "translation": [
+        {
+          "address": 673152,
+          "size": 8,
+          "value": 778240
+        },
+        {
+          "address": 778240,
+          "size": 8,
+          "value": 790531
+        },
+        {
+          "address": 790536,
+          "size": 8,
+          "value": 2098697
+        }
+      ],
+      "ready_words": [
+        {
+          "address": 29778160,
+          "size": 4,
+          "value": 1
+        },
+        {
+          "address": 29778164,
+          "size": 4,
+          "value": 15
+        },
+        {
+          "address": 36270360,
+          "size": 4,
+          "value": 655361
+        }
+      ],
+      "data_cache_clean": 21792952,
+      "instruction_cache_sync": 374928
+    },
+    "sender": 47405516,
+    "request": 135,
+    "request_offset": 0,
+    "deadline_offset": 4,
+    "parameter_bytes": 12,
+    "ui": {
+      "mode_address": 40585312,
+      "mode_size": 4,
+      "rec_mode": 3,
+      "pending_mode_address": null,
+      "menu_active_address": null
+    },
+    "power_off": {
+      "entry": 48781252,
+      "halt": 48781684,
+      "power_cut": 20456432,
+      "request_deadline_offset": 8,
+      "alarm": {
+        "seconds": [
+          37,
+          38
+        ],
+        "enable": 18,
+        "enable_value": 257
+      },
+      "deadline_parameter": null,
+      "rollover_parameter": 5,
+      "fixed_interval": null,
+      "boot_flag": {
+        "address": 39201740,
+        "mask": 32
+      }
+    }
+  }
+}
