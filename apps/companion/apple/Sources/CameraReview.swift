@@ -171,7 +171,6 @@ struct CameraReview: View {
       }
     }
     .toolbar {
-      ToolbarItem(placement: .navigation) { ReceiverPicker() }
       ToolbarItem(placement: .primaryAction) { ReviewHistoryButton() }
       #if compiler(>=6.2)
         if #available(iOS 26, macOS 26, *) {

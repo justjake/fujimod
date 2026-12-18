@@ -20,6 +20,7 @@ extension View {
 }
 
 struct ReceiverPicker: View {
+  var showsName = false
   @EnvironmentObject private var session: Session
   var body: some View {
     let view = session.view.connection
@@ -39,7 +40,12 @@ struct ReceiverPicker: View {
       #endif
     } label: {
       HStack(spacing: 5) {
-        Image(systemName: "camera")
+        if showsName {
+          Text(verbatim: view.displayName).fontWeight(.semibold)
+            .lineLimit(1).truncationMode(.tail).frame(maxWidth: 120)
+        } else {
+          Image(systemName: "camera")
+        }
         Image(systemName: "chevron.down").font(.caption2.bold())
       }
     }
