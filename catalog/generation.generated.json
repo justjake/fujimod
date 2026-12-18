@@ -8308,43 +8308,25 @@
       "internal_version": "1.65",
       "tables": {
         "bulk": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "bulk",
-              "reason": "FileNotFoundError: [Errno 2] No such file or directory: '<input>'"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "card-files": {
           "status": "unavailable",
           "errors": [
             {
               "locator": "card_files.locate",
-              "reason": "ValueError: card open: 0 checked routines in a mapped section"
+              "reason": "MissingMechanism: Stock card routines located (path_open, open, read, write, close, seek, unlink, opendir), but X-Processor 5 has no card mechanism: stock_sdk is the X-Processor 4 asynchronous SDK, and mailbox needs a reserved RAM region and an AArch64 file-service build"
             }
           ]
         },
         "controls": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "controls",
-              "reason": "ControlIdsError: No catalog firmware, body, and physical-control records are published"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "facts": {
           "status": "unavailable",
           "errors": [
-            {
-              "locator": "usb_normal_ids",
-              "reason": "Configuration initializer has 0 block-region reads"
-            },
-            {
-              "locator": "app80",
-              "reason": "Checked 188-row dispatch32 table with its dispatcher, 32-byte rows (command@0, handler@8, parameters@16, modes@24, next_mode@28); the 64-bit App80 mailbox and projection are not verified"
-            },
             {
               "locator": "framebuffer",
               "reason": "Runtime scanout is required; static inspection cannot confirm a live framebuffer"
@@ -8361,17 +8343,12 @@
           ]
         },
         "flash": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "flash_error",
-              "reason": "mapped loader comparison control: 0 verified candidates"
-            },
-            {
-              "locator": "publication",
-              "reason": "No catalog firmware and body record is published"
-            }
-          ]
+          "status": "available",
+          "errors": []
+        },
+        "memory-reservations": {
+          "status": "available",
+          "errors": []
         },
         "progress": {
           "status": "unavailable",
@@ -8383,13 +8360,8 @@
           ]
         },
         "restart": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "restart",
-              "reason": "FileNotFoundError: [Errno 2] No such file or directory: '<input>'"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "service": {
           "status": "unavailable",
@@ -8401,26 +8373,12 @@
           ]
         },
         "settings": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "settings",
-              "reason": "FileNotFoundError: [Errno 2] No such file or directory: '<input>'"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "state": {
-          "status": "unavailable",
-          "errors": [
-            {
-              "locator": "boot_rom_error",
-              "reason": "xp5: no established safely readable boot ROM extent"
-            },
-            {
-              "locator": "publication",
-              "reason": "No catalog firmware and body record is published"
-            }
-          ]
+          "status": "available",
+          "errors": []
         },
         "ui_setting_names": {
           "status": "available",

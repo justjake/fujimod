@@ -1,0 +1,88 @@
+# Cold OS boot: EL3 -> EL1t handoff at 0x991ec, after the stock reset stage. The
+# review and classification of each value is in research/xt50-132/README.md.
+version = 1
+firmware = "xt50-132"
+load_firmware = true
+
+# The X-T50 firmware's loader family starts with the serial-NOR part 0x2c5b1b
+# (Micron MT35XU01GBBA, as on the X100VI and X-E5), whose aperture read selects 20
+# dummy cycles. The stock reset stage has already run in this start, as on the X-E5.
+[flash]
+volatile_dummy_cycles = 20
+
+# Four 1 GiB DRAM channels, as on the X-T5 and X-M5: the X-T50 memory-map routine
+# 0x3172d7c maps through 0x68000000 and its bus-drain helper 0x15b92d4 reads
+# 0x68000000, 0x80000000 and 0x1c0000000 (research/xt50-132/README.md §4).
+[[ram]]
+base = 0
+size = 0x80000000
+dram = true
+
+[[ram]]
+base = 0x80000000
+size = 0x40000000
+dram = true
+
+# Channel 3. The first 16 KiB granule stays with the 4-byte bus-drain read window
+# at 0x1c0000000, as on the X-T5 and X-M5.
+[[ram]]
+base = 0x1c0004000
+size = 0x3fffc000
+dram = true
+
+# M-core SRAM, shared XP5 layout.
+[[ram]]
+base = 0xfa200000
+size = 0x100000
+
+# DDR PHY register and firmware space, shared XP5 layout.
+[[ram]]
+base = 0xfb000000
+size = 0x1a0000
+
+[[ram]]
+base = 0xfb400000
+size = 0x1a0000
+
+# Boot SRAM, shared XP5 layout.
+[[ram]]
+base = 0xff800000
+size = 0x40000
+
+# Startup-cause word of the reset-stage handoff block copied by the loader from
+# x21 = 0x18cd0 (0x9c308 copies 0x5ec bytes to 0xeeeb0): x21+0x150 -> 0xef000.
+# Value 4 is bit 2, the normal cold power-switch start the stock reset stage
+# builds from the power controller; the X-T50 camera-app check 0x15c9a34 reads
+# it and takes the power-off path (fuji_native_power_cut 0x1473f08 at
+# 0x15ca2a0, halt 0x15ca2c0) when it is zero. Same value as the X100VI 1.31
+# and X-H2 5.30 loader-start profiles (research/x100vi-131/power-input.md,
+# research/xt5-431/hvf-board.md "+0x150 = 4").
+[[preload]]
+address = 0x18e20
+value = 4
+size = 4
+
+# No card in the one X-T50 SD slot; the second slot reads empty on a single-slot body.
+[[sd]]
+base = 0xff9b0000
+present = false
+protected = false
+files = []
+[sd.format]
+sectors = 0x3b9e000
+max_dirty_sectors = 65536
+partition_start = 8192
+sectors_per_cluster = 64
+label = "NO NAME"
+
+[[sd]]
+base = 0xff9b4000
+present = false
+protected = false
+files = []
+[sd.format]
+sectors = 0x3b9e000
+max_dirty_sectors = 65536
+partition_start = 8192
+sectors_per_cluster = 64
+label = "NO NAME"
