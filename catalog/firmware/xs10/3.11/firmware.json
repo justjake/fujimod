@@ -7,6 +7,11 @@
   "start": {
     "kind": "loader"
   },
+  "dram_address_space": {
+    "limit_bytes": 4026531840,
+    "bus_limit_bytes": 4294967296,
+    "basis": "Provisional address-space limits copied from the X-T4 2.12 sibling: 0xf0000000 for processors and 0x100000000 for bus masters. The X-S10 3.11 uses DRAM above the 1 GiB a service-mode capture found mapped (the body's dram_basis): in strict emulator runs of the stock walkthroughs (SHOOT WITHOUT LENS on) the still capture's sensor RAW DMA writes its frame at 0x6397dfd0, and in playback after that capture CPU0 writes 0x40000000. The X-S10 still memory plan and installed capacity are not located."
+  },
   "update": {
     "size": 51081780,
     "sha256": "141e8c3882dd456d3b954fd1dd3681b86e7d001f617dca2fb8d8dfd4f7eede53"
