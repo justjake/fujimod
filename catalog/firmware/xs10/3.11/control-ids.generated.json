@@ -1404,7 +1404,8 @@
       "event": 50,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "connection",
+        "connection_id": "xs10-lens-detect"
       },
       "scanner": {
         "index": 0,
@@ -1416,7 +1417,14 @@
           "upper": 0
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "xs10-lens-detect",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      }
     },
     {
       "id": "row-1",
