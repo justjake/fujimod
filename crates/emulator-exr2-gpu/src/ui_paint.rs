@@ -195,7 +195,13 @@ fn write_paint_parameters(
         }
         words.extend([gradient.spread, u32::from(gradient.premultiplied)]);
     } else {
-        words.extend([0; 6]);
+        // Word 26 straightens premultiplied texels too.
+        words.extend([0; 5]);
+        words.push(u32::from(
+            draw.texture
+                .as_ref()
+                .is_some_and(|texture| texture.premultiplied),
+        ));
     }
     if let Some(radial) = draw
         .gradient
@@ -476,6 +482,15 @@ impl<'a> PaintOp<'a> {
         let source_y = v.clamp(0, height - 1) as u32;
         let index = morton_index(width as u32, source_x, source_y) as usize;
         let mut color = texture_rgba(self.data[index]);
+        if self.premultiplied {
+            if color[3] != 0.0 {
+                for channel in 0..3 {
+                    color[channel] /= color[3];
+                }
+            } else {
+                color = [0.0; 4];
+            }
+        }
         if !valid {
             color = [0.0; 4];
         }
@@ -1237,6 +1252,7 @@ mod tests {
             valid_width: 7,
             valid_height: 6,
             matrix: [1.0, 0.0, 0.25, 0.0, 1.0, -0.5],
+            premultiplied: false,
         });
         draws.extend([gradient_draw, texture_draw]);
         for draw in &mut draws {
@@ -1577,6 +1593,7 @@ mod tests {
                 valid_width: 7,
                 valid_height: 6,
                 matrix: [1.0, 0.0, 0.25, 0.0, 1.0, -0.5],
+                premultiplied: false,
             });
             for draw in [&mut linear, &mut sampled] {
                 draw.target_format = format;
@@ -1685,6 +1702,7 @@ mod tests {
                             valid_width: 6,
                             valid_height: 7,
                             matrix: [1.0, 0.125, 0.25, 0.0, 0.875, -0.5],
+                            premultiplied: false,
                         });
                         let mut solid = draw(
                             address,
@@ -1783,6 +1801,7 @@ mod tests {
             valid_width: 8,
             valid_height: 8,
             matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+            premultiplied: false,
         });
         let regions = HashMap::from([
             (address, vec![0; 8 * 8 * 4]),
@@ -1797,5 +1816,67 @@ mod tests {
         stored.sort_unstable();
         sources.sort_unstable();
         assert_eq!(stored, sources, "every texel must appear exactly once");
+    }
+
+    #[test]
+    fn premultiplied_texture_draws_straight_with_src() {
+        // Texture control bit 5: a premultiplied texel drawn with SRC into a
+        // straight target stores its straight color. Both CPU paths agree.
+        let address = 0x400000;
+        let texture_address = address + 0x1000;
+        let texture_bytes: Vec<u8> = (0..8 * 8u32)
+            .flat_map(|texel| {
+                let alpha = (texel * 4) as u8;
+                let color = |scale: u32| (texel * 4 * scale / 4) as u8;
+                [alpha, color(1), color(2), color(3)]
+            })
+            .collect();
+        let mut sampled = draw(address, 0, [0., 0., 8., 8.], 1, 0, [0, 0, 0, 0]);
+        sampled.texture = Some(Texture {
+            source: texture_address,
+            width: 8,
+            height: 8,
+            valid_width: 8,
+            valid_height: 8,
+            matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+            premultiplied: true,
+        });
+        let regions = HashMap::from([
+            (address, vec![0; 8 * 8 * 4]),
+            (texture_address, texture_bytes.clone()),
+        ]);
+        let draws = [sampled];
+        let (output, _) = render_cpu_batch(&draws, &regions);
+        let expected = reference_batch(
+            &draws,
+            &HashMap::from([(address, vec![0; 8 * 8 * 4])]),
+            &HashMap::from([((texture_address, 8, 8), texture_bytes.clone())]),
+        );
+        assert_eq!(output[0].1.as_slice(), expected.0[0].1.as_slice());
+        // A texel of alpha 128 and red 64 (premultiplied) stores red 128.
+        let mut found = false;
+        for (word, source) in output[0]
+            .1
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(texture_bytes.as_chunks::<4>().0)
+        {
+            let alpha = source[0] as f64;
+            assert_eq!(word[0], source[0]);
+            for channel in 1..4 {
+                let straight = if alpha == 0.0 {
+                    0.0
+                } else {
+                    (source[channel] as f64 * 255.0 / alpha).min(255.0)
+                };
+                assert!(
+                    (word[channel] as f64 - straight).abs() <= 1.0,
+                    "{word:?} {source:?}"
+                );
+            }
+            found |= alpha > 0.0 && word[3] > source[3];
+        }
+        assert!(found, "some texel must brighten when straightened");
     }
 }

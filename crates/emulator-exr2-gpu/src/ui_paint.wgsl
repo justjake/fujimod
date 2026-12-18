@@ -140,6 +140,13 @@ fn source_color(x: f32, y: f32) -> vec4<f32> {
         let source_y = u32(clamp(v, 0, i32(params[12u]) - 1));
         let index = morton_index(params[11u], source_x, source_y);
         var color = texture_rgba(paint_data[index]);
+        if params[26u] != 0u {
+            if color.a != 0.0 {
+                color = vec4<f32>(color.rgb / color.a, color.a);
+            } else {
+                color = vec4<f32>(0.0);
+            }
+        }
         if !valid {
             color = vec4<f32>(0.0);
         }
