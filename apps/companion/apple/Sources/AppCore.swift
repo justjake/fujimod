@@ -44,8 +44,13 @@ final class Worker: @unchecked Sendable {
     let name = "FUJI-" + guid.uuidString.prefix(6)
     let bytes = withUnsafeBytes(of: guid.uuid) { Array($0) }
     precondition(key == nil || key?.count == 32)
+    #if DEBUG
+      let trace = UserDefaults.standard.bool(forKey: "TraceDelivery")
+    #else
+      let trace = false
+    #endif
     fm_receive(
-      core.pointer, token, Library.folder.path, String(name), camera, bytes, key,
+      core.pointer, token, Library.folder.path, String(name), camera, bytes, key, trace,
       Unmanaged.passUnretained(self).toOpaque()
     ) { ptr, data, length, publication in
       guard let ptr else { return false }

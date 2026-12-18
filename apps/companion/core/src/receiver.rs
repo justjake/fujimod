@@ -26,6 +26,7 @@ pub(super) struct Options {
     pub guid: [u8; 16],
     pub live_key: Option<[u8; 32]>,
     pub live_only: bool,
+    pub trace: bool,
 }
 
 fn header(stream: &mut impl Read, last: &[u8]) -> Result<Vec<u8>> {

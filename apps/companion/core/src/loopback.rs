@@ -103,6 +103,7 @@ fn register_import_and_repeat() {
                     name.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
                     &[1; 16],
                     std::ptr::null(),
+                    false,
                     std::ptr::from_mut(&mut sink).cast(),
                     callback,
                 )

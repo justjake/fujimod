@@ -141,6 +141,7 @@ unsafe extern "C" fn fm_receive(
     camera: *const c_char,
     guid: *const [u8; 16],
     key: *const [u8; 32],
+    trace: bool,
     context: *mut c_void,
     callback: Callback,
 ) {
@@ -158,6 +159,7 @@ unsafe extern "C" fn fm_receive(
         guid: unsafe { *guid },
         live_key: unsafe { key.as_ref() }.copied(),
         live_only: !key.is_null(),
+        trace,
     };
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         receiver::run(opts, &shell, &handle.actions.lock().unwrap())
