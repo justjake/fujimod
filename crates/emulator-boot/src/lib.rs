@@ -2615,13 +2615,28 @@ fn to_rec_inner(
                 .as_ref()
                 .ok_or("selected firmware has no first-start menu facts")?;
 
-            if u64::from(report.menu_node) == menu.menu_node {
-                let children = u64::from(word(session, menu.menu_node + menu.children_offset)?);
-                for (row, language) in menu.languages.iter().enumerate() {
-                    if word(session, children + row as u64 * menu.row_bytes)? != language.key {
-                        return Err(
-                            "START MENU language rows differ from their firmware facts".into()
-                        );
+            // A dynamic menu node is heap-allocated afresh each boot, so the
+            // language screen is recognised as the setup screen that is not the
+            // calendar, from the live node's kind word read once here.
+            let node_kind = if menu.dynamic_menu_node {
+                Some(word(session, u64::from(report.menu_node))?)
+            } else {
+                None
+            };
+            let on_language_screen = match node_kind {
+                Some(kind) => kind != menu.date_kind,
+                None => u64::from(report.menu_node) == menu.menu_node,
+            };
+            if on_language_screen {
+                // A dynamic menu node carries no flat child table to verify.
+                if !menu.dynamic_menu_node {
+                    let children = u64::from(word(session, menu.menu_node + menu.children_offset)?);
+                    for (row, language) in menu.languages.iter().enumerate() {
+                        if word(session, children + row as u64 * menu.row_bytes)? != language.key {
+                            return Err(
+                                "START MENU language rows differ from their firmware facts".into(),
+                            );
+                        }
                     }
                 }
                 let preferred: Vec<String> = session.definition["inputs"]["preferred_languages"]
@@ -2640,15 +2655,32 @@ fn to_rec_inner(
                         .as_ref()
                         .and_then(|p| p.language.as_deref()),
                 )?;
-                let current = word(session, menu.cursor)? as usize;
-                if current >= menu.languages.len() {
-                    return Err("START MENU cursor is outside its language rows".into());
-                }
+                // Resolve the highlighted row index. A row-index cursor holds it
+                // directly; a value cursor holds the stored language value, which
+                // is matched back to its row.
+                let position = |session: &Session| -> Result<usize, String> {
+                    let raw = word(session, menu.cursor)?;
+                    if menu.cursor_is_value {
+                        menu.languages
+                            .iter()
+                            .position(|language| language.value == raw)
+                            .ok_or_else(|| {
+                                format!("START MENU cursor value {raw} is not an offered language")
+                            })
+                    } else {
+                        let index = raw as usize;
+                        if index >= menu.languages.len() {
+                            return Err("START MENU cursor is outside its language rows".into());
+                        }
+                        Ok(index)
+                    }
+                };
+                let current = position(session)?;
                 if current != selected {
                     presses += 1;
                     let key = if current > selected { "UP" } else { "DOWN" };
                     press_setup_key(session, &spec, start, key, driver).and_then(|()| {
-                        let after = word(session, menu.cursor)? as usize;
+                        let after = position(session)?;
                         let expected = if current > selected { current - 1 } else { current + 1 };
                         if after != expected { return Err(format!("START MENU cursor did not move from {current} to {expected}: {after}")); }
                         Ok(())
@@ -2659,7 +2691,11 @@ fn to_rec_inner(
                     press_setup_key(session, &spec, start, &start.key, driver)
                 }
             } else {
-                if word(session, u64::from(report.menu_node))? == menu.date_kind {
+                let is_calendar = match node_kind {
+                    Some(kind) => kind == menu.date_kind,
+                    None => word(session, u64::from(report.menu_node))? == menu.date_kind,
+                };
+                if is_calendar {
                     setup_calendar(session, &spec, menu, driver, &mut presses)?;
                 }
                 presses += 1;
