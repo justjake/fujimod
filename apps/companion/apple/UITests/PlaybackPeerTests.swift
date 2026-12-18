@@ -146,6 +146,42 @@
       pauseReceiver()
     }
 
+    // Run with the local REC peer and queue depths 3, 2, 1, then 2, 1.
+    // It refuses every deletion and cannot touch a camera or host original.
+    func testImportRuns() throws {
+      let app = XCUIApplication()
+      app.launchArguments = [
+        "-LiveTestPeer", "YES", "-receive", "YES", "-RemoteDiagnostics", "NO",
+        "-camera", "FUJIFILM-X70-TEST", "-ShowTab", "0",
+      ]
+      app.launch()
+      let keep = app.alerts.buttons["Keep Originals"].firstMatch
+      guard keep.waitForExistence(timeout: 50) else {
+        capture("ImportFailed")
+        return XCTFail("Missing confirmation")
+      }
+      XCTAssertTrue(app.alerts.staticTexts["3 Photos Imported"].exists)
+      capture("ImportConfirmation")
+      keep.tap()
+      XCTAssertTrue(app.alerts.staticTexts["2 Photos Imported"].waitForExistence(timeout: 20))
+      app.alerts.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Delete from'")).firstMatch.tap()
+      guard app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS '0 of 2'"))
+        .firstMatch.waitForExistence(timeout: 10) else {
+        capture("UnexpectedCleanup")
+        return XCTFail("Missing refusal")
+      }
+      capture("ImportRefusal")
+      app.alerts.buttons["OK"].tap()
+      app.tabBars.buttons["Review"].firstMatch.tap()
+      app.buttons["Import History"].tap()
+      XCTAssertTrue(app.staticTexts["3 photos"].firstMatch.waitForExistence(timeout: 5))
+      XCTAssertTrue(app.staticTexts["2 photos"].firstMatch.exists)
+      capture("ImportRuns")
+      app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'DSCF'")).firstMatch.tap()
+      XCTAssertTrue(app.buttons["Open Original"].waitForExistence(timeout: 5))
+      capture("ImportDetail")
+    }
+
     func testReviewAfterConnecting() throws {
       let app = XCUIApplication()
       app.launchArguments = [
