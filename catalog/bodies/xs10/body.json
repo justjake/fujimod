@@ -650,18 +650,18 @@
           "basis": "Declared catalog input.",
           "level": "low",
           "power_checksum_registers": {
-            "basis": "Four-byte checksum transport; synthetic status inputs and a staged RTC that starts unset. Registers 2 and 14 read 0x0000 and 0x0011, physical service-mode samples stable over five seconds (register 14 with the headphone field clear); writes to register 2 refuse. One physical X-S10 3.11 SD startup with USB attached (2026-12-01), read passively at the stock callers without added transactions, supplied these values: register 25 read 0x0018 at the initializer and the status waiter, registers 37 and 38 read zero, and the status poller read register 3 as 0x01be and register 4 as 0x02c6. Each value was seen in that one startup and is declared as a constant input for the whole run; how they change over time is not modeled. Register 25 keeps its USB-attached value while the virtual USB cable input is low: the firmware tests its bits 0x30 for USB power status, as on the X-E4, and bit 0x08 is unexplained. The same startup read 0xffff from staging registers 29 and 30 at the initializer, declared as their initial value with staging readback, and the stock writes the retained control value again while the clock already holds it latched, which the clock accepts without a reload. Stored words initially read zero. Clock loads preserve retained validity. Control reads retain the load strobe through the declared set window and read it clear after it. The window is declared, not measured: it ends right after the set interval because the stock reads it again at a time that scales with the execution clock (no read between 9720 and 5940000 ticks at one instruction per tick, one at 4663127 ticks at the declared 6). After fresh writes to every retained word, the declared validity update latches without a clock reload or persistence effect. Independent control operations and alarm enables refuse. Registers 42–45 hold the eight-byte profile header the stock loader reads; they initialize to zero as virtual inputs, as on the X-E4, and a generated user profile writes them.",
+            "alarm": {
+              "basis": "The stock power-off with a wake deadline (0x022ef4e8) writes register 25 = 0, stores the countdown in seconds in register 37, then writes register 25 = 1 before cutting power; startup (0x012b9770) and the alarm wake write register 25 = 0. Same registers as the X-E4. The physical alarm, its countdown and the wake are not measured; the peer keeps the armed countdown for the host and does not power the board on.",
+              "enable": 25,
+              "seconds": 37
+            },
+            "basis": "Four-byte checksum transport; synthetic status inputs and a staged RTC that starts unset. Registers 2 and 14 read 0x0000 and 0x0011, physical service-mode samples stable over five seconds (register 14 with the headphone field clear); writes to register 2 refuse. One physical X-S10 3.11 SD startup with USB attached (2026-12-01), read passively at the stock callers without added transactions, supplied these values: register 25 read 0x0018 at the initializer and the status waiter, registers 37 and 38 read zero, and the status poller read register 3 as 0x01be and register 4 as 0x02c6. Each value was seen in that one startup and is declared as a constant input for the whole run; how they change over time is not modeled. Register 25 keeps its USB-attached value while the virtual USB cable input is low: the firmware tests its bits 0x30 for USB power status, as on the X-E4, and bit 0x08 is unexplained. The same startup read 0xffff from staging registers 29 and 30 at the initializer, declared as their initial value with staging readback, and the stock writes the retained control value again while the clock already holds it latched, which the clock accepts without a reload. Stored words initially read zero. Clock loads preserve retained validity. Control reads retain the load strobe through the declared set window and read it clear after it. The window is declared, not measured: it ends right after the set interval because the stock reads it again at a time that scales with the execution clock (no read between 9720 and 5940000 ticks at one instruction per tick, one at 4663127 ticks at the declared 6). After fresh writes to every retained word, the declared validity update latches without a clock reload or persistence effect. Independent control operations refuse; register 25 writes control the declared wake alarm, and register 37, read as zero at startup, is its stored countdown. Registers 42–45 hold the eight-byte profile header the stock loader reads; they initialize to zero as virtual inputs, as on the X-E4, and a generated user profile writes them.",
             "chip_select": {
               "active_high": true,
               "pin": 5,
               "port": 12
             },
-            "disable_writes": [
-              {
-                "register": 25,
-                "value": 0
-              }
-            ],
+            "disable_writes": [],
             "inputs": {
               "0": 0,
               "14": 17,
@@ -681,6 +681,7 @@
               "0": 1024
             },
             "retained_registers": [
+              37,
               42,
               43,
               44,
@@ -704,6 +705,12 @@
               },
               "ticks_per_second": 54000000,
               "valid_mask": 2,
+              "retained_commit_group": [
+                42,
+                43,
+                44,
+                45
+              ],
               "stage_readback": true,
               "idempotent_retained_commit": true
             },

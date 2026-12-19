@@ -15,7 +15,8 @@ use crate::{
     bulk::{Access, BulkError, Result, check_camera, hex},
 };
 use fujimod_catalog_restart::{
-    BootFlag, DeferredTimer, FirmwareRestart, RecIdle, RequestTransport, WordValue,
+    BootFlag, DeferredTimer, FirmwareRestart, RecIdle, RequestTransport, WakeConfiguration,
+    WordValue,
 };
 use fujimod_usb::{
     ff80::{
@@ -239,6 +240,36 @@ async fn set_boot_flag(access: &mut Access<'_>, flag: Option<&BootFlag>) -> Resu
     Ok(BootFlagStep::Set { before, after })
 }
 
+/// Require every stored configuration byte the alarm wake tests to hold its
+/// value. Without them the wake cuts power again or resumes an interval session,
+/// so nothing is written and the request is refused. Reads only.
+async fn require_wake_configuration(
+    access: &mut Access<'_>,
+    wake: Option<&WakeConfiguration>,
+    alias: u64,
+) -> Result<()> {
+    let Some(wake) = wake else {
+        return Ok(());
+    };
+    let base = word(&access.raw(wake.pointer + alias, 4).await?);
+    require(
+        base != 0,
+        "The camera's configuration pointer is not initialized",
+    )?;
+    for key in &wake.keys {
+        let value = access.raw(base + u64::from(*key), 1).await?[0];
+        require(
+            value == wake.value,
+            &format!(
+                "Configuration {key:#x} reads {value:#04x}, not {:#04x}: the alarm wake would not \
+                 boot. Store the wake configuration on the camera first",
+                wake.value
+            ),
+        )?;
+    }
+    Ok(())
+}
+
 async fn require_words(access: &mut Access<'_>, words: &[WordValue], message: &str) -> Result<()> {
     for w in words {
         require(
@@ -279,6 +310,7 @@ pub async fn request(
             &format!("Stock code differs: {}", check.name),
         )?;
     }
+    require_wake_configuration(&mut access, power_off.wake_configuration.as_ref(), alias).await?;
     match &m.transport {
         None => Err(BulkError::Check(
             "This firmware's power-off arms a fixed alarm interval and takes no request".into(),
@@ -535,6 +567,71 @@ mod tests {
         assert!(fixed.validate().is_err());
     }
 
+    const WAKE: fn() -> WakeConfiguration = || WakeConfiguration {
+        pointer: 0x0184_3554,
+        keys: vec![0x3b5, 0x3b6],
+        value: 1,
+        alarm_wake: 0x012b_989c,
+        boot_cause: 2,
+    };
+
+    fn wake_configuration(steps: Vec<fujimod_usb::testing::Exchange>) -> (Result<()>, usize) {
+        let (mut session, script) = opened(steps);
+        let mut access = Access {
+            session: &mut session,
+            limits: limits(),
+        };
+        let wake = WAKE();
+        let result = block_on(require_wake_configuration(&mut access, Some(&wake), 0));
+        (result, script.remaining())
+    }
+
+    #[test]
+    fn stored_wake_configuration_is_read_and_accepted() {
+        let mut steps = read(0x0184_3554, &0x045e_8000u32.to_le_bytes());
+        steps.extend(read(0x045e_83b5, &[1]));
+        steps.extend(read(0x045e_83b6, &[1]));
+        let (result, remaining) = wake_configuration(steps);
+        result.unwrap();
+        assert_eq!(remaining, 0);
+    }
+
+    #[test]
+    fn missing_wake_configuration_refuses_before_any_write() {
+        let mut steps = read(0x0184_3554, &0x045e_8000u32.to_le_bytes());
+        steps.extend(read(0x045e_83b5, &[1]));
+        steps.extend(read(0x045e_83b6, &[0]));
+        let (result, remaining) = wake_configuration(steps);
+        assert!(
+            matches!(&result, Err(BulkError::Check(message)) if message.contains("0x3b6")),
+            "{result:?}"
+        );
+        assert_eq!(remaining, 0);
+    }
+
+    #[test]
+    fn the_x_s10_document_publishes_a_configured_alarm_wake() {
+        let restart: FirmwareRestart = serde_json::from_str(include_str!(
+            "../../../catalog/firmware/xs10/3.11/restart.generated.json"
+        ))
+        .unwrap();
+        restart.validate().unwrap();
+        let power_off = restart.mechanism.power_off.as_ref().unwrap();
+        assert!(power_off.boot_flag.is_none());
+        let wake = power_off.wake_configuration.as_ref().unwrap();
+        assert_eq!(
+            (wake.keys.as_slice(), wake.value),
+            ([0x3b5, 0x3b6].as_slice(), 1)
+        );
+        assert_eq!(staging(&restart).unwrap(), (0x033a_1440, 12));
+        let mut both = restart.clone();
+        both.mechanism.power_off.as_mut().unwrap().boot_flag = Some(FLAG);
+        assert!(
+            both.validate().is_err(),
+            "a configured wake sets no interval flag"
+        );
+    }
+
     #[test]
     fn stub_loads_its_parameters_and_branches_to_the_sender() {
         let stub = console_stub(0x20ffc0, 0x02f3eef8, &[0x87, 0, 0, 0, 1, 0, 0, 0]).unwrap();
@@ -687,6 +784,7 @@ mod tests {
             rollover_parameter: None,
             fixed_interval: None,
             boot_flag: None,
+            wake_configuration: None,
         });
         restart.validate().unwrap();
         let (mut session, script) = opened(vec![fujimod_usb::testing::Exchange::Read {

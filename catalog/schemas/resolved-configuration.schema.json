@@ -25994,6 +25994,17 @@
             "integer",
             "null"
           ]
+        },
+        "wake_configuration": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WakeConfiguration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Stored configuration bytes that make the alarm wake boot as a normal\nstart, where the alarm boot tests them. The restart requires each byte to\nread `value` and writes none of them: storing them is a separate,\npersistent change the camera owner approves."
         }
       },
       "required": [
@@ -38657,6 +38668,54 @@
           "type": "string"
         }
       ]
+    },
+    "WakeConfiguration": {
+      "additionalProperties": false,
+      "description": "Configuration bytes the stock alarm wake reads before it boots. With every\nbyte at `value` an alarm wake stores `boot_cause` and boots as a normal start\ninstead of resuming an interval session or cutting power again.",
+      "properties": {
+        "alarm_wake": {
+          "description": "Stock routine that tests the keys on an alarm wake.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "boot_cause": {
+          "description": "Boot cause the routine stores when every key holds the value.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "keys": {
+          "description": "Configuration keys: byte offsets from that address.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "pointer": {
+          "description": "Word holding the address of the configuration bytes in RAM.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "value": {
+          "description": "The value every key must hold.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pointer",
+        "keys",
+        "value",
+        "alarm_wake",
+        "boot_cause"
+      ],
+      "type": "object"
     },
     "WireSignal": {
       "description": "Named physical wire types.",
