@@ -178,24 +178,33 @@ progress. Suggest checking Personal Hotspot only if the phone also switched to
 Wi-Fi. After completion, show the saved count for eight seconds and return to
 Listening. Silence between shots is normal.
 
-**Hotspot Shortcuts, proposed** — Offer setup on Camera after pairing. For a
-manual connection, select Geolocation → Record and Tag Later and allow location access.
-This adds location to imported photos and helps keep the receiver active in
-Settings. Confirm Listening, then open Personal Hotspot, enable Allow Others to
-Join and, for X70, Maximize Compatibility when available. Stay there until
-Personal Hotspot activity indicates the camera joined, then return to Fujimod.
+**Fujimod Sync setup on iPhone** — On an unpaired camera, Set Up Fujimod Sync
+explains how photos reach Photos. The camera runs Fujimod and joins the
+iPhone’s Personal Hotspot over Wi-Fi. Enter the hotspot name and password,
+scan the QR code from Companion App Setup on the camera, choose Pair and save
+the pairing on the iPhone. Saving starts the receiver and opens Hotspot Setup.
+Return to Hotspot Setup from Camera without pairing again.
 
-- Start Fujimod turns on Personal Hotspot and starts receiving. Restart Fujimod
-  Hotspot confirms the interruption, turns sharing off, waits one second and
-  turns it on before starting the receiver. Either can run from the Action
-  Button or Home Screen. Offer Run Shortcut by name and recovery for a renamed
-  or missing shortcut.
-- For automatic setup, attach just the sharing actions to the Fujimod app-open
-  trigger in Shortcuts. Never reopen the app from that automation. Warn that
-  restarting on every return disconnects other devices and interrupts imports.
-- Start the captioned Picture in Picture guide before opening the shortcut
-  import link. Offer installation without video. Opening a link alone does
-  not establish that the user installed the shortcut.
+- Enable Geotagging selects Record and Tag Later. Allow location access to add
+  locations to imported photos and help the receiver stay active in Settings.
+  Preserve an existing geolocation mode.
+- For a manual connection, confirm Listening, open Settings → Personal Hotspot,
+  turn on Allow Others to Join and, for X70, Maximize Compatibility if available.
+  Wait for Personal Hotspot activity indicating the camera joined, then return.
+- When Fujimod Opens offers **FugakuLink Enable Hotspot** on iOS 27. The signed
+  shortcut includes the app-open trigger for the installed build. In Shortcuts,
+  tap the shortcut name, tap Edit, expand Opened and turn on Automation.
+  Offer a captioned Picture in Picture guide during import and a direct Add
+  Shortcut option. On earlier systems, show the steps to create the automation.
+  Switching back to Fujimod also triggers it. Only turn on sharing. Never
+  restart the hotspot or reopen Fujimod from this automation.
+- **FugakuLink Personal Hotspot Settings** and **FugakuLink Wi-Fi Settings**
+  open Settings on demand. Run each by name and offer recovery after a
+  missing-shortcut error. Opening an import alone does not establish installation.
+
+**Proposed Action Button shortcuts** — Start Fujimod turns on Personal Hotspot
+and starts receiving. Restart Fujimod Hotspot confirms the interruption,
+turns sharing off, waits one second and turns it on before starting the receiver.
 
 **Record** keeps live view, shutter, focus, exposure compensation,
 shutter speed, aperture, ISO and white balance directly accessible where the

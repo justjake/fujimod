@@ -19,6 +19,19 @@ enum NetworkSettings: String, CaseIterable {
 
   func importURL() throws -> URL {
     let resource = self == .hotspot ? "PersonalHotspot" : "WiFi"
+    return try ShortcutFile.importURL(resource: resource, name: name)
+  }
+}
+
+enum ShortcutFile {
+  static let hotspotName = "FugakuLink Enable Hotspot"
+
+  static func hotspotAutomation() throws -> URL {
+    guard let bundle = Bundle.main.bundleIdentifier else { throw CocoaError(.fileNoSuchFile) }
+    return try importURL(resource: "EnableHotspot-" + bundle, name: hotspotName)
+  }
+
+  static func importURL(resource: String, name: String) throws -> URL {
     guard let signed = Bundle.main.url(forResource: resource + ".generated", withExtension: "shortcut") else {
       throw CocoaError(.fileNoSuchFile)
     }

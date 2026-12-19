@@ -1,5 +1,6 @@
-"""Reissue the two signed iOS Shortcuts with macOS Shortcuts when a route changes."""
+"""Reissue signed shortcuts on macOS. Use --automation-only to keep the Settings links."""
 
+import argparse
 import plistlib
 import subprocess
 import tempfile
@@ -57,18 +58,64 @@ def workflow(name: str, pane: str) -> bytes:
     )
 
 
-def main() -> None:
+def enable_hotspot(name: str, bundle: str) -> bytes:
+    return plistlib.dumps(
+        {
+            "WFWorkflowName": name,
+            "WFWorkflowClientVersion": "2700",
+            "WFWorkflowTypes": [],
+            "WFWorkflowInputContentItemClasses": [],
+            "WFWorkflowImportQuestions": [],
+            "WFWorkflowIcon": {
+                "WFWorkflowIconGlyphNumber": 59511,
+                "WFWorkflowIconStartColor": 463140863,
+            },
+            "WFWorkflowTriggers": [
+                {
+                    "WFTriggerIdentifier": "WFAppInFocusTrigger",
+                    "WFTriggerUUID": str(uuid.uuid4()).upper(),
+                    "WFTriggerSerializedParameters": {
+                        "WFSelectedApps": {"BundleIdentifier": bundle, "Name": "Fujimod"},
+                    },
+                }
+            ],
+            "WFWorkflowActions": [
+                {
+                    "WFWorkflowActionIdentifier": "is.workflow.actions.personalhotspot.set",
+                    "WFWorkflowActionParameters": {
+                        "UUID": str(uuid.uuid4()).upper(),
+                        "state": True,
+                    },
+                }
+            ],
+        },
+        fmt=plistlib.FMT_BINARY,
+    )
+
+
+def sign(name: str, resource: str, data: bytes) -> None:
     with tempfile.TemporaryDirectory() as directory:
+        source = Path(directory) / f"{name}.shortcut"
+        source.write_bytes(data)
+        signed = Path(directory) / f"{resource}.generated.shortcut"
+        subprocess.run(
+            ["shortcuts", "sign", "--mode", "anyone", "--input", source, "--output", signed],
+            check=True,
+        )
+        (RESOURCES / signed.name).write_bytes(signed.read_bytes())
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--automation-only", action="store_true")
+    if not parser.parse_args().automation_only:
         for label, pane in [("Wi-Fi", "WiFi"), ("Personal Hotspot", "PersonalHotspot")]:
             name = f"FugakuLink {label} Settings"
-            source = Path(directory) / f"{name}.shortcut"
-            source.write_bytes(workflow(name, pane))
-            signed = Path(directory) / f"{pane}.generated.shortcut"
-            subprocess.run(
-                ["shortcuts", "sign", "--mode", "anyone", "--input", source, "--output", signed],
-                check=True,
-            )
-            (RESOURCES / signed.name).write_bytes(signed.read_bytes())
+            sign(name, pane, workflow(name, pane))
+
+    name = "FugakuLink Enable Hotspot"
+    for bundle in ("com.openfugaku.companion", "com.fujimod.companion"):
+        sign(name, f"EnableHotspot-{bundle}", enable_hotspot(name, bundle))
 
 
 if __name__ == "__main__":

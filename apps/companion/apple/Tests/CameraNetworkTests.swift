@@ -15,6 +15,12 @@ import XCTest
     return try XCTUnwrap(URL(string: error + "?errorDomain=NSCocoaErrorDomain&errorCode=4"))
   }
 
+  func testSignedHotspotAutomation() throws {
+    let file = try ShortcutFile.hotspotAutomation()
+    XCTAssertEqual(file.lastPathComponent, "FugakuLink Enable Hotspot.shortcut")
+    XCTAssertTrue(try Data(contentsOf: file).starts(with: "AEA1".utf8))
+  }
+
   func testSettingsShortcuts() async throws {
     let suite = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

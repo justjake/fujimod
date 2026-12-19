@@ -66,6 +66,14 @@ targets:
       Debug: Companion.xcconfig
       Release: Companion.xcconfig
     postBuildScripts:
+      - name: Render the hotspot setup guide
+        inputFiles:
+          - $(SRCROOT)/render-hotspot-guide.swift
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/HotspotGuide.mp4
+        script: |
+          set -eu
+          xcrun --sdk macosx swift "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
       - name: Configure internal diagnostics
         basedOnDependencyAnalysis: false
         script: /bin/sh "$SRCROOT/configure-diagnostics.sh"
