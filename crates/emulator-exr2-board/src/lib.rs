@@ -4,7 +4,9 @@
 //! crates call [`register_board_builder`] so `Plan::build` reaches this crate.
 #[cfg(test)]
 mod tests;
-use fujimod_emulator_devices::graph::{DeviceGraph, Node as GraphNode, validate_mappings};
+use fujimod_emulator_devices::graph::{
+    ClockGate, DeviceGraph, Node as GraphNode, validate_mappings,
+};
 use fujimod_emulator_exr2_plan::construction::{Builder, Built, Constructors, constructors};
 use fujimod_emulator_exr2_plan::{AdapterFactory, BuiltBoard, Model, Plan};
 use fujimod_emulator_exr2_resources::{Resources, Wire};
@@ -205,6 +207,7 @@ fn build(
                 node.name
             ));
         }
+        let clock_gate = node.model.mmio_clock_gate();
         let made = if let Model::Adapter { adapter: spec } = &node.model {
             for name in &spec.wires {
                 resources.connect(name, id)?;
@@ -231,8 +234,24 @@ fn build(
         };
         match made {
             Built::Device(device) => {
+                let windows = node.windows.clone();
                 let actual = built.graph.register_windows(node.windows, device)?;
                 assert_eq!(actual, id);
+                if let Some((block, stall)) = clock_gate {
+                    for mapping in windows {
+                        built.graph.gate_mmio(
+                            actual,
+                            ClockGate {
+                                block: block.clone(),
+                                mapping,
+                                stall,
+                            },
+                        )?;
+                    }
+                }
+            }
+            Built::Nodes { .. } if clock_gate.is_some() => {
+                return Err(format!("{} cannot gate several devices", node.name));
             }
             Built::Nodes {
                 devices,

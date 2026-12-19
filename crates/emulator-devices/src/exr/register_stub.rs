@@ -8,11 +8,16 @@
 //! A write trigger raises an interrupt a declared delay after a write sets its bits. It may require bits in another
 //! retained word at the time of the write (a channel enable, say), and may latch bits into retained words when it
 //! fires (a completion status the handler then clears by writing), so a declared job start can complete.
+//!
+//! A block wired to a clock-gate latch answers only while that latch holds every bit of its mask; the board refuses
+//! other accesses as unclocked.
 use crate::bus::InterruptLine;
 use crate::{Cx, Device};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -101,6 +106,8 @@ struct State {
 pub struct RegisterStub {
     options: Options,
     state: State,
+    /// The clock-gate latch and the bits this block needs set in it.
+    clock: Option<(Arc<AtomicU32>, u32)>,
 }
 
 impl RegisterStub {
@@ -141,7 +148,17 @@ impl RegisterStub {
                 next_irq,
                 ..State::default()
             },
+            clock: None,
         })
+    }
+
+    /// Answer only while `latch` holds every bit of `mask`.
+    pub fn wire_clock(&mut self, latch: Arc<AtomicU32>, mask: u32) -> Result<(), String> {
+        if mask == 0 || self.clock.is_some() {
+            return Err("register stub clock gate needs one non-empty mask".into());
+        }
+        self.clock = Some((latch, mask));
+        Ok(())
     }
 
     fn word_offset(&self, address: u64) -> Option<u32> {
@@ -176,6 +193,12 @@ impl Device for RegisterStub {
 
     fn name(&self) -> &'static str {
         "register-stub"
+    }
+
+    fn mmio_clock_ready(&self, _window_base: u64, _now: u64) -> bool {
+        self.clock
+            .as_ref()
+            .is_none_or(|(latch, mask)| latch.load(Ordering::Acquire) & mask == *mask)
     }
 
     fn read(&mut self, cx: &mut Cx<'_>, address: u64, size: u8) -> u64 {
@@ -297,6 +320,23 @@ impl Device for RegisterStub {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wired_clock_gate_needs_every_mask_bit() {
+        let mut s = stub(vec![]);
+        assert!(s.mmio_clock_ready(0x1000, 0));
+        let latch = Arc::new(AtomicU32::new(0xc490_01b6));
+        s.wire_clock(latch.clone(), 0x14).unwrap();
+        assert!(s.wire_clock(latch.clone(), 0x14).is_err());
+        assert!(s.mmio_clock_ready(0x1000, 0));
+        latch.store(0xc490_01a6, Ordering::Release);
+        assert!(!s.mmio_clock_ready(0x1000, 0));
+        latch.store(0xc490_0182, Ordering::Release);
+        assert!(!s.mmio_clock_ready(0x1000, 0));
+        latch.store(0xc494_0196, Ordering::Release);
+        assert!(s.mmio_clock_ready(0x1000, 0));
+        assert!(stub(vec![]).wire_clock(latch, 0).is_err());
+    }
 
     fn stub(rules: Vec<Rule>) -> RegisterStub {
         RegisterStub::new(Options {
