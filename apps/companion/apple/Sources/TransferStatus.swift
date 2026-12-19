@@ -93,6 +93,7 @@ extension DeliveryActivity.ContentState {
       }
     }
     route.start(queue: .main)
+    ContactAlerts.shared.update([:], refresh: true)
     if let pending { render(pending) }
     pending = nil
     #if !targetEnvironment(simulator)
@@ -100,12 +101,14 @@ extension DeliveryActivity.ContentState {
       let center = UNUserNotificationCenter.current()
       if await center.notificationSettings().authorizationStatus == .notDetermined {
         _ = try? await center.requestAuthorization(options: [.alert])
+        ContactAlerts.shared.update(ContactAlerts.shared.expectations, refresh: true)
       }
     }
     #endif
   }
 
   func foreground() {
+    ContactAlerts.shared.update(ContactAlerts.shared.expectations, refresh: true)
     for receiver in receivers.values { receiver.start() }
   }
 
@@ -123,6 +126,13 @@ extension DeliveryActivity.ContentState {
   }
 
   private func update(_ cameras: [CameraProfile]) {
+    let expectations = cameras.compactMap { profile -> ContactExpectation? in
+      guard let camera = profile.playbackActive ? profile.playback : profile.sync else { return nil }
+      return ContactExpectation(camera: profile.id, endpoint: camera.id, name: profile.name,
+        expectAtMs: camera.activity.expectAtMs, alertAtMs: camera.activity.alertAtMs,
+        lastContactMs: camera.activity.lastContactMs)
+    }
+    ContactAlerts.shared.update(Dictionary(uniqueKeysWithValues: expectations.map { ($0.camera, $0) }))
     let ids = Set(cameras.filter { $0.sync != nil || $0.playback != nil }.map(\.id))
     for id in receivers.keys where !ids.contains(id) {
       receivers.removeValue(forKey: id)?.end()
@@ -170,6 +180,7 @@ extension DeliveryActivity.ContentState {
   }
 
   func stop() {
+    ContactAlerts.shared.update([:], refresh: true)
     monitor?.cancel()
     monitor = nil
     pending = nil
@@ -191,6 +202,7 @@ struct TransferDetails: View {
           .id(camera.id)
           .padding(.vertical, 5)
       }
+      MissedContactPrompt(endpoint: camera.id)
       if let issue = camera.issue { Text(issue).foregroundStyle(.orange) }
     }
     LabeledContent("Last Contact") {

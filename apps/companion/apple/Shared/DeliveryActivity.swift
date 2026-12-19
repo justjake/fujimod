@@ -8,7 +8,7 @@ struct DeliveryActivity: ActivityAttributes {
   var illustration: String?
 
   enum Phase: String, Codable {
-    case listening, connected, importing, paused, waiting, disconnected, complete
+    case listening, connected, importing, paused, waiting, disconnected, complete, standby, overdue
   }
 
   struct ContentState: Codable, Hashable {

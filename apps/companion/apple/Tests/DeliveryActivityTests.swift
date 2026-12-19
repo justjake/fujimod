@@ -34,4 +34,15 @@ import XCTest
     XCTAssertEqual(saved.completed, 5)
     XCTAssertEqual(saved.batch(at: saved.photo), 1)
   }
+
+  func testStandbyProjectsToOverdueWhenActivityKitMarksContentStale() {
+    let state = DeliveryActivity.ContentState(phase: .standby, stalePhase: .overdue)
+    let standby = Delivery(camera: "X70", state: state, stale: false)
+    XCTAssertTrue(standby.standby)
+    XCTAssertFalse(standby.waiting)
+    let overdue = Delivery(camera: "X70", state: state, stale: true)
+    XCTAssertEqual(overdue.phase, .overdue)
+    XCTAssertTrue(overdue.waiting)
+    XCTAssertFalse(overdue.standby)
+  }
 }
