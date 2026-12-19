@@ -93,7 +93,6 @@ extension DeliveryActivity.ContentState {
       }
     }
     route.start(queue: .main)
-    ContactAlerts.shared.update([:], refresh: true)
     if let pending { render(pending) }
     pending = nil
     #if !targetEnvironment(simulator)
@@ -101,14 +100,14 @@ extension DeliveryActivity.ContentState {
       let center = UNUserNotificationCenter.current()
       if await center.notificationSettings().authorizationStatus == .notDetermined {
         _ = try? await center.requestAuthorization(options: [.alert])
-        ContactAlerts.shared.update(ContactAlerts.shared.expectations, refresh: true)
+        ContactAlerts.shared.refresh()
       }
     }
     #endif
   }
 
   func foreground() {
-    ContactAlerts.shared.update(ContactAlerts.shared.expectations, refresh: true)
+    ContactAlerts.shared.refresh()
     for receiver in receivers.values { receiver.start() }
   }
 
@@ -118,6 +117,7 @@ extension DeliveryActivity.ContentState {
       contacts = contacts.filter { ids.contains($0.key) }
       UserDefaults.standard.set(contacts, forKey: Self.contactsKey)
     }
+    if view.book != nil { updateContactAlerts(view.cameras) }
     if monitor == nil {
       pending = view
     } else {
@@ -125,14 +125,23 @@ extension DeliveryActivity.ContentState {
     }
   }
 
-  private func update(_ cameras: [CameraProfile]) {
-    let expectations = cameras.compactMap { profile -> ContactExpectation? in
-      guard let camera = profile.playbackActive ? profile.playback : profile.sync else { return nil }
-      return ContactExpectation(camera: profile.id, endpoint: camera.id, name: profile.name,
-        expectAtMs: camera.activity.expectAtMs, alertAtMs: camera.activity.alertAtMs,
-        lastContactMs: camera.activity.lastContactMs)
+  private func updateContactAlerts(_ cameras: [CameraProfile]) {
+    var paired: [String: Set<String>] = [:]
+    var authenticated: [String: Int64] = [:]
+    var projections: [String: ContactExpectation] = [:]
+    for profile in cameras {
+      let endpoints = [profile.sync, profile.playback].compactMap { $0 }
+      paired[profile.id] = Set(endpoints.map(\.id))
+      authenticated[profile.id] = endpoints.compactMap { $0.activity.lastContactMs }.max()
+      guard let camera = profile.playbackActive ? profile.playback : profile.sync else { continue }
+      projections[profile.id] = ContactExpectation(camera: profile.id, endpoint: camera.id,
+        name: profile.name, expectAtMs: camera.activity.expectAtMs,
+        alertAtMs: camera.activity.alertAtMs, lastContactMs: camera.activity.lastContactMs)
     }
-    ContactAlerts.shared.update(Dictionary(uniqueKeysWithValues: expectations.map { ($0.camera, $0) }))
+    ContactAlerts.shared.render(projections, pairedEndpoints: paired, authenticatedContacts: authenticated)
+  }
+
+  private func update(_ cameras: [CameraProfile]) {
     let ids = Set(cameras.filter { $0.sync != nil || $0.playback != nil }.map(\.id))
     for id in receivers.keys where !ids.contains(id) {
       receivers.removeValue(forKey: id)?.end()
@@ -180,7 +189,7 @@ extension DeliveryActivity.ContentState {
   }
 
   func stop() {
-    ContactAlerts.shared.update([:], refresh: true)
+    ContactAlerts.shared.stop()
     monitor?.cancel()
     monitor = nil
     pending = nil
@@ -208,10 +217,7 @@ struct TransferDetails: View {
     LabeledContent("Last Contact") {
       if let camera, let date = camera.lastContactMs.map({ Date(timeIntervalSince1970: Double($0) / 1000) })
         ?? TransferStatus.shared.contacts[camera.id] {
-        TimelineView(.periodic(from: date, by: 1)) { context in
-          if context.date.timeIntervalSince(date) < 2 { Text("Just now") }
-          else { Text(date, format: .relative(presentation: .numeric, unitsStyle: .abbreviated)) }
-        }.monospacedDigit()
+        Text(date, style: .relative).monospacedDigit()
       } else { Text("Never") }
     }
   }

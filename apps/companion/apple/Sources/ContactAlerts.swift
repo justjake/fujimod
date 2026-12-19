@@ -30,7 +30,7 @@ import UserNotifications
 }
 
 @MainActor final class ContactAlerts: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
-  static let shared = ContactAlerts(center: LocalContactAlertCenter())
+  static let shared = ContactAlerts(center: LocalContactAlertCenter(), defaults: .standard)
   @Published private(set) var expectations: [String: ContactExpectation] = [:]
   @Published private(set) var cameraRequested = false
   @Published private var dismissed: [String: String] = [:]
@@ -39,10 +39,29 @@ import UserNotifications
   private var installed: [String: ContactExpectation] = [:]
   private var operation: Task<Void, Never>?
   private var generation = 0
+  private static let recoveryKey = "ContactRecovery.v1"
+  private let defaults: UserDefaults?
+  private var remembered: [String: ContactExpectation]
+  private var restorable: [String: ContactExpectation]
+  private var lastContacts: [String: Int64]
+  private var validated = false
+  private var persisted: ContactRecoverySnapshot
 
-  init(center: ContactAlertCenter, now: @escaping () -> Date = Date.init) {
+  init(center: ContactAlertCenter, now: @escaping () -> Date = Date.init,
+       defaults: UserDefaults? = nil) {
     self.center = center
     self.now = now
+    self.defaults = defaults
+    let data = defaults?.data(forKey: Self.recoveryKey)
+    let snapshot = data.flatMap { try? JSONDecoder().decode(ContactRecoverySnapshot.self, from: $0) }
+      ?? ContactRecoverySnapshot()
+    persisted = snapshot
+    remembered = snapshot.expectations
+    restorable = snapshot.expectations
+    lastContacts = snapshot.lastContacts
+    super.init()
+    dismissed = snapshot.dismissed
+    // Do not expose or schedule saved state until the restored pairing book confirms it.
   }
 
   // Install at App initialization so a notification that launches the app can
@@ -50,30 +69,85 @@ import UserNotifications
   func install() { UNUserNotificationCenter.current().delegate = self }
   func consumedCameraRequest() { cameraRequested = false }
 
+  // Call only after the pairing book has loaded. An empty startup projection is
+  // not a clear; a newer authenticated contact, stop, dismissal or unpair is.
+  func render(_ projections: [String: ContactExpectation],
+              pairedEndpoints: [String: Set<String>], authenticatedContacts: [String: Int64]) {
+    for (id, contact) in authenticatedContacts {
+      lastContacts[id] = max(lastContacts[id] ?? contact, contact)
+    }
+    func eligible(_ value: ContactExpectation) -> Bool {
+      guard pairedEndpoints[value.camera]?.contains(value.endpoint) == true else { return false }
+      if let contact = lastContacts[value.camera] {
+        guard let prior = value.lastContactMs, prior >= contact else { return false }
+      }
+      return true
+    }
+    restorable = restorable.filter { eligible($0.value) }
+    var next = restorable
+    for (id, projection) in projections where eligible(projection) {
+      next[id] = projection
+      restorable.removeValue(forKey: id)
+    }
+    update(next)
+  }
+
   func update(_ next: [String: ContactExpectation], refresh: Bool = false) {
-    guard refresh || expectations != next else { return }
-    expectations = next
-    dismissed = dismissed.filter { next[$0.key]?.token == $0.value }
-    reconcile(refresh: refresh)
+    let changed = !validated || expectations != next
+    validated = true
+    for (id, old) in remembered where next[id] == nil {
+      dismissed[id] = old.contactToken
+    }
+    restorable = restorable.filter { next[$0.key] != nil }
+    remembered = next
+    if expectations != next { expectations = next }
+    persist()
+    if changed || refresh { reconcile(refresh: refresh) }
+  }
+
+  func refresh() {
+    guard validated else { return }
+    reconcile(refresh: true)
+  }
+
+  func stop() {
+    restorable.removeAll()
+    update([:], refresh: true)
+  }
+
+  private func persist() {
+    guard let defaults else { return }
+    let snapshot = ContactRecoverySnapshot(expectations: remembered, dismissed: dismissed,
+      lastContacts: lastContacts)
+    guard snapshot != persisted else { return }
+    if let data = try? JSONEncoder().encode(snapshot) {
+      defaults.set(data, forKey: Self.recoveryKey)
+      persisted = snapshot
+    }
+  }
+
+  func expectation(endpoint: String) -> ContactExpectation? {
+    expectations.values.first { $0.endpoint == endpoint && dismissed[$0.camera] != $0.contactToken }
   }
 
   func prompt(endpoint: String, at date: Date) -> ContactExpectation? {
     expectations.values.first {
-      $0.endpoint == endpoint && $0.overdue(at: date) && dismissed[$0.camera] != $0.token
+      $0.endpoint == endpoint && $0.overdue(at: date) && dismissed[$0.camera] != $0.contactToken
     }
   }
 
   func dismiss(_ expectation: ContactExpectation) {
-    guard expectations[expectation.camera]?.token == expectation.token else { return }
-    dismissed[expectation.camera] = expectation.token
-    reconcile(refresh: false)
+    guard remembered[expectation.camera]?.token == expectation.token else { return }
+    dismissed[expectation.camera] = expectation.contactToken
+    persist()
+    if validated { reconcile(refresh: false) }
   }
 
   func isCurrent(_ request: UNNotificationRequest) -> Bool {
     guard let camera = request.content.userInfo["camera"] as? String,
       let expectation = expectations[camera], request.identifier == expectation.identifier,
       expectation.matches(request.content.userInfo), expectation.overdue(at: now()),
-      dismissed[camera] != expectation.token else { return false }
+      dismissed[camera] != expectation.contactToken else { return false }
     return true
   }
 
@@ -89,7 +163,7 @@ import UserNotifications
       let identifiers = await center.identifiers()
       let allowed = await center.authorized()
       guard version == generation else { return }
-      let desired = expectations.filter { dismissed[$0.key] != $0.value.token }
+      let desired = expectations.filter { dismissed[$0.key] != $0.value.contactToken }
       let keep = Set(desired.values.map(\.identifier))
       center.remove(Array(identifiers.subtracting(allowed ? keep : [])))
       for (id, old) in installed where refresh || !allowed || desired[id] != old {
@@ -120,7 +194,13 @@ import UserNotifications
     }
   }
 
-  func settled() async { await operation?.value }
+  func settled() async {
+    var version: Int
+    repeat {
+      version = generation
+      await operation?.value
+    } while version != generation
+  }
 
   nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
     willPresent notification: UNNotification,
@@ -140,7 +220,12 @@ import UserNotifications
   nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
     didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
     Task { @MainActor in
-      if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+      if response.actionIdentifier == UNNotificationDismissActionIdentifier,
+         let camera = response.notification.request.content.userInfo["camera"] as? String,
+         let expectation = expectations[camera] ?? remembered[camera],
+         expectation.matches(response.notification.request.content.userInfo) {
+        dismiss(expectation)
+      } else if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
         // Even a stale tap only opens Camera. It never runs a settings shortcut.
         cameraRequested = true
       }
@@ -154,17 +239,35 @@ struct MissedContactPrompt: View {
   @ObservedObject private var alerts = ContactAlerts.shared
   @Environment(SettingsShortcuts.self) private var shortcuts
 
+  @State private var date = Date.now
+
   var body: some View {
-    TimelineView(.periodic(from: .now, by: 1)) { context in
-      if let expectation = alerts.prompt(endpoint: endpoint, at: context.date) {
+    let expectation = alerts.expectation(endpoint: endpoint)
+    Group {
+      if let expectation, expectation.overdue(at: date) {
         VStack(alignment: .leading, spacing: 10) {
           Label("Camera Contact Overdue", systemImage: "exclamationmark.triangle.fill")
             .foregroundStyle(.orange)
+          Text("If the camera is off, turn it on. If Sync is paused, resume it on the camera. If the hotspot is unavailable, open Personal Hotspot or try Hotspot Recovery.")
+            .font(.subheadline).foregroundStyle(.secondary)
           Button("Open Personal Hotspot") { Task { await shortcuts.request(.hotspot) } }
           Button("Open Hotspot and Return") { Task { await shortcuts.request(.recovery) } }
           Button("Dismiss", role: .cancel) { alerts.dismiss(expectation) }
         }.buttonStyle(.borderless).padding(.vertical, 5)
       }
+    }
+    .task(id: expectation?.token) {
+      date = .now
+      guard let expectation else { return }
+      let delay = expectation.alertDate.timeIntervalSinceNow
+      if delay > 0 {
+        do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+        guard !Task.isCancelled else { return }
+        date = .now
+      }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+      date = .now
     }
   }
 }

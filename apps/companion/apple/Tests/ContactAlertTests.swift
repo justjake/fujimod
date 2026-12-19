@@ -127,6 +127,121 @@ import XCTest
     await alerts.settled()
     XCTAssertEqual(center.delivered, ["incoming.camera"])
   }
+
+  private func withRecoveryStore(_ test: (UserDefaults) async throws -> Void) async rethrows {
+    let suite = "ContactRecoveryTests." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    try await test(defaults)
+  }
+
+  func testColdLaunchRestoresOnlyAfterPairingValidationWithoutReplayingExpiredAlert() async {
+    await withRecoveryStore { defaults in
+      let value = expectation()
+      let first = ContactAlerts(center: FakeContactAlertCenter(), now: { self.before }, defaults: defaults)
+      first.update([value.camera: value])
+      await first.settled()
+      let center = FakeContactAlertCenter()
+      let time = Date(timeIntervalSince1970: 200)
+      let restored = ContactAlerts(center: center, now: { time }, defaults: defaults)
+      XCTAssertNil(restored.prompt(endpoint: "sync", at: time))
+      restored.refresh() // Foreground can arrive before the pairing book.
+      await restored.settled()
+      restored.render([:], pairedEndpoints: [value.camera: [value.endpoint]], authenticatedContacts: [:])
+      await restored.settled()
+      XCTAssertEqual(restored.prompt(endpoint: "sync", at: time), value)
+      XCTAssertTrue(center.additions.isEmpty)
+      XCTAssertTrue(center.pending.isEmpty)
+    }
+  }
+
+  func testNewerContactClearsSavedPromptAndRejectsOldProjectionAcrossAnotherLaunch() async {
+    await withRecoveryStore { defaults in
+      let value = expectation()
+      let first = ContactAlerts(center: FakeContactAlertCenter(), defaults: defaults)
+      first.update([value.camera: value])
+      await first.settled()
+      let second = ContactAlerts(center: FakeContactAlertCenter(), defaults: defaults)
+      second.render([:], pairedEndpoints: [value.camera: [value.endpoint]],
+        authenticatedContacts: [value.camera: 120_000])
+      await second.settled()
+      XCTAssertTrue(second.expectations.isEmpty)
+      let third = ContactAlerts(center: FakeContactAlertCenter(), defaults: defaults)
+      third.render([value.camera: value], pairedEndpoints: [value.camera: [value.endpoint]],
+        authenticatedContacts: [:])
+      await third.settled()
+      XCTAssertTrue(third.expectations.isEmpty)
+    }
+  }
+
+  func testDismissStopAndUnpairSurviveProcessDeathAndRejectSameContactWithNewDeadline() async {
+    for action in ["dismiss", "stop", "unpair"] {
+      await withRecoveryStore { defaults in
+        let value = expectation()
+        let first = ContactAlerts(center: FakeContactAlertCenter(), defaults: defaults)
+        first.update([value.camera: value])
+        switch action {
+        case "dismiss": first.dismiss(value)
+        case "stop": first.stop()
+        default: first.render([:], pairedEndpoints: [:], authenticatedContacts: [:])
+        }
+        await first.settled()
+        let center = FakeContactAlertCenter()
+        let time = Date(timeIntervalSince1970: 200)
+        let restored = ContactAlerts(center: center, now: { time }, defaults: defaults)
+        restored.render([:], pairedEndpoints: [value.camera: [value.endpoint]], authenticatedContacts: [:])
+        await restored.settled()
+        XCTAssertNil(restored.prompt(endpoint: "sync", at: time), action)
+        // A changed deadline alone is not new authenticated contact.
+        let changed = expectation(due: 210_000, alert: 215_000)
+        restored.render([changed.camera: changed], pairedEndpoints: [changed.camera: [changed.endpoint]],
+          authenticatedContacts: [changed.camera: 100_000])
+        await restored.settled()
+        XCTAssertNil(restored.prompt(endpoint: "sync", at: Date(timeIntervalSince1970: 220)), action)
+        XCTAssertTrue(center.additions.isEmpty, action)
+      }
+    }
+  }
+
+  func testSavedEndpointMustStillBePairedAndLiveClearIsNotRestored() async {
+    await withRecoveryStore { defaults in
+      let value = expectation()
+      let first = ContactAlerts(center: FakeContactAlertCenter(), defaults: defaults)
+      first.update([value.camera: value])
+      await first.settled()
+      let restored = ContactAlerts(center: FakeContactAlertCenter(), defaults: defaults)
+      restored.render([:], pairedEndpoints: [value.camera: ["different-endpoint"]], authenticatedContacts: [:])
+      await restored.settled()
+      XCTAssertTrue(restored.expectations.isEmpty)
+      let next = expectation(due: 220_000, alert: 225_000, contact: 210_000)
+      restored.render([next.camera: next], pairedEndpoints: [next.camera: [next.endpoint]],
+        authenticatedContacts: [next.camera: 210_000])
+      await restored.settled()
+      restored.render([:], pairedEndpoints: [next.camera: [next.endpoint]], authenticatedContacts: [:])
+      await restored.settled()
+      XCTAssertTrue(restored.expectations.isEmpty)
+    }
+  }
+
+  func testDismissDuringInFlightAddCancelsAndRemainsDismissedOnRelaunch() async {
+    await withRecoveryStore { defaults in
+      let value = expectation()
+      let center = FakeContactAlertCenter()
+      center.holdAdd = true
+      let first = ContactAlerts(center: center, now: { self.before }, defaults: defaults)
+      first.update([value.camera: value])
+      while center.resumeAdd == nil { await Task.yield() }
+      first.dismiss(value)
+      center.resumeAdd?.resume()
+      await first.settled()
+      XCTAssertTrue(center.pending.isEmpty)
+      let restored = ContactAlerts(center: center, now: { Date(timeIntervalSince1970: 200) }, defaults: defaults)
+      restored.render([:], pairedEndpoints: [value.camera: [value.endpoint]], authenticatedContacts: [:])
+      await restored.settled()
+      XCTAssertNil(restored.prompt(endpoint: "sync", at: Date(timeIntervalSince1970: 200)))
+    }
+  }
+
 }
 
 @MainActor private final class FakeContactAlertCenter: ContactAlertCenter {
