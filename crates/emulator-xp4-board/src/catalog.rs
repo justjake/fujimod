@@ -1925,7 +1925,8 @@ mod tests {
             if let Some(peer) = fields.get("checksum_power_spi") {
                 peers += 1;
                 assert_eq!(peer.as_array().unwrap().len(), 9, "{id}");
-                if id != "xe4-201-handoff" {
+                // The X-E4 and the X-S10 declare the wake alarm their restart arms.
+                if id != "xe4-201-handoff" && !id.starts_with("xs10-") {
                     assert!(!fields.contains_key("checksum_power_alarm"), "{id}");
                 }
                 if !id.starts_with("xs10-") {

@@ -591,6 +591,35 @@ pub struct PowerOff {
     /// power-off tests one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boot_flag: Option<BootFlag>,
+    /// Stored configuration bytes that make the alarm wake boot as a normal
+    /// start, where the alarm boot tests them. The restart requires each byte to
+    /// read `value` and writes none of them: storing them is a separate,
+    /// persistent change the camera owner approves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake_configuration: Option<WakeConfiguration>,
+}
+
+/// Configuration bytes the stock alarm wake reads before it boots. With every
+/// byte at `value` an alarm wake stores `boot_cause` and boots as a normal start
+/// instead of resuming an interval session or cutting power again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "emscripten")),
+    derive(tsify::Tsify)
+)]
+pub struct WakeConfiguration {
+    /// Word holding the address of the configuration bytes in RAM.
+    pub pointer: u64,
+    /// Configuration keys: byte offsets from that address.
+    pub keys: Vec<u32>,
+    /// The value every key must hold.
+    pub value: u8,
+    /// Stock routine that tests the keys on an alarm wake.
+    pub alarm_wake: u64,
+    /// Boot cause the routine stores when every key holds the value.
+    pub boot_cause: u32,
 }
 
 /// A byte the alarm boot tests for a normal boot. Without the bit, the wake
@@ -758,6 +787,9 @@ impl FirmwareRestart {
         }
         if power_off.alarm.seconds.is_empty() {
             return fail("alarm seconds registers are required");
+        }
+        if power_off.wake_configuration.is_some() {
+            return fail("a wake-deadline restart carries no alarm-wake configuration");
         }
         if let Some(flag) = &power_off.boot_flag {
             if m.transport.is_none() {
@@ -959,6 +991,20 @@ impl FirmwareRestart {
                 && !flag.mask.is_power_of_two()
             {
                 return fail("a boot flag is a single bit");
+            }
+            if let Some(wake) = &power_off.wake_configuration {
+                if power_off.boot_flag.is_some() {
+                    return fail("a configured alarm wake sets no interval boot flag");
+                }
+                if wake.pointer == 0
+                    || wake.alarm_wake == 0
+                    || wake.keys.is_empty()
+                    || !wake.keys.contains(&configuration.enable_key)
+                {
+                    return fail(
+                        "a configured alarm wake names its pointer, routine and the sender's enable key",
+                    );
+                }
             }
             if power_off.request_deadline_offset != Some(deadline.payload_offset) {
                 return fail("the power-off reads the deadline the queue carries");
