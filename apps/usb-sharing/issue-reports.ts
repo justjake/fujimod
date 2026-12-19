@@ -268,7 +268,9 @@ export class IssueReports extends DurableObject<Env> {
         if (response.ok) {
           const issue = await response.json<{ html_url: string }>();
           if (
-            /^https:\/\/github\.com\/openfugaku\/openfugaku-tools\/issues\/[1-9][0-9]*$/.test(issue.html_url)
+            /^https:\/\/github\.com\/openfugaku\/openfugaku-tools\/issues\/[1-9][0-9]*$/.test(
+              issue.html_url,
+            )
           ) {
             await this.ctx.storage.put(id, {
               state: 'submitted',

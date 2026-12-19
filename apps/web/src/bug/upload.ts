@@ -46,7 +46,9 @@ export async function submitReport(
   if (
     receipt.id !== id ||
     (receipt.issueURL &&
-      !/^https:\/\/github\.com\/openfugaku\/openfugaku-tools\/issues\/[1-9][0-9]*$/.test(receipt.issueURL))
+      !/^https:\/\/github\.com\/openfugaku\/openfugaku-tools\/issues\/[1-9][0-9]*$/.test(
+        receipt.issueURL,
+      ))
   )
     throw Error('The server did not confirm that your report was saved.');
   return receipt;

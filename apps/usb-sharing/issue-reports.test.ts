@@ -196,9 +196,14 @@ for (const [shareContact, shareFiles] of [
     const mf = await runtime({
       bindings: { GITHUB_ISSUES_TOKEN: 'test-only' },
       outboundService: async (request) => {
-        assert.equal(request.url, 'https://api.github.com/repos/openfugaku/openfugaku-tools/issues');
+        assert.equal(
+          request.url,
+          'https://api.github.com/repos/openfugaku/openfugaku-tools/issues',
+        );
         issues.push((await request.json()) as (typeof issues)[number]);
-        return Response.json({ html_url: 'https://github.com/openfugaku/openfugaku-tools/issues/123' });
+        return Response.json({
+          html_url: 'https://github.com/openfugaku/openfugaku-tools/issues/123',
+        });
       },
     });
     try {
