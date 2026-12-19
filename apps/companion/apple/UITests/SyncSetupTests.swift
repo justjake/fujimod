@@ -31,7 +31,6 @@ import XCTest
   #endif
 
   func testHotspotSetupForPairedCamera() throws {
-    guard #available(iOS 27, *) else { throw XCTSkip("Shortcut triggers require iOS 27") }
     continueAfterFailure = false
     let app = XCUIApplication()
     app.launchArguments = ["-LiveTestPeer", "YES", "-receive", "NO", "-RemoteDiagnostics", "NO",
@@ -50,6 +49,8 @@ import XCTest
     capture("HotspotSetup")
     app.buttons["When Fujimod Opens"].tap()
     XCTAssertTrue(app.buttons["Add Shortcut"].waitForExistence(timeout: 6))
+    XCTAssertTrue(app.staticTexts["1. Add Fujimod iPhone if it isn’t already installed."].exists)
+    XCTAssertTrue(app.staticTexts["3. Add a Text action containing enable, then Run Shortcut → Fujimod iPhone with that text as input."].exists)
     capture("HotspotAutomation")
     let watch = app.buttons["Watch Video Guide"]
     if watch.exists {
@@ -65,7 +66,7 @@ import XCTest
     app.buttons["Add Shortcut"].tap()
     let shortcuts = XCUIApplication(bundleIdentifier: "com.apple.shortcuts")
     XCTAssertTrue(shortcuts.wait(for: .runningForeground, timeout: 30))
-    XCTAssertTrue(shortcuts.staticTexts["FugakuLink Enable Hotspot"].firstMatch.waitForExistence(timeout: 20))
+    XCTAssertTrue(shortcuts.staticTexts["Fujimod iPhone"].firstMatch.waitForExistence(timeout: 20))
     XCTAssertTrue(shortcuts.buttons["Add Shortcut"].waitForExistence(timeout: 10))
     capture("HotspotAutomationImport")
   }

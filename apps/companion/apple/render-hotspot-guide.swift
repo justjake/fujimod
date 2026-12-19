@@ -3,12 +3,12 @@ import AppKit
 import AVFoundation
 
 let steps = [
-  ("In Shortcuts, tap", "Add Shortcut"),
-  ("Tap the shortcut title", "FugakuLink\nEnable Hotspot"),
-  ("At the top right, tap", "Edit"),
-  ("Tap the arrow", "Opened"),
-  ("Turn on the switch", "Automation"),
-  ("Return to the app", "Open Fujimod"),
+  ("Add once, or reuse", "Fujimod iPhone"),
+  ("Create App automation", "Fujimod\nIs Opened"),
+  ("Choose", "Run Immediately"),
+  ("Add Text action", "enable"),
+  ("Run Shortcut with Text", "Fujimod iPhone"),
+  ("Save, then return", "Open Fujimod"),
 ]
 let width = 960, height = 540
 let output = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -55,28 +55,10 @@ func draw(_ step: Int, in buffer: CVPixelBuffer) {
         i <= step ? blue : NSColor(white: 0.29, alpha: 1))
   }
   title(steps[step].0, 66, 367)
-  box(CGRect(x: 76, y: 60, width: 808, height: 227), 54, step == 4 ? .darkGray : blue)
-  switch step {
-  case 3:
-    title(steps[step].1, 84, 175, 406)
-    NSColor.white.setStroke()
-    let arrow = NSBezierPath()
-    arrow.move(to: NSPoint(x: 610, y: 205))
-    arrow.line(to: NSPoint(x: 643, y: 173))
-    arrow.line(to: NSPoint(x: 610, y: 141))
-    arrow.lineWidth = 15
-    arrow.lineCapStyle = .round
-    arrow.lineJoinStyle = .round
-    arrow.stroke()
-  case 4:
-    title(steps[step].1, 76, 175, 362)
-    box(CGRect(x: 624, y: 113, width: 198, height: 120), 60, .systemGreen)
-    box(CGRect(x: 712, y: 123, width: 100, height: 100), 50, .white)
-  default:
-    let lines = steps[step].1.components(separatedBy: "\n")
-    for (index, line) in lines.enumerated() {
-      title(line, 78, lines.count == 1 ? 175 : (index == 0 ? 222 : 129))
-    }
+  box(CGRect(x: 76, y: 60, width: 808, height: 227), 54, blue)
+  let lines = steps[step].1.components(separatedBy: "\n")
+  for (index, line) in lines.enumerated() {
+    title(line, 78, lines.count == 1 ? 175 : (index == 0 ? 222 : 129))
   }
 }
 

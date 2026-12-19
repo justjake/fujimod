@@ -110,19 +110,12 @@ struct HotspotSetup: View {
 
 private struct HotspotAutomation: View {
   @Environment(\.scenePhase) private var phase
-  @State private var importFailed = false
+  @Environment(SettingsShortcuts.self) private var shortcuts
   @State private var showingGuide = false
   @State private var preview: AVPlayer?
 
   private func addShortcut() {
-    Task {
-      guard let file = try? ShortcutFile.hotspotAutomation(),
-            await UIApplication.shared.open(file) else {
-        showingGuide = false
-        importFailed = true
-        return
-      }
-    }
+    Task { await shortcuts.add(.enable) }
   }
 
   var body: some View {
@@ -133,35 +126,29 @@ private struct HotspotAutomation: View {
       } footer: {
         Text("This also runs when you switch back to Fujimod. Leaving the app keeps the hotspot on.")
       }
-      if #available(iOS 27, *), !importFailed {
-        Section {
-          Text("1. Add FugakuLink Enable Hotspot in Shortcuts.")
-          Text("2. Tap the shortcut’s name, then tap Edit.")
-          Text("3. Tap the arrow next to Opened and turn on Automation.")
-          Text("4. Switch back to Fujimod to try it.")
-        }
-        Section {
-          if showingGuide {
-            HotspotGuide(onStart: addShortcut, onStop: { showingGuide = false })
-              .aspectRatio(16 / 9, contentMode: .fit)
-              .listRowInsets(EdgeInsets())
-          } else if HotspotGuide.available {
-            Button { showingGuide = true } label: {
-              Label("Add with Video Guide", systemImage: "pip.enter")
-            }
-          } else if let movie = HotspotGuide.movie {
-            Button { preview = AVPlayer(url: movie) } label: {
-              Label("Watch Video Guide", systemImage: "play.rectangle")
-            }
+      Section("In Shortcuts") {
+        Text("1. Add Fujimod iPhone if it isn’t already installed.")
+        Text("2. Create an App automation for Fujimod, choose Is Opened and Run Immediately.")
+        Text("3. Add a Text action containing enable, then Run Shortcut → Fujimod iPhone with that text as input.")
+        Text("4. Save, then switch back to Fujimod to try it.")
+      } footer: {
+        Text("Reuse the same Fujimod iPhone shortcut for Settings, recovery and this automation.")
+      }
+      Section {
+        if showingGuide {
+          HotspotGuide(onStart: addShortcut, onStop: { showingGuide = false })
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .listRowInsets(EdgeInsets())
+        } else if HotspotGuide.available {
+          Button { showingGuide = true } label: {
+            Label("Add with Video Guide", systemImage: "pip.enter")
           }
-          Button("Add Shortcut", action: addShortcut).disabled(showingGuide)
+        } else if let movie = HotspotGuide.movie {
+          Button { preview = AVPlayer(url: movie) } label: {
+            Label("Watch Video Guide", systemImage: "play.rectangle")
+          }
         }
-      } else {
-        Section("In Shortcuts") {
-          if importFailed { Text("Couldn’t open the shortcut. Set it up manually instead.") }
-          Text("Choose the App automation, select Fujimod and choose Is Opened.")
-          Text("Choose Run Immediately. Add Set Personal Hotspot, set it to On and save.")
-        }
+        Button("Add Shortcut", action: addShortcut).disabled(showingGuide)
       }
     }
     .sheet(isPresented: Binding(get: { preview != nil }, set: { if !$0 { preview = nil } })) {
@@ -173,6 +160,9 @@ private struct HotspotAutomation: View {
           .toolbar { Button("Done") { preview = nil } }
       }
       .presentationDetents([.medium])
+    }
+    .onChange(of: shortcuts.prompt) { _, prompt in
+      if prompt != nil { showingGuide = false }
     }
     .onChange(of: phase) { _, phase in
       if phase == .active { showingGuide = false }

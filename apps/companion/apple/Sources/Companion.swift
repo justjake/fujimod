@@ -64,7 +64,7 @@ struct Root: View {
         }
       } message: { prompt in
         switch prompt.kind {
-        case .setup: Text("Add this shortcut once, then return to Fujimod to run it.")
+        case .setup: Text("Add Fujimod iPhone once for Wi-Fi, hotspot and recovery. Then return to Fujimod and run it.")
         case .failed: Text("The shortcut couldn’t run. If you deleted or renamed it, add it again.")
         case .unavailable: Text("Open Settings → \(prompt.pane.settingsPane) manually.")
         }
