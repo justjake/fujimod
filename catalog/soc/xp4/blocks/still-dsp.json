@@ -3,7 +3,7 @@
   "schema": 1,
   "id": "still-dsp",
   "base": 4194304000,
-  "size": 4096,
+  "size": 32768,
   "kind": "imaging-controller",
   "interrupts": [
     {
