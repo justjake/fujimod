@@ -126,10 +126,6 @@ import UserNotifications
     }
   }
 
-  func expectation(endpoint: String) -> ContactExpectation? {
-    expectations.values.first { $0.endpoint == endpoint && dismissed[$0.camera] != $0.contactToken }
-  }
-
   func prompt(endpoint: String, at date: Date) -> ContactExpectation? {
     expectations.values.first {
       $0.endpoint == endpoint && $0.overdue(at: date) && dismissed[$0.camera] != $0.contactToken
@@ -235,40 +231,19 @@ import UserNotifications
 }
 
 struct MissedContactPrompt: View {
-  let endpoint: String
-  @ObservedObject private var alerts = ContactAlerts.shared
+  let expectation: ContactExpectation
   @Environment(SettingsShortcuts.self) private var shortcuts
 
-  @State private var date = Date.now
-
   var body: some View {
-    let expectation = alerts.expectation(endpoint: endpoint)
-    Group {
-      if let expectation, expectation.overdue(at: date) {
-        VStack(alignment: .leading, spacing: 10) {
-          Label("Camera Contact Overdue", systemImage: "exclamationmark.triangle.fill")
-            .foregroundStyle(.orange)
-          Text("If the camera is off, turn it on. If Sync is paused, resume it on the camera. If the hotspot is unavailable, open Personal Hotspot or try Hotspot Recovery.")
-            .font(.subheadline).foregroundStyle(.secondary)
-          Button("Open Personal Hotspot") { Task { await shortcuts.request(.hotspot) } }
-          Button("Open Hotspot and Return") { Task { await shortcuts.request(.recovery) } }
-          Button("Dismiss", role: .cancel) { alerts.dismiss(expectation) }
-        }.buttonStyle(.borderless).padding(.vertical, 5)
-      }
-    }
-    .task(id: expectation?.token) {
-      date = .now
-      guard let expectation else { return }
-      let delay = expectation.alertDate.timeIntervalSinceNow
-      if delay > 0 {
-        do { try await Task.sleep(for: .seconds(delay)) } catch { return }
-        guard !Task.isCancelled else { return }
-        date = .now
-      }
-    }
-    .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-      date = .now
-    }
+    VStack(alignment: .leading, spacing: 6) {
+      Label(expectation.name + " · Contact Overdue", systemImage: "exclamationmark.triangle.fill")
+        .font(.headline).foregroundStyle(.orange)
+      Text("The camera may be off, Fujimod may have paused in the background, or Personal Hotspot may be unavailable.")
+        .font(.subheadline).foregroundStyle(.secondary)
+    }.padding(.vertical, 4)
+    Button("Open Personal Hotspot") { Task { await shortcuts.request(.hotspot) } }
+    Button("Open Hotspot and Return") { Task { await shortcuts.request(.recovery) } }
+    Button("Dismiss", role: .cancel) { ContactAlerts.shared.dismiss(expectation) }
   }
 }
 #endif

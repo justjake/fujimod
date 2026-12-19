@@ -211,7 +211,6 @@ struct TransferDetails: View {
           .id(camera.id)
           .padding(.vertical, 5)
       }
-      MissedContactPrompt(endpoint: camera.id)
       if let issue = camera.issue { Text(issue).foregroundStyle(.orange) }
     }
     LabeledContent("Last Contact") {
