@@ -3,8 +3,8 @@
 //! The boot ROM loads the file to the SRAM base and enters it there. Offset zero
 //! branches to the loader, placed above the stock stack and below the boot
 //! workspace. The loader copies the installed header and setup from serial NOR,
-//! runs them, reads `FUJIMOD.BIN` from the SD card and redirects the reset
-//! stage's section 4 load to a stub that patches the loaded section.
+//! runs them, reads stage 3 from the SD card's release store and redirects the
+//! reset stage's section 4 load to a stub that patches the loaded section.
 //! `marble_init.bin` carries no firmware bytes, and nothing writes internal flash.
 use super::{
     BoardLayout, ExtensionAlignment, Setup, bind_transfer_clock, branch, check_flash_lamp,
