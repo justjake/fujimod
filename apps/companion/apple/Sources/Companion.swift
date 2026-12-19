@@ -1,8 +1,15 @@
+import Combine
 import CompanionTypes
 import SwiftUI
 
 @main struct Companion: App {
   @StateObject private var session = Session()
+  init() {
+    #if os(iOS)
+      ContactAlerts.shared.install()
+    #endif
+  }
+
   var body: some Scene {
     WindowGroup {
       Root().environmentObject(session)
@@ -29,6 +36,13 @@ struct Root: View {
       }
     }.reviewAccessory(session)
       .environment(shortcuts)
+      #if os(iOS)
+        .onReceive(ContactAlerts.shared.$cameraRequested.receive(on: DispatchQueue.main)) { requested in
+          guard requested else { return }
+          session.send(.navigate(.camera))
+          ContactAlerts.shared.consumedCameraRequest()
+        }
+      #endif
       .cameraRegistration(session)
       .modifier(ImportConfirmation())
       .onChange(of: scenePhase, initial: true) {
