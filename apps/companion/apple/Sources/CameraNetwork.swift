@@ -6,11 +6,22 @@ import SwiftUI
 enum NetworkSettings: String, CaseIterable {
   case hotspot = "Personal Hotspot"
   case wifi = "Wi-Fi"
+  case recovery = "Hotspot Recovery"
 
-  var name: String { "FugakuLink \(rawValue) Settings" }
+  var name: String {
+    self == .recovery ? "Fujimod Hotspot Recovery" : "FugakuLink \(rawValue) Settings"
+  }
+
+  var buttonTitle: String {
+    self == .recovery ? "Open Hotspot and Return" : "Open \(rawValue) Settings"
+  }
+
+  var settingsPane: String {
+    self == .wifi ? "Wi-Fi" : "Personal Hotspot"
+  }
 
   func runURL(id: UUID) -> URL {
-    // Leave Settings in front when the shortcut finishes successfully.
+    // Each shortcut owns its destination, including the recovery delay.
     URL(string: "shortcuts://x-callback-url/run-shortcut")!.appending(queryItems: [
       URLQueryItem(name: "name", value: name),
       URLQueryItem(name: "x-error", value: "fujimod://shortcut-error/\(id.uuidString)"),
@@ -18,7 +29,11 @@ enum NetworkSettings: String, CaseIterable {
   }
 
   func importURL() throws -> URL {
-    let resource = self == .hotspot ? "PersonalHotspot" : "WiFi"
+    let resource = switch self {
+    case .hotspot: "PersonalHotspot"
+    case .wifi: "WiFi"
+    case .recovery: "HotspotRecovery"
+    }
     return try ShortcutFile.importURL(resource: resource, name: name)
   }
 }
@@ -285,6 +300,7 @@ struct WiFiSection: View {
         Text(network.wifi?.address ?? "—").monospacedDigit().textSelection(.enabled)
       }
       settingsButton(.hotspot)
+      settingsButton(.recovery)
       settingsButton(.wifi)
     } header: {
       Text("Wi-Fi").font(.headline).foregroundStyle(.primary).textCase(nil)
@@ -292,7 +308,7 @@ struct WiFiSection: View {
   }
 
   private func settingsButton(_ pane: NetworkSettings) -> some View {
-    Button("Open \(pane.rawValue) Settings") { Task { await shortcuts.request(pane) } }
+    Button(pane.buttonTitle) { Task { await shortcuts.request(pane) } }
       .contextMenu {
         Button("Add Shortcut") { Task { await shortcuts.add(pane) } }
       }

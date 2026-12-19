@@ -28,6 +28,7 @@ import XCTest
     for (pane, name) in [
       (NetworkSettings.wifi, "FugakuLink Wi-Fi Settings"),
       (.hotspot, "FugakuLink Personal Hotspot Settings"),
+      (.recovery, "Fujimod Hotspot Recovery"),
     ] {
       var opened = [URL]()
       let shortcuts = SettingsShortcuts(defaults: defaults) { opened.append($0); return true }
@@ -76,17 +77,17 @@ import XCTest
     defer { defaults.removePersistentDomain(forName: suite) }
     var opened = [URL]()
     let shortcuts = SettingsShortcuts(defaults: defaults) { opened.append($0); return true }
-    await shortcuts.run(.wifi)
+    await shortcuts.run(.recovery)
     await shortcuts.run(.hotspot)
-    let error = try callback(XCTUnwrap(opened.first), name: NetworkSettings.wifi.name)
+    let error = try callback(XCTUnwrap(opened.first), name: NetworkSettings.recovery.name)
     shortcuts.handleError(error)
-    XCTAssertEqual(shortcuts.prompt, .init(pane: .wifi, kind: .failed))
+    XCTAssertEqual(shortcuts.prompt, .init(pane: .recovery, kind: .failed))
     shortcuts.prompt = nil
     await shortcuts.request(.hotspot)
     XCTAssertNil(shortcuts.prompt)
     XCTAssertEqual(opened.count, 3)
-    await shortcuts.request(.wifi)
-    XCTAssertEqual(shortcuts.prompt, .init(pane: .wifi, kind: .setup))
+    await shortcuts.request(.recovery)
+    XCTAssertEqual(shortcuts.prompt, .init(pane: .recovery, kind: .setup))
   }
 
   func testNetworkTypeRequiresEvidence() {
