@@ -2,6 +2,7 @@ import Combine
 import CompanionTypes
 import CoreLocation
 import Foundation
+import SwiftUI
 
 extension Fix {
   init(_ point: CLLocation) {
@@ -24,8 +25,6 @@ final class LocationAdapter: NSObject, CLLocationManagerDelegate {
   override init() {
     super.init()
     manager.delegate = self
-    manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
-    manager.distanceFilter = kCLDistanceFilterNone
     #if os(iOS)
       manager.pausesLocationUpdatesAutomatically = false
     #endif
@@ -41,14 +40,24 @@ final class LocationAdapter: NSObject, CLLocationManagerDelegate {
       locationManagerDidChangeAuthorization(manager)
     }
   }
-  func track(_ enabled: Bool) {
+  func track(_ request: Sampling?) {
     #if os(iOS)
-      manager.allowsBackgroundLocationUpdates = enabled
-      manager.showsBackgroundLocationIndicator = enabled
+      manager.allowsBackgroundLocationUpdates = request?.background == true
+      manager.showsBackgroundLocationIndicator = request?.background == true
     #endif
-    if enabled { manager.startUpdatingLocation() } else { manager.stopUpdatingLocation() }
+    guard let request else {
+      manager.stopUpdatingLocation()
+      return
+    }
+    manager.desiredAccuracy = Double(request.accuracyM)
+    manager.distanceFilter = request.distanceM == 0 ? kCLDistanceFilterNone : Double(request.distanceM)
+    manager.startUpdatingLocation()
   }
   func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+    #if os(iOS)
+    Diagnostics.shared.record(
+      "locationPermission", ["value": Int(manager.authorizationStatus.rawValue)])
+    #endif
     switch manager.authorizationStatus {
     case .notDetermined: return
     case .denied, .restricted: send?(.locationPermission(false))
@@ -59,6 +68,45 @@ final class LocationAdapter: NSObject, CLLocationManagerDelegate {
     for sample in locations { send?(.sample(Fix(sample))) }
   }
   func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-    send?(.failure(error.localizedDescription))
+    #if os(iOS)
+    Diagnostics.shared.record("locationError", ["code": (error as NSError).code])
+    #endif
+    // Core Location retries transient failures. A missing fix is not a
+    // failed transfer and must not enter the camera connection history.
+    if (error as? CLError)?.code == .denied { send?(.locationPermission(false)) }
+  }
+}
+
+struct GeolocationSection: View {
+  let geo: GeoScreen
+  let send: (Connect) -> Void
+
+  private func choices(_ title: String, _ options: [GeoChoice]) -> some View {
+    Picker(
+      title,
+      selection: Binding(
+        get: { options.first(where: { $0.selected })?.title ?? "" },
+        set: { name in
+          if let option = options.first(where: { $0.title == name }) { send(option.event) }
+        })
+    ) {
+      ForEach(options, id: \.title) { option in Text(option.title).tag(option.title) }
+    }.pickerStyle(.menu)
+  }
+
+  var body: some View {
+    Section {
+      choices("Geolocation", geo.modes)
+      if !geo.power.isEmpty { choices("Location Accuracy", geo.power) }
+      if let status = geo.status { Text(status).foregroundStyle(.secondary) }
+    } footer: {
+      #if os(iOS)
+        if geo.tracking {
+          Text("Location updates help Fujimod listen for photos in the background or when your screen is locked.")
+        } else {
+          Text("Enable geolocation to help Fujimod listen for photos in the background or when your screen is locked.")
+        }
+      #endif
+    }
   }
 }

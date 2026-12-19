@@ -13,8 +13,9 @@ pub(super) struct Mailbox<'a> {
     operations: u32,
     source: Option<u32>,
     pub(super) trigger: Option<super::QueryTrigger>,
-    /// `path()` just found the service idle; only host writes follow it.
-    idle_known: bool,
+    /// A path staged after the live idle/handle check. Publish it in the
+    /// same ordered USB sequence as the request, before the command word.
+    pending_path: Option<Vec<u8>>,
     /// Time spent waiting for the camera to complete helper operations.
     pub(super) waited: Duration,
 }
@@ -118,15 +119,71 @@ impl Mailbox<'_> {
         Ok(count)
     }
     async fn command_status(&mut self, op: u32, size: u32) -> Result<(u32, u32)> {
+        self.submit(op, size, None).await
+    }
+
+    // Keep the command builder's shared mailbox borrow out of the
+    // asynchronous transfer. The USB session can move between workers.
+    fn request_commands(
+        &self,
+        op: u32,
+        size: u32,
+        path: Option<Vec<u8>>,
+        offset: Option<u32>,
+    ) -> Result<Vec<crate::ff80::sequence::SequenceCommand>> {
+        use crate::ff80::sequence::SequenceCommand;
+        let mut commands = Vec::new();
+        let limit =
+            self.host
+                .limits
+                .write
+                .get()
+                .min(self.host.session.info().advertised_packet_bytes.get()) as usize;
+        let mut append = |address, bytes: &[u8]| -> Result<()> {
+            let mut at = self.address(address, bytes.len() as u32)?;
+            for part in bytes.chunks(limit) {
+                commands.push(SequenceCommand::Write {
+                    address: Address(at),
+                    bytes: part.to_vec(),
+                });
+                at = at.wrapping_add(part.len() as u32);
+            }
+            Ok(())
+        };
+        if let Some(path) = path {
+            append(self.p[5], &path)?;
+        }
+        if let Some(offset) = offset {
+            append(self.p[6], &offset.to_le_bytes())?;
+        }
+        append(self.p[1], &(op | size << 8).to_le_bytes())?;
+        // Capture the query's original output in this same wait. The
+        // borrowed call still verifies it before touching the slot.
+        if let Some(trigger) = self.trigger {
+            commands.push(SequenceCommand::Read {
+                range: range(trigger.outputs, 8)?,
+                expected: None,
+            });
+        }
+        Ok(commands)
+    }
+
+    async fn submit(&mut self, op: u32, size: u32, offset: Option<u32>) -> Result<(u32, u32)> {
         require(size <= 0xffffff, "File-service argument too large")?;
-        if !std::mem::take(&mut self.idle_known) {
+        let path = self.pending_path.take();
+        if path.is_none() {
             self.idle().await?;
         }
-        self.write(self.p[1], &words(&[op | size << 8])).await?;
+        let commands = self.request_commands(op, size, path, offset)?;
+        let mut replies = self
+            .host
+            .session
+            .sequence(commands, self.host.limits)
+            .await?;
         if let Some(trigger) = self.trigger {
             use crate::ff80::commands::diagnostic::DiagnosticTag;
             use crate::operations::borrowed::BorrowedQueries;
-            let outputs = self.host.read(trigger.outputs, 8).await?;
+            let outputs = replies.pop().ok_or(Error::InvalidLength)?;
             let mut call = BorrowedQueries::new(
                 Address(trigger.slot),
                 Address(trigger.stock),
@@ -203,9 +260,7 @@ impl Mailbox<'_> {
     }
     async fn path(&mut self, p: &str) -> Result<()> {
         require(self.idle().await?[6] == u32::MAX, "Another file is open")?;
-        self.write(self.p[5], &[p.as_bytes(), b"\0"].concat())
-            .await?;
-        self.idle_known = true;
+        self.pending_path = Some([p.as_bytes(), b"\0"].concat());
         Ok(())
     }
     async fn list(&mut self, pattern: &str) -> Result<Vec<Entry>> {
@@ -227,7 +282,15 @@ impl Mailbox<'_> {
                 return Ok(entries);
             }
             entries.extend(decode_entries(&self.read(self.p[6], count).await?)?);
+            if self.final_page(count) {
+                return Ok(entries);
+            }
         }
+    }
+    // The owned helper fills every available 24-byte row before it
+    // stops. Other implementations may paginate earlier.
+    fn final_page(&self, count: u32) -> bool {
+        self.trigger.is_some() && self.capacity - count >= 24
     }
     fn require_mount_abi(&self) -> Result<()> {
         require(
@@ -236,12 +299,15 @@ impl Mailbox<'_> {
         )
     }
     async fn seek(&mut self, offset: u32) -> Result<()> {
-        self.write(self.p[6], &offset.to_le_bytes()).await?;
-        self.command(11, 0).await?;
+        let (status, _) = self.submit(11, 0, Some(offset)).await?;
+        require(
+            status == 0,
+            &format!("File-service operation 11 failed: {status:#x}"),
+        )?;
         Ok(())
     }
     pub(super) async fn finish(&mut self) -> Result<()> {
-        self.idle_known = false;
+        self.pending_path = None;
         if self.idle().await?[6] != u32::MAX {
             self.command(4, 0).await?;
         }
@@ -295,6 +361,9 @@ impl Mailbox<'_> {
                         });
                     }
                     require(entries.len() < 1_000_000, "Directory scan limit exceeded")?;
+                    if self.final_page(count) {
+                        break;
+                    }
                 }
                 Ok(Response::Directory(entries))
             }
@@ -331,7 +400,6 @@ impl Mailbox<'_> {
                 self.path(&path).await?;
                 self.command(9, 0).await?;
                 self.command(3, 0).await?;
-                self.path(&path).await?;
                 self.open_update(&path).await?;
                 self.write(self.p[6], &data).await?;
                 let written = self.command(6, size).await?;
@@ -350,8 +418,11 @@ impl Mailbox<'_> {
                 self.require_mount_abi()?;
                 self.path(&path).await?;
                 if u32_at(&self.descriptor, 56) & 1 != 0 && size <= self.capacity {
-                    self.write(self.p[6], &offset.to_le_bytes()).await?;
-                    let count = self.command(14, size).await?;
+                    let (status, count) = self.submit(14, size, Some(offset)).await?;
+                    require(
+                        status == 0,
+                        &format!("File-service operation 14 failed: {status:#x}"),
+                    )?;
                     require(count <= size, "Invalid file range read count")?;
                     return Ok(Response::Bytes(if count == 0 {
                         Vec::new()
@@ -378,7 +449,6 @@ impl Mailbox<'_> {
             }
             Request::WriteAt { path, offset, data } => {
                 self.require_mount_abi()?;
-                self.path(&path).await?;
                 let created = self.open_update(&path).await?;
                 // A newly created zero-length file has no cluster to seek in.
                 // Existing files must seek even to offset zero because append
@@ -437,7 +507,6 @@ impl Mailbox<'_> {
                     entry.len() == 1 && entry[0].bytes as usize == data.len(),
                     "This installed file service rewrites existing files of equal length",
                 )?;
-                self.path(&path).await?;
                 self.open_update(&path).await?;
                 self.source = Some(self.word(self.p[10]).await?);
                 self.host.put(self.address(self.p[10], 4)?, 0).await?;
@@ -481,7 +550,7 @@ pub(super) async fn prepare<'a>(
         operations: 0,
         source: None,
         trigger: None,
-        idle_known: false,
+        pending_path: None,
         waited: Duration::ZERO,
     };
     let matches = |raw: &[u8]| {
@@ -524,13 +593,20 @@ pub(super) async fn prepare<'a>(
         service.address(pointer, 4)?;
     }
     service.address(service.p[5], 64)?;
-    service.capacity = service.word(service.p[0]).await?;
+    let ranges = [
+        range(service.address(service.p[0], 4)?, 4)?,
+        range(service.address(service.p[7], 4)?, 4)?,
+    ];
+    let fields =
+        super::super::memory::read_ranges(service.host.session, &ranges, service.host.limits)
+            .await?;
+    service.capacity = u32_at(&fields[0], 0);
     require(
         service.capacity > 0 && service.capacity <= 0xffffff,
         "Invalid file buffer capacity",
     )?;
     service.address(service.p[6], service.capacity)?;
-    service.operations = service.word(service.p[7]).await?;
+    service.operations = u32_at(&fields[1], 0);
     Ok(service)
 }
 

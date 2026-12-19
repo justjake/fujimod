@@ -11,12 +11,10 @@ settings:
     SWIFT_VERSION: '5.0'
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     ARCHS: arm64
-    DEVELOPMENT_TEAM: ''
 targetTemplates:
   CompanionApp:
     type: application
     sources:
-      - Sources
       - path: AppIcon.icon
         buildPhase: resources
     dependencies:
@@ -32,31 +30,25 @@ targetTemplates:
         OTHER_LDFLAGS: '$(inherited) -lfujimod_companion'
         CODE_SIGN_ENTITLEMENTS: $(ENTITLEMENT_FILE)
     preBuildScripts:
-      - name: Render camera illustrations
-        inputFiles:
-          - '$(SRCROOT)/../../web/src/ui/camera-illustrations/X70.generated.svg'
-          - '$(SRCROOT)/../../web/src/ui/camera-illustrations/X100T.generated.svg'
-        outputFiles:
-          - '$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/X70.png'
-          - '$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/X100T.png'
+      - &cameraArt
+        name: Render camera illustrations
+        basedOnDependencyAnalysis: false
         script: |
           set -eu
           export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
-          mkdir -p "$(dirname "$SCRIPT_OUTPUT_FILE_0")"
-          render_camera() {
-            mise exec -- resvg --export-area-drawing --zoom 1.25 "$1" "$2"
-          }
-          render_camera "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
-          render_camera "$SCRIPT_INPUT_FILE_1" "$SCRIPT_OUTPUT_FILE_1"
+          output="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+          mkdir -p "$output"
+          renderer="$(mise which resvg)"
+          for source in "$SRCROOT"/../../web/src/ui/camera-illustrations/*.generated.svg; do
+            name="$(basename "$source" .generated.svg)"
+            "$renderer" --export-area-drawing --width 600 "$source" "$output/$name.png"
+          done
       - name: Include playback photos in Design Studio
         basedOnDependencyAnalysis: false
         script: |
           set -eu
           if [ "$CONFIGURATION" = Debug ]; then
             export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
-            for model in X-T5 X100VI; do
-              mise exec -- resvg --export-area-drawing --zoom 1.25 "$SRCROOT/../../web/src/ui/camera-illustrations/$model.generated.svg" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/$model.png"
-            done
             folder="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Studio"
             mkdir -p "$folder"
             for id in 15 16 29 49 74 84 85 110 121 164 166 177; do
@@ -70,15 +62,67 @@ targets:
   Companion:
     templates: [CompanionApp]
     platform: iOS
+    configFiles: &localSettings
+      Debug: Companion.xcconfig
+      Release: Companion.xcconfig
+    postBuildScripts:
+      - name: Render the hotspot setup guide
+        inputFiles:
+          - $(SRCROOT)/render-hotspot-guide.swift
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/HotspotGuide.mp4
+        script: |
+          set -eu
+          xcrun --sdk macosx swift "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
+      - name: Configure internal diagnostics
+        basedOnDependencyAnalysis: false
+        script: /bin/sh "$SRCROOT/configure-diagnostics.sh"
+    sources:
+      - Sources
+      - Shared
+      - Resources
+    dependencies:
+      - target: DeliveryWidget
     settings:
       base:
+        INFOPLIST_FILE: DeviceInfo.plist
+        CODE_SIGN_STYLE: Automatic
+        PRODUCT_BUNDLE_IDENTIFIER: $(COMPANION_ID)
+        SUPPORTS_MACCATALYST: NO
         TARGETED_DEVICE_FAMILY: '1,2'
   CompanionMac:
     templates: [CompanionApp]
     platform: macOS
+    sources:
+      - macOS
+      - path: Sources
+        excludes: [Companion.swift, Session.swift, Diagnostics.swift, ConnectionHistory.swift, ConnectionLog.swift, PCImport.swift, TransferStatus.swift, PairingFailure.swift]
     settings:
       base:
         COMBINE_HIDPI_IMAGES: YES
+  DeliveryWidget:
+    configFiles: *localSettings
+    type: app-extension
+    platform: iOS
+    deploymentTarget: '18.0'
+    sources: [ActivityWidget, Shared]
+    preBuildScripts: [*cameraArt]
+    info:
+      path: build/WidgetInfo.plist
+      properties:
+        CFBundleDisplayName: Photo Transfer
+        CFBundleShortVersionString: '0.1'
+        CFBundleVersion: '25'
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        SWIFT_VERSION: '5.0'
+        CODE_SIGN_STYLE: Automatic
+        PRODUCT_BUNDLE_IDENTIFIER: $(COMPANION_ID).delivery
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        TARGETED_DEVICE_FAMILY: '1,2'
   CompanionUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -113,6 +157,8 @@ schemes:
       targets: [CompanionTests, CompanionUITests]
     run:
       config: Debug
+    archive:
+      config: Release
   CompanionMac:
     build:
       targets:

@@ -59,6 +59,20 @@ class StudioTest {
         }
         tap("Review")
         awaitText("Import Unsaved (4)")
+        tap("Unsaved")
+        tap("Select")
+        val trash = compose.onNodeWithContentDescription("Trash")
+        trash.assertIsNotEnabled()
+        tap("Select All")
+        awaitText("Import 4")
+        trash.performClick()
+        awaitText("Delete 3 sample photos?")
+        tap("Cancel")
+        trash.performClick()
+        tap("Delete")
+        awaitText("Import Unsaved (1)")
+        compose.onNodeWithText("DSCF0424").assertIsDisplayed()
+        compose.onNodeWithText("DSCF0422").assertDoesNotExist()
     }
 
     @Test fun protectedSettingAndRemix() {

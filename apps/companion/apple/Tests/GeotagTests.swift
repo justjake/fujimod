@@ -16,7 +16,7 @@ final class GeotagTests: XCTestCase {
 
   @MainActor func testClosestUsableSampleAtCapture() throws {
     let track = AppCore()
-    _ = try track.update(.connection(.geotag))
+    _ = try track.update(.connection(.geotag(.record)))
     _ = try track.update(.connection(.locationPermission(true)))
     func append(_ sample: Fix) { _ = try! track.update(.connection(.sample(sample))) }
     append(fix(0))
@@ -29,7 +29,7 @@ final class GeotagTests: XCTestCase {
     XCTAssertNotNil(track.closest(to: start.addingTimeInterval(420)))
     XCTAssertNil(track.closest(to: start.addingTimeInterval(421)))
     XCTAssertNil(track.closest(to: start.addingTimeInterval(-301)))
-    _ = try track.update(.connection(.geotag))
+    _ = try track.update(.connection(.geotag(.off)))
     XCTAssertNil(track.closest(to: start))
   }
   func testCameraClock() {
@@ -62,7 +62,9 @@ final class AppCoreTests: XCTestCase {
   #if targetEnvironment(simulator)
     @MainActor func testCodeTrustRequiresExplicitSave() throws {
       let pair = TransferPairing(account: UUID().uuidString)
-      let entry = PairingEntry()
+      let hotspot = PersonalHotspot(account: UUID().uuidString)
+      defer { hotspot.forget() }
+      let entry = PairingEntry(hotspot: hotspot)
       defer { try? pair.forget() }
       entry.name = "Test Hotspot"
       entry.password = "short"
@@ -77,7 +79,48 @@ final class AppCoreTests: XCTestCase {
       entry.clear()
       XCTAssertNil(entry.image)
       XCTAssertTrue(try pair.exists())
-      XCTAssertEqual(try pair.key().count, 32)
+      let key = try pair.key()
+      XCTAssertEqual(key.count, 32)
+      entry.restoreHotspot()
+      XCTAssertEqual(entry.render(for: pair, reuse: true), 0)
+      XCTAssertEqual(try pair.key(), key)
+    }
+
+    @MainActor func testPersonalHotspotSurvivesCancelAndCameraForget() throws {
+      let pair = TransferPairing(account: UUID().uuidString)
+      let hotspot = PersonalHotspot(account: UUID().uuidString)
+      defer {
+        hotspot.forget()
+        try? pair.forget()
+      }
+      let first = PairingEntry(hotspot: hotspot)
+      first.restoreHotspot()
+      XCTAssertTrue(first.name.isEmpty && first.password.isEmpty)
+      first.name = "Test Hotspot"
+      first.password = "test1234"
+      XCTAssertEqual(first.render(for: pair), 0)
+      first.clear()
+      XCTAssertFalse(try pair.exists())
+
+      let next = PairingEntry(hotspot: hotspot)
+      next.restoreHotspot()
+      XCTAssertEqual(next.name, "Test Hotspot")
+      XCTAssertEqual(next.password, "test1234")
+      next.password = "short"
+      next.restoreHotspot()
+      XCTAssertEqual(next.render(for: pair), -2)
+      XCTAssertEqual(hotspot.load()?.password, "test1234")
+      next.name = "New Phone"
+      next.password = "updated123"
+      XCTAssertEqual(next.render(for: pair), 0)
+      try next.save(in: pair)
+      next.clear()
+      try pair.forget()
+      next.restoreHotspot()
+      XCTAssertEqual(next.name, "New Phone")
+      XCTAssertEqual(next.password, "updated123")
+      XCTAssertNil(next.image)
+      XCTAssertFalse(try pair.exists())
     }
 
     func testPairingIsIndependentOfDiscoveryAndRevocable() throws {

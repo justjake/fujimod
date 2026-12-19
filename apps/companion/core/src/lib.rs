@@ -1,11 +1,23 @@
 //! Native shells exchange generated Crux events, views and requests.
+mod activity;
 mod application;
+mod cleanup;
+mod delivery;
+mod timeline;
 pub use application::Companion;
+pub use geolocation::Sampling;
 
+mod bodies;
 mod browse;
+mod camera_remote;
 mod pairing;
 mod preview;
+mod profiles;
 mod receiver;
+mod registration;
+#[cfg(target_os = "macos")]
+pub use receiver::benchmark_once;
+pub use receiver::idle_probe_once;
 mod shooting;
 mod stage;
 mod transfer;
@@ -34,6 +46,7 @@ pub unsafe extern "C" fn fm_prepare_photo(
 }
 
 mod connection;
+mod geolocation;
 mod inspection;
 #[cfg(feature = "jvm")]
 mod jvm;

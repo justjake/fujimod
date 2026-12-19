@@ -18,6 +18,7 @@ pub enum Purpose {
     Receive,
     Browse,
     Remote,
+    Geotag,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -77,6 +78,29 @@ impl<S: AsyncRead + AsyncWrite + Unpin> CameraSession<S> {
         } else {
             None
         }
+    }
+
+    /// Experimental legacy Wi-Fi transfer. Use a fresh command connection.
+    /// Recheck consent and freshness after camera access, before disclosing the fix.
+    /// Always close the session, including on timeout or cancellation.
+    pub async fn send_location(
+        &mut self,
+        access: Access,
+        timeout: Duration,
+        canceled: impl Future<Output = ()>,
+        location: impl FnOnce() -> Option<crate::geotag::LegacyLocation>,
+    ) -> Result<()> {
+        if self.purpose != Purpose::Geotag || !matches!(self.mode, Mode::Connected) {
+            return Err(Error::Protocol("expected a fresh geotag session".into()));
+        }
+        self.mode = Mode::Starting;
+        let session = self.command.as_mut().expect("connected session");
+        bounded(
+            timeout,
+            canceled,
+            crate::geotag::send(session, access, location),
+        )
+        .await
     }
 
     pub async fn open_gallery(

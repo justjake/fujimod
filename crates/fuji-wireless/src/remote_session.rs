@@ -99,6 +99,18 @@ pub struct Shooting<T> {
     photo_notifications: Vec<remote::Notification>,
 }
 impl<T: Transport> Shooting<T> {
+    /// Claim the command session before accepting an import. Only call this
+    /// for a Fujimod camera with the hotspot remote service installed. A
+    /// stock PC Auto Save offer cannot establish support for remote control.
+    pub async fn from_fujimod_auto_save(
+        mut session: Session<T>,
+        timeout: Duration,
+        canceled: impl Future<Output = ()>,
+    ) -> Result<Self> {
+        bounded(timeout, canceled, crate::autosave::offer(&mut session)).await?;
+        Ok(Self::new(session, Entry::LegacyDirect))
+    }
+
     pub fn new(session: Session<T>, entry: Entry) -> Self {
         Self {
             session,

@@ -259,6 +259,7 @@ struct MailboxState {
     opens: usize,
     closes: usize,
     searches: usize,
+    identity_checks: usize,
     /// The request write times out, as when the camera stops answering.
     request_times_out: bool,
 }
@@ -300,6 +301,7 @@ impl fujimod_usb::testing::Peer for MailboxPeer {
         let word = |n| u32::from_le_bytes(raw[n..n + 4].try_into().unwrap());
         match word(0) {
             0x150000 => {
+                state.identity_checks += 1;
                 let text = if word(16) == 4 { "Model" } else { "1" };
                 state.reply = raw[..16].to_vec();
                 state.reply.extend(
@@ -492,6 +494,7 @@ fn sd_transactions_yield_to_another_ff80_client_and_revalidate_the_descriptor_hi
                     .unwrap();
             outside.close().await.unwrap();
         }
+        client.hold = true;
         let batch = (0..3)
             .map(|_| Request::ReadDirectory {
                 path: "A:\\".into(),
@@ -501,6 +504,13 @@ fn sd_transactions_yield_to_another_ff80_client_and_revalidate_the_descriptor_hi
             client.transaction(Operation::Card(batch)).await.unwrap(),
             Answer::Card(r) if r.len() == 3
         ));
+        client
+            .transaction(Operation::Card(vec![Request::ReadDirectory {
+                path: "A:\\".into(),
+            }]))
+            .await
+            .unwrap();
+        client.transaction(Operation::Close).await.unwrap();
         let state = state.lock().unwrap();
         assert_eq!(
             (state.opens, state.closes),
@@ -510,6 +520,10 @@ fn sd_transactions_yield_to_another_ff80_client_and_revalidate_the_descriptor_hi
         assert_eq!(
             state.searches, 1,
             "the next transaction verifies the hint instead of rescanning"
+        );
+        assert_eq!(
+            state.identity_checks, 6,
+            "each of three new sessions reads product and version once"
         );
         assert_eq!(client.mailbox_hint, Some(0x1000));
         assert_eq!(state.word(0x111c), u32::MAX);

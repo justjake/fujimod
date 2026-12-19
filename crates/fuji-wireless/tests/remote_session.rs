@@ -375,3 +375,34 @@ fn relative_steps_and_status_preserve_wire_order() {
         );
     });
 }
+
+#[test]
+fn hotspot_claims_the_offer_without_starting_an_import() {
+    block_on(async {
+        let offer = |mode| Script {
+            changes: VecDeque::from([vec![1, 0, 0, 0xdf, mode, 0, 0, 0]]),
+            ..Script::default()
+        };
+        let claim = |mode| {
+            Shooting::from_fujimod_auto_save(Session::attached(offer(mode), 1), LIMIT, pending())
+        };
+        assert!(matches!(claim(6).await, Err(Error::Protocol(_))));
+        let mut owner = claim(3).await.unwrap();
+        let mut sockets = Sockets::default();
+        let _streams = owner
+            .start(&mut sockets, 1024, LIMIT, pending())
+            .await
+            .unwrap();
+        owner.stop(LIMIT, pending()).await.unwrap();
+        let script = owner.into_session().into_inner();
+        let properties: Vec<_> = script
+            .commands
+            .iter()
+            .filter(|c| c.0 == 0x1016)
+            .map(|c| u32::from_le_bytes(c.2[..].try_into().unwrap()))
+            .collect();
+        assert_eq!(properties, [0xdf01, 0xdf24]);
+        assert_eq!(sockets.ports, [55741, 55742]);
+        assert_eq!(script.commands.last().unwrap().0, 0x1018);
+    });
+}

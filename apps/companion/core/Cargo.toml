@@ -16,6 +16,7 @@ studio = []
 facet_typegen = ["crux_core/facet_typegen"]
 
 [dependencies]
+prost = "=0.14.4"
 jni = { version = "0.21.1", optional = true }
 base64 = "0.22"
 qrcodegen = "1.8"
@@ -29,15 +30,18 @@ futures-lite = "2"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 sha2 = "0.10"
-chacha20poly1305 = "0.10"
 getrandom = "0.4"
-hkdf = "0.12"
+hmac = "0.12"
 fujimod-photo-metadata = { path = "../../../crates/photo-metadata" }
 fujimod-fuji-ptp = { path = "../../../crates/fuji-ptp" }
 fujimod-raw-conversion = { path = "../../../crates/raw-conversion", default-features = false }
 libc = "0.2"
+time = "0.3"
 
 [[bin]]
 name = "generate"
 path = "src/generate.rs"
 required-features = ["facet_typegen"]
+
+[build-dependencies]
+prost-build = "=0.14.4"

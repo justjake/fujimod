@@ -1,6 +1,6 @@
 use crate::{
     Shell,
-    transfer::{Delivery, Interrupted, Receipt, Transfers},
+    transfer::{Delivery, ImportBatch, Interrupted, Receipt, Transfers},
 };
 use fujimod_fuji_wireless::{Error, Photo, Result, import::Destination};
 use sha2::{Digest, Sha256};
@@ -14,9 +14,45 @@ use std::{
 pub(super) struct Inbox<'a> {
     pub(super) folder: &'a Path,
     shell: &'a Shell<'a>,
+    run: Option<ImportBatch>,
+    last_asset_id: Option<String>,
     active: Option<File>,
+    last_display: Option<std::time::Instant>,
     offset: u32,
-    prefix: Vec<u8>,
+    header: Header,
+}
+
+enum Header {
+    Pending { limit: usize, prefix: Vec<u8> },
+    Parsed(Option<String>, Option<Box<crate::shooting::Shooting>>),
+}
+
+impl Header {
+    fn new(size: u32) -> Self {
+        Self::Pending {
+            limit: (size as usize).min(128 * 1024),
+            prefix: Vec::new(),
+        }
+    }
+
+    fn accept(&mut self, bytes: &[u8]) {
+        let Self::Pending { limit, prefix } = self else {
+            return;
+        };
+        // Borrow a complete header window directly from the network frame.
+        // Only split APP1 segments require an accumulation buffer.
+        let window = if prefix.is_empty() && bytes.len() >= *limit {
+            &bytes[..*limit]
+        } else {
+            prefix.extend_from_slice(&bytes[..bytes.len().min(*limit - prefix.len())]);
+            if prefix.len() < *limit {
+                return;
+            }
+            prefix.as_slice()
+        };
+        let (model, shooting) = crate::shooting::read(window);
+        *self = Self::Parsed(model, shooting);
+    }
 }
 
 fn fail(e: impl std::fmt::Display) -> Error {
@@ -82,6 +118,24 @@ impl Drop for Publication {
 }
 
 impl<'a> Inbox<'a> {
+    pub(super) fn begin_import(&mut self) {
+        self.run = Some(ImportBatch::start());
+        self.last_asset_id = None;
+    }
+
+    pub(crate) fn begin_sync(&mut self) {
+        self.run = Some(self.shell.core.monitor().sync_run());
+        self.last_asset_id = None;
+    }
+
+    pub(crate) fn run_id(&self) -> &str {
+        &self.run.as_ref().expect("import started").id
+    }
+
+    pub(crate) fn last_asset_id(&self) -> Option<&str> {
+        self.last_asset_id.as_deref()
+    }
+
     fn check_pending(&self, key: &str) -> Result<()> {
         let path = self.folder.join(format!("{key}.publishing"));
         if !path.try_exists().map_err(fail)? {
@@ -97,14 +151,40 @@ impl<'a> Inbox<'a> {
         Err(fail("Couldn’t read the interrupted import."))
     }
 
+    pub(super) fn saved_shooting(&self, key: &str) -> Option<Box<crate::shooting::Shooting>> {
+        committed(&self.folder.join(format!("{key}.saved")))?.shooting
+    }
+
+    // Review can show imports through other endpoints linked to this camera.
+    // Keep automatic sender acknowledgments scoped to their own endpoint.
+    pub(super) fn review_receipt(&self, camera: &str, photo: &Photo) -> Option<String> {
+        if self.saved(camera, photo) {
+            return Some(id(camera, photo));
+        }
+        if photo.capture_date.is_empty() {
+            return None;
+        }
+        let sources = self.shell.core.review_sources.lock().unwrap().clone();
+        if !sources.iter().any(|s| s == camera) {
+            return None;
+        }
+        sources
+            .iter()
+            .find(|s| *s != camera && self.saved(s, photo))
+            .map(|s| id(s, photo))
+    }
+
     pub(super) fn new(folder: &'a Path, shell: &'a Shell<'a>) -> Result<Self> {
         fs::create_dir_all(folder).map_err(fail)?;
         Ok(Self {
             folder,
             shell,
+            run: None,
+            last_asset_id: None,
             active: None,
+            last_display: None,
             offset: 0,
-            prefix: Vec::new(),
+            header: Header::new(0),
         })
     }
 }
@@ -115,6 +195,7 @@ impl Destination for Inbox<'_> {
         committed(&path).is_some()
     }
     async fn resume(&mut self, camera: &str, photo: &Photo) -> Result<u32> {
+        self.last_asset_id = None;
         let key = id(camera, photo);
         self.check_pending(&key)?;
         if photo.size == 0
@@ -124,10 +205,27 @@ impl Destination for Inbox<'_> {
             return Err(fail("Invalid camera file"));
         }
         // A disconnected camera can reuse handles. Restart only the unfinished file.
+        {
+            let mut monitor = self.shell.core.monitor();
+            if monitor.receiving_stock {
+                monitor.stock_filename = Some(photo.filename.clone());
+            }
+        }
         self.active = Some(File::create(self.folder.join("incoming.part")).map_err(fail)?);
         self.offset = 0;
-        self.prefix.clear();
+        self.last_display = Some(std::time::Instant::now());
+        self.header = Header::new(photo.size);
         Ok(0)
+    }
+    fn receiving(&mut self, progress: fujimod_fuji_wireless::import::Progress) {
+        let now = std::time::Instant::now();
+        if self
+            .last_display
+            .is_none_or(|t| now.duration_since(t) >= crate::transfer::PROGRESS_INTERVAL)
+        {
+            self.last_display = Some(now);
+            self.shell.stock_progress(progress);
+        }
     }
     async fn write(&mut self, offset: u32, bytes: &[u8]) -> Result<()> {
         if offset != self.offset {
@@ -138,15 +236,27 @@ impl Destination for Inbox<'_> {
             .ok_or_else(|| fail("No file open"))?
             .write_all(bytes)
             .map_err(fail)?;
-        // An APP1 segment may span many network records. Bound the header
-        // copy and parse it only once, after the entire file has arrived.
-        let remaining = (128 * 1024usize).saturating_sub(self.prefix.len());
-        self.prefix
-            .extend_from_slice(&bytes[..bytes.len().min(remaining)]);
+        self.header.accept(bytes);
         self.offset += bytes.len() as u32;
         Ok(())
     }
     async fn complete(&mut self, camera: &str, photo: &Photo) -> Result<()> {
+        self.finish(camera, photo, |_| {})
+    }
+}
+
+pub(super) enum Finish {
+    Photos,
+    MissingPreparation,
+    Published,
+}
+impl Inbox<'_> {
+    pub(super) fn finish(
+        &mut self,
+        camera: &str,
+        photo: &Photo,
+        mut observe: impl FnMut(Finish),
+    ) -> Result<()> {
         if self.offset != photo.size {
             return Err(fail("Incomplete photo"));
         }
@@ -174,9 +284,18 @@ impl Destination for Inbox<'_> {
             .duration_since(UNIX_EPOCH)
             .map_err(fail)?
             .as_secs_f64()
-            - 978_307_200.0;
-        let (model, shooting) = crate::shooting::read(&self.prefix);
+            - crate::transfer::APPLE_EPOCH;
+        let Header::Parsed(model, shooting) = std::mem::replace(&mut self.header, Header::new(0))
+        else {
+            return Err(fail("Incomplete photo header"));
+        };
+        let run = self
+            .run
+            .as_ref()
+            .ok_or_else(|| fail("Missing import run"))?;
         let receipt = Receipt {
+            run_id: run.id.clone(),
+            run_started: run.started,
             model,
             shooting,
             item,
@@ -185,11 +304,14 @@ impl Destination for Inbox<'_> {
             asset_id: None,
         };
         let mut publication = Publication::new(self.folder, receipt).map_err(fail)?;
-        if !self
+        observe(Finish::Photos);
+        let saved = self
             .shell
-            .emit(publication.receipt.item.clone(), &mut publication)
-            || !publication.prepared
-        {
+            .emit(publication.receipt.item.clone(), &mut publication);
+        if !saved || !publication.prepared {
+            if saved {
+                observe(Finish::MissingPreparation);
+            }
             // The platform explicitly reported a failed transaction. If the
             // process instead died during the callback, its journal survives.
             if publication.prepared {
@@ -197,10 +319,12 @@ impl Destination for Inbox<'_> {
             }
             return Err(fail("Could not save to Photos"));
         }
+        observe(Finish::Published);
         if let Err(error) = fs::rename(&publication.pending, saved_path) {
             restore_locked(self.shell.core, self.folder, None, |_| false);
             return Err(fail(error));
         }
+        self.last_asset_id = publication.receipt.asset_id.clone();
         self.shell
             .core
             .archive
@@ -338,6 +462,12 @@ mod tests {
         jpeg[4..6].copy_from_slice(&length.to_be_bytes());
         assert_eq!(crate::shooting::read(&jpeg).0.as_deref(), Some("X100T"));
         assert!(crate::shooting::read(&jpeg[..24]).0.is_none());
+        let mut header = Header::new(200_000);
+        let mut frame = jpeg.clone();
+        frame.resize(128 * 1024, 0);
+        header.accept(&frame);
+        header.accept(&[0; 256]);
+        assert!(matches!(header, Header::Parsed(Some(model), _) if model == "X100T"));
         jpeg[50] = b'Z';
         assert!(crate::shooting::read(&jpeg).0.is_none());
     }
@@ -371,18 +501,70 @@ mod tests {
         };
         block_on(async {
             let mut inbox = Inbox::new(&folder, &shell).unwrap();
+            inbox.begin_import();
             inbox.resume("camera", &photo).await.unwrap();
             for (i, bytes) in header.chunks(7).enumerate() {
                 inbox.write((i * 7) as u32, bytes).await.unwrap();
             }
             assert!(history(&folder).is_empty());
             inbox.complete("camera", &photo).await.unwrap();
+            assert_eq!(inbox.last_asset_id(), Some("asset"));
+            let first = inbox.run_id().to_owned();
+            let saved = history(&folder).pop().unwrap();
+            assert_eq!(saved.run_id, first);
+            let started = saved.run_started;
+            assert!((started - inbox.run.as_ref().unwrap().started).abs() < 0.00001);
+            assert!((started - saved.saved - crate::transfer::APPLE_EPOCH).abs() < 60.);
+            // One gallery can publish several originals, then start a new import.
+            for filename in ["b.jpg", "c.jpg"] {
+                if filename == "c.jpg" {
+                    inbox.begin_import();
+                    assert_ne!(inbox.run_id(), first);
+                    assert_eq!(inbox.last_asset_id(), None);
+                }
+                let next = Photo {
+                    filename: filename.into(),
+                    ..photo.clone()
+                };
+                inbox.resume("camera", &next).await.unwrap();
+                assert_eq!(inbox.last_asset_id(), None);
+                inbox.write(0, header).await.unwrap();
+                inbox.complete("camera", &next).await.unwrap();
+                let path = folder.join(format!("{}.saved", id("camera", &next)));
+                let receipt = committed(&path).unwrap();
+                assert_eq!(receipt.run_id, inbox.run_id());
+                if filename == "b.jpg" {
+                    assert_eq!(receipt.run_id, saved.run_id);
+                    assert_eq!(receipt.run_started, saved.run_started);
+                }
+                fs::remove_file(path).unwrap();
+            }
         });
         let path = folder.join(format!("{}.saved", id("camera", &photo)));
         let contents = fs::read(&path).unwrap();
         let inbox = Inbox::new(&folder, &shell).unwrap();
         assert!(inbox.saved("camera", &photo));
+        let remote = "remote:primary";
+        assert!(inbox.review_receipt(remote, &photo).is_none());
+        *shell.core.review_sources.lock().unwrap() = vec![remote.into(), "camera".into()];
+        assert_eq!(
+            inbox.review_receipt(remote, &photo),
+            Some(id("camera", &photo))
+        );
+        assert!(inbox.review_receipt("remote:another", &photo).is_none());
+        let mut other = photo.clone();
+        other.capture_date = "20261213T120000".into();
+        assert!(inbox.review_receipt(remote, &other).is_none());
+        assert!(!inbox.saved(remote, &photo));
         let bad = folder.join(format!("{}.saved", id("other", &photo)));
+        for field in ["run_id", "run_started"] {
+            let mut incomplete: serde_json::Value = serde_json::from_slice(&contents).unwrap();
+            incomplete.as_object_mut().unwrap().remove(field).unwrap();
+            fs::write(&path, serde_json::to_vec(&incomplete).unwrap()).unwrap();
+            assert!(history(&folder).is_empty());
+            assert!(!inbox.saved("camera", &photo));
+        }
+        fs::write(&path, &contents).unwrap();
         fs::write(&bad, contents).unwrap();
         assert!(!inbox.saved("other", &photo));
         drop(inbox);
@@ -400,6 +582,44 @@ mod tests {
         fs::remove_file(bad).unwrap();
         fs::remove_dir(folder).unwrap();
     }
+    #[test]
+    fn sync_run_survives_retries_and_other_cameras_until_the_queue_drains() {
+        let folder = std::env::temp_dir().join(format!("sync-runs-{}", std::process::id()));
+        let shell = Shell {
+            context: std::ptr::null_mut(),
+            callback: without_receipt,
+            core: &Transfers::default(),
+            canceled: &AtomicBool::new(false),
+        };
+        let offer = |camera: &str, key: &str, depth| {
+            {
+                let mut monitor = shell.core.monitor();
+                monitor.activate(camera);
+                monitor.live_offer(key.into(), "photo.JPG", 1, depth, std::time::Instant::now());
+            }
+            // Sync opens a new inbox on every connection.
+            let mut inbox = Inbox::new(&folder, &shell).unwrap();
+            inbox.begin_sync();
+            inbox.run_id().to_owned()
+        };
+        let first = offer("a", "1", 1);
+        shell
+            .core
+            .monitor()
+            .advisory(2, false, 1, std::time::Instant::now());
+        shell.core.monitor().acknowledged(false);
+        assert_ne!(offer("b", "3", 1), first);
+        shell.core.monitor().acknowledged(false);
+        assert_eq!(offer("a", "1", 2), first);
+        shell.core.monitor().acknowledged(true);
+        assert_eq!(offer("a", "2", 1), first);
+        shell.core.monitor().interrupted();
+        assert_eq!(offer("a", "2", 1), first);
+        shell.core.monitor().acknowledged(true);
+        assert_ne!(offer("a", "4", 1), first);
+        fs::remove_dir(folder).unwrap();
+    }
+
     #[test]
     fn recovery_requires_an_exact_asset_or_an_explicit_current_retry() {
         let folder =
@@ -420,6 +640,8 @@ mod tests {
         let key = id("camera", &photo);
         let interrupt = |asset| {
             let receipt = Receipt {
+                run_id: "recovered".into(),
+                run_started: 123.,
                 item: Delivery {
                     id: key.clone(),
                     camera: "camera".into(),
@@ -473,6 +695,7 @@ mod tests {
         assert_eq!(receipts.len(), 1);
         assert!(receipts[0].tagged);
         assert_eq!(receipts[0].asset_id.as_deref(), Some("second"));
+        assert_eq!(receipts[0].run_id, "recovered");
         drop(inbox);
         fs::remove_file(folder.join(format!("{key}.saved"))).unwrap();
         fs::remove_dir(folder).unwrap();
@@ -505,10 +728,12 @@ mod tests {
         };
         block_on(async {
             let mut inbox = Inbox::new(&folder, &shell).unwrap();
+            inbox.begin_import();
             inbox.resume("camera", &photo).await.unwrap();
             inbox.write(0, b"abc").await.unwrap();
             assert!(inbox.complete("camera", &photo).await.is_err());
             assert!(!inbox.saved("camera", &photo));
+            assert_eq!(inbox.last_asset_id(), None);
             assert_eq!(inbox.resume("camera", &photo).await.unwrap(), 0);
         });
         fs::remove_dir(folder).unwrap();
@@ -530,6 +755,7 @@ mod tests {
         };
         block_on(async {
             let mut inbox = Inbox::new(&folder, &shell).unwrap();
+            inbox.begin_import();
             assert_eq!(inbox.resume("camera", &photo).await.unwrap(), 0);
             inbox.write(0, b"a").await.unwrap();
             assert!(inbox.write(2, b"b").await.is_err());
@@ -537,6 +763,7 @@ mod tests {
             drop(inbox);
             assert!(!folder.join("incoming.part").exists());
             let mut inbox = Inbox::new(&folder, &shell).unwrap();
+            inbox.begin_import();
             assert_eq!(inbox.resume("camera", &photo).await.unwrap(), 0);
             inbox.write(0, b"abc").await.unwrap();
             assert!(inbox.complete("camera", &photo).await.is_err());

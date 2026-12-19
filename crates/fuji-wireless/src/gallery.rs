@@ -200,6 +200,8 @@ async fn configure_xapp<T: Transport>(s: &mut Session<T>) -> Result<ImportMetada
 }
 pub async fn current_sd_card_slot<T: Transport>(s: &mut Session<T>) -> Result<SdCardSlot> {
     let value = match get(s, SD_CARD_SLOT).await {
+        // Single-slot X70 1.10 acknowledges D244 without a value.
+        Ok(v) if v.is_empty() => 0,
         Ok(v) => number(&v)?,
         Err(Error::Ptp(fujimod_ptp::Error::Response {
             code: fujimod_ptp::DEVICE_PROP_NOT_SUPPORTED,
@@ -426,6 +428,69 @@ pub async fn thumbnail<T: Transport>(
     s.object_info(handle).await?;
     Ok(s.call(code, &[handle], None).await?.data)
 }
+pub struct OriginalPreview {
+    pub info: ObjectInfo,
+    pub thumbnail: Option<Vec<u8>>,
+    pub header: Vec<u8>,
+}
+
+/// Inspect an original and fetch its thumbnail and metadata. Camera Remote
+/// requires ObjectInfo immediately before GetThumb. Keep the original identity
+/// for later receipt lookup and checked batch downloads. Look up the thumbnail
+/// only after reading current ObjectInfo. A hit still refreshes rating metadata.
+pub async fn original_preview<T: fujimod_ptp::StreamingTransport>(
+    s: &mut Session<T>,
+    profile: Profile,
+    handle: u32,
+    max_bytes: usize,
+    cached: impl FnOnce(&ObjectInfo) -> Option<Vec<u8>>,
+) -> Result<OriginalPreview> {
+    let info = prepare_download(s, profile, handle, TransferSize::Original).await?;
+    let code = if profile == Profile::XApp {
+        GET_PREVIEW_THUMB
+    } else {
+        GET_THUMB
+    };
+    let result = async {
+        let thumbnail = if let Some(bytes) = cached(&info).filter(|b| b.len() <= max_bytes) {
+            Some(bytes)
+        } else {
+            match s.download_bounded(code, &[handle], max_bytes).await {
+                Ok(reply) => Some(reply.data),
+                // PTP NoThumbnailPresent or a body without a thumbnail operation.
+                Err(fujimod_ptp::Error::Response {
+                    code: 0x2010 | fujimod_ptp::OPERATION_NOT_SUPPORTED,
+                    ..
+                }) => None,
+                Err(error) => return Err(error.into()),
+            }
+        };
+
+        // On the stock X70 the rating lives in the original's MakerNote,
+        // outside GetThumb. Keep page traffic bounded even for large JPEGs.
+        let header = if profile == Profile::LegacyRemote
+            && info.size > 512
+            && info.filename.to_ascii_lowercase().ends_with(".jpg")
+        {
+            let length = if info.size > 8192 { 8192 } else { 512 };
+            match s.partial(handle, 0, length).await {
+                Ok(bytes) => bytes,
+                Err(fujimod_ptp::Error::Response { .. }) => Vec::new(),
+                Err(error) => return Err(error.into()),
+            }
+        } else {
+            Vec::new()
+        };
+        Ok(OriginalPreview {
+            info,
+            thumbnail,
+            header,
+        })
+    }
+    .await;
+    with_cleanup(result, finish_download(s, profile).await)
+}
+
 /// Set transfer properties *before* reading ObjectInfo, so its size reflects the
 /// requested representation. Resized images may still report original size;
 /// the transfer reader must handle a shorter representation. Always call
@@ -606,7 +671,15 @@ pub struct Negotiation {
 }
 async fn optional_number<T: Transport>(s: &mut Session<T>, property: u16) -> Result<Option<u32>> {
     match get(s, property).await {
-        Ok(bytes) => Ok(Some(number(&bytes)?)),
+        // Stock X70 1.10 acknowledges the XApp-only revision with no
+        // payload. Other malformed scalar replies remain protocol errors.
+        Ok(bytes) if property == 0xdf28 && bytes.is_empty() => Ok(None),
+        Ok(bytes) => number(&bytes).map(Some).map_err(|_| {
+            Error::Protocol(format!(
+                "revision {property:#06x} has {} bytes",
+                bytes.len()
+            ))
+        }),
         Err(Error::Ptp(fujimod_ptp::Error::Response {
             code: fujimod_ptp::DEVICE_PROP_NOT_SUPPORTED,
             ..

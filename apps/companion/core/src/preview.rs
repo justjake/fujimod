@@ -12,10 +12,9 @@ pub enum PhotoInput {
     Tap(u32),
     Close,
     Rate(u8),
-    Flag,
-    Reject,
     Protect,
     Download,
+    Trash,
     Pause,
 }
 
@@ -26,10 +25,14 @@ pub struct Shot {
     filename: String,
     pub saved: bool,
     rating: u8,
-    flagged: bool,
-    rejected: bool,
     protected: bool,
     selected: bool,
+}
+
+impl Shot {
+    fn trashable(&self) -> bool {
+        self.selected && !self.protected
+    }
 }
 
 #[derive(Serialize, Facet)]
@@ -64,6 +67,7 @@ pub struct CameraPreview {
     selection_title: String,
     pub import_title: String,
     can_import: bool,
+    trash_confirmation: Option<String>,
     days: Vec<Day>,
     pub detail: Option<Shot>,
 }
@@ -71,7 +75,7 @@ pub struct CameraPreview {
 #[derive(Default)]
 pub struct Album {
     pub connected: bool,
-    shots: Vec<Shot>,
+    days: [Vec<Shot>; 3],
     battery: Option<u8>,
     link: String,
     service: String,
@@ -86,7 +90,7 @@ pub struct Album {
     started: bool,
 }
 
-const FILTERS: [&str; 5] = ["All", "Unsaved", "Flagged", "Rejects", "Saved"];
+const FILTERS: [&str; 3] = ["All", "Unsaved", "Saved"];
 const STEPS: usize = 12;
 
 impl Album {
@@ -97,7 +101,7 @@ impl Album {
                 true,
                 Some(76),
                 "Wi-Fi · Phone hotspot",
-                "FujiMod · JPEG as I shoot",
+                "Fujimod · JPEG as I shoot",
                 "Sent to camera",
             ),
             1 => (
@@ -117,24 +121,24 @@ impl Album {
             _ => (false, None, "Disconnected", "Last synced yesterday", "Off"),
         };
         let media = [177, 29, 110, 166, 121, 15, 16, 74, 164, 84, 85, 49];
-        let shots = (0..media.len())
-            .map(|i| {
-                let id = (428 + index * 1000 - i) as u32;
-                Shot {
-                    id,
-                    photo: media[(i + index * 3) % media.len()],
-                    filename: format!("DSCF{id:04}"),
-                    saved: matches!(i, 1 | 3 | 5 | 7 | 8 | 10),
-                    rating: [0, 4, 0, 3, 5, 0, 0, 4, 0, 3, 0, 5][i],
-                    flagged: matches!(i, 1 | 3 | 9),
-                    rejected: matches!(i, 2 | 5),
-                    protected: i == 4,
-                    selected: false,
-                }
-            })
-            .collect();
+        let days = std::array::from_fn(|day| {
+            (day * 4..day * 4 + 4)
+                .map(|i| {
+                    let id = (428 + index * 1000 - i) as u32;
+                    Shot {
+                        id,
+                        photo: media[(i + index * 3) % media.len()],
+                        filename: format!("DSCF{id:04}"),
+                        saved: matches!(i, 1 | 3 | 5 | 7 | 8 | 10),
+                        rating: [0, 4, 0, 3, 5, 0, 0, 4, 0, 3, 0, 5][i],
+                        protected: i == 4,
+                        selected: false,
+                    }
+                })
+                .collect()
+        });
         Self {
-            shots,
+            days,
             connected,
             battery,
             link: link.into(),
@@ -144,25 +148,33 @@ impl Album {
         }
     }
 
-    fn visible(&self, s: &Shot) -> bool {
-        match self.filter {
+    fn shots(&self) -> impl Iterator<Item = &Shot> {
+        self.days.iter().flatten()
+    }
+
+    fn set_selecting(&mut self, selecting: bool) {
+        self.selecting = selecting;
+        for shot in self.days.iter_mut().flatten() {
+            shot.selected = false;
+        }
+    }
+
+    fn visible(filter: usize, s: &Shot) -> bool {
+        match filter {
             1 => !s.saved,
-            2 => s.flagged,
-            3 => s.rejected,
-            4 => s.saved,
+            2 => s.saved,
             _ => true,
         }
     }
 
     fn targets(&self) -> impl Iterator<Item = u32> + '_ {
-        self.shots
-            .iter()
+        self.shots()
             .filter(|s| {
                 !s.saved
                     && if self.selecting {
                         s.selected
                     } else {
-                        self.visible(s)
+                        Self::visible(self.filter, s)
                     }
             })
             .map(|s| s.id)
@@ -170,7 +182,7 @@ impl Album {
 
     pub fn start_incoming(&mut self) {
         if !self.started
-            && let Some(first) = self.shots.first()
+            && let Some(first) = self.days.iter().flatten().next()
             && !first.saved
         {
             self.started = true;
@@ -190,7 +202,7 @@ impl Album {
         self.step += 1;
         if self.step == STEPS {
             let id = self.queue.remove(0);
-            if let Some(shot) = self.shots.iter_mut().find(|s| s.id == id) {
+            if let Some(shot) = self.days.iter_mut().flatten().find(|s| s.id == id) {
                 shot.saved = true;
                 shot.selected = false;
             }
@@ -203,61 +215,57 @@ impl Album {
         match input {
             Close => self.open = None,
             Pause if !self.queue.is_empty() => self.paused = !self.paused,
-            Rate(_) | Flag | Reject | Protect => {
-                let Some(s) = self.shots.iter_mut().find(|s| Some(s.id) == self.open) else {
+            Rate(_) | Protect => {
+                let Some(s) = self
+                    .days
+                    .iter_mut()
+                    .flatten()
+                    .find(|s| Some(s.id) == self.open)
+                else {
                     return;
                 };
                 match input {
                     Rate(r) if r <= 5 => s.rating = if s.rating == r { 0 } else { r },
-                    Flag => {
-                        s.flagged = !s.flagged;
-                        s.rejected = false;
-                    }
-                    Reject => {
-                        s.rejected = !s.rejected;
-                        s.flagged = false;
-                    }
                     Protect => s.protected = !s.protected,
                     _ => {}
                 }
             }
             _ if self.open.is_some() => {}
             Filter(name) => {
-                if let Some(index) = FILTERS.iter().position(|f| *f == name) {
+                if let Some(index) = FILTERS.iter().position(|f| *f == name)
+                    && self.filter != index
+                {
+                    self.set_selecting(self.selecting);
                     self.filter = index;
                 }
             }
-            Select => {
-                self.selecting = !self.selecting;
-                for s in &mut self.shots {
-                    s.selected = false;
-                }
-            }
+            Select => self.set_selecting(!self.selecting),
             SelectVisible if self.selecting => {
-                let ids: Vec<_> = self
-                    .shots
-                    .iter()
-                    .filter(|s| self.visible(s))
-                    .map(|s| s.id)
-                    .collect();
-                for s in &mut self.shots {
-                    if ids.contains(&s.id) {
-                        s.selected = true;
-                    }
+                for shot in self.days.iter_mut().flatten() {
+                    shot.selected = Self::visible(self.filter, shot);
                 }
             }
             Tap(id) => {
-                if let Some(i) = self
-                    .shots
-                    .iter()
-                    .position(|s| s.id == id && self.visible(s))
+                if let Some(shot) = self
+                    .days
+                    .iter_mut()
+                    .flatten()
+                    .find(|s| s.id == id && Self::visible(self.filter, s))
                 {
                     if self.selecting {
-                        self.shots[i].selected = !self.shots[i].selected;
+                        shot.selected = !shot.selected;
                     } else {
                         self.open = Some(id);
                     }
                 }
+            }
+            Trash
+                if self.selecting && self.queue.is_empty() && self.shots().any(Shot::trashable) =>
+            {
+                for day in &mut self.days {
+                    day.retain(|s| !s.trashable());
+                }
+                self.set_selecting(false);
             }
             Download if self.queue.is_empty() && self.connected => {
                 let ids: Vec<_> = self.targets().collect();
@@ -267,10 +275,7 @@ impl Album {
                 self.started = true;
                 self.total = ids.len();
                 self.queue = ids;
-                self.selecting = false;
-                for s in &mut self.shots {
-                    s.selected = false;
-                }
+                self.set_selecting(false);
             }
             _ => {}
         }
@@ -278,11 +283,15 @@ impl Album {
 
     pub fn view(&self, name: &str) -> CameraPreview {
         let days = self
-            .shots
-            .chunks(4)
+            .days
+            .iter()
             .zip(["Today", "Yesterday", "Monday"])
             .filter_map(|(shots, date)| {
-                let shots: Vec<_> = shots.iter().filter(|s| self.visible(s)).cloned().collect();
+                let shots: Vec<_> = shots
+                    .iter()
+                    .filter(|s| Self::visible(self.filter, s))
+                    .cloned()
+                    .collect();
                 (!shots.is_empty()).then(|| Day {
                     date: date.into(),
                     count: if shots.len() == 1 {
@@ -295,13 +304,12 @@ impl Album {
             })
             .collect();
         let n = self.targets().count();
-        let selected = self.shots.iter().filter(|s| s.selected).count();
+        let selected = self.shots().filter(|s| s.selected).count();
         let done = self.total - self.queue.len();
         let busy = !self.queue.is_empty();
         let transfer = self.queue.first().map(|id| {
             let shot = self
-                .shots
-                .iter()
+                .shots()
                 .find(|shot| shot.id == *id)
                 .expect("queued shot");
             let fraction = (done * STEPS + self.step) as f64 / (self.total * STEPS) as f64;
@@ -358,8 +366,17 @@ impl Album {
                 format!("Import Unsaved ({n})")
             },
             can_import: !busy && n > 0 && self.connected,
+            trash_confirmation: if self.selecting && !busy {
+                match self.shots().filter(|s| s.trashable()).count() {
+                    0 => None,
+                    1 => Some("Delete 1 sample photo?".into()),
+                    n => Some(format!("Delete {n} sample photos?")),
+                }
+            } else {
+                None
+            },
             days,
-            detail: self.shots.iter().find(|s| Some(s.id) == self.open).cloned(),
+            detail: self.shots().find(|s| Some(s.id) == self.open).cloned(),
         }
     }
 }
@@ -370,21 +387,70 @@ mod tests {
     use PhotoInput::*;
 
     #[test]
+    fn select_all_uses_only_matches_and_trash_keeps_protection_and_dates() {
+        let mut album = Album::sample(0);
+        album.update(Select);
+        assert!(album.view("X70").trash_confirmation.is_none());
+        album.update(Tap(428));
+        album.update(Filter("Saved".into()));
+        album.update(SelectVisible);
+        let view = album.view("X70");
+        assert_eq!(view.selection_title, "Done (6)");
+        assert!(!view.can_import);
+        assert_eq!(
+            view.trash_confirmation.as_deref(),
+            Some("Delete 6 sample photos?")
+        );
+        album.update(Trash);
+        album.update(Filter("All".into()));
+        let view = album.view("X70");
+        assert!(!view.selecting);
+        assert_eq!(view.days[0].shots.len(), 2);
+        assert_eq!(view.days[0].shots[1].id, 426);
+        assert_eq!(view.days[1].date, "Yesterday");
+        assert_eq!(view.days[1].shots[0].id, 424);
+        album.update(Select);
+        album.update(SelectVisible);
+        assert_eq!(
+            album.view("X70").trash_confirmation.as_deref(),
+            Some("Delete 5 sample photos?")
+        );
+        album.update(Trash);
+        album.update(Select);
+        album.update(SelectVisible);
+        assert!(album.view("X70").trash_confirmation.is_none());
+        album.update(Trash);
+        assert_eq!(album.shots().map(|s| s.id).collect::<Vec<_>>(), [424]);
+    }
+
+    #[test]
+    fn paused_import_keeps_queued_samples() {
+        let mut album = Album::sample(0);
+        album.update(Download);
+        album.update(Pause);
+        album.update(Select);
+        album.update(SelectVisible);
+        album.update(Trash);
+        let view = album.view("X70");
+        assert!(view.trash_confirmation.is_none());
+        assert!(view.transfer.unwrap().paused);
+        assert_eq!(album.shots().count(), 12);
+    }
+
+    #[test]
     fn camera_scoped_culling_and_import() {
         let mut album = Album::sample(0);
         album.update(Tap(428));
         album.update(Protect);
         album.update(Rate(5));
-        album.update(Reject);
-        album.update(Flag);
         let shot = album.view("X70").detail.unwrap();
-        assert!(shot.protected && shot.flagged && !shot.rejected);
+        assert!(shot.protected);
         assert_eq!(shot.rating, 5);
         album.update(Close);
-        album.update(Filter("Flagged".into()));
+        album.update(Filter("Unsaved".into()));
         album.update(Select);
-        album.update(SelectVisible);
-        album.update(Filter("All".into()));
+        album.update(Tap(428));
+        album.update(Tap(419));
         assert_eq!(album.view("X70").import_title, "Import 2");
         album.update(Download);
         album.update(Pause);
@@ -392,13 +458,13 @@ mod tests {
         let paused = album.view("X70").transfer.unwrap();
         assert_eq!(paused.fraction, 0.0);
         assert_eq!(paused.action, "Resume import");
-        assert_eq!(paused.photo, album.shots[0].photo);
+        assert_eq!(paused.photo, album.days[0][0].photo);
         album.update(Pause);
         for _ in 0..STEPS {
             album.advance();
         }
         let next = album.view("X70").transfer.unwrap();
-        assert_eq!(next.photo, album.shots[9].photo);
+        assert_eq!(next.photo, album.days[2][1].photo);
         assert_eq!(next.subtitle, "DSCF0419.JPG · 50%");
         assert_eq!(next.action, "Pause import");
         for _ in 0..STEPS {
@@ -406,8 +472,8 @@ mod tests {
         }
         assert!(album.view("X70").transfer.is_none());
         assert_eq!(album.view("X70").status, "2 photos saved");
-        assert!(album.shots[0].saved && album.shots[9].saved);
-        assert!(!album.shots[2].saved);
+        assert!(album.days[0][0].saved && album.days[2][1].saved);
+        assert!(!album.days[0][2].saved);
         let mut offline = Album::sample(3);
         offline.update(Download);
         assert!(!offline.running());

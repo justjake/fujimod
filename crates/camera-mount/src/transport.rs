@@ -186,19 +186,21 @@ impl BufferIo for Transport<'_> {
                 )
             };
             if !self.upload_checked {
-                for check in &upload.code_checks {
-                    let bytes = memory::read_range(
-                        session,
+                let ranges = upload
+                    .code_checks
+                    .iter()
+                    .map(|check| {
                         range(
                             check
                                 .address
                                 .try_into()
                                 .map_err(|_| Error::AddressOverflow)?,
                             check.size.try_into().map_err(|_| Error::InvalidLength)?,
-                        )?,
-                        self.limits,
-                    )
-                    .await?;
+                        )
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                let bytes = memory::read_ranges(session, &ranges, self.limits).await?;
+                for (check, bytes) in upload.code_checks.iter().zip(bytes) {
                     let hash: String = checks::sha256_bytes(&bytes)
                         .iter()
                         .map(|b| format!("{b:02x}"))
@@ -226,15 +228,17 @@ impl BufferIo for Transport<'_> {
                     return Ok(false);
                 }
             }
-            let original = memory::read_range(
-                session,
+            // Both are observations. OwnedUpload checks them again immediately
+            // before publishing the temporary destination.
+            let ranges = [
                 range(upload.pointer, upload.pointer_bytes)?,
-                self.limits,
-            )
-            .await?;
-            let raw_capacity =
-                memory::read_range(session, range(upload.capacity_address, 4)?, self.limits)
-                    .await?;
+                range(upload.capacity_address, 4)?,
+            ];
+            let [original, raw_capacity]: [Vec<u8>; 2] =
+                memory::read_ranges(session, &ranges, self.limits)
+                    .await?
+                    .try_into()
+                    .map_err(|_| Error::InvalidLength)?;
             let Some(available) = NonZeroU32::new(u32::from_le_bytes(
                 raw_capacity.try_into().expect("four bytes"),
             )) else {

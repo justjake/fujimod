@@ -1,5 +1,7 @@
+pub(crate) mod telemetry;
 use crate::inspection::{AssetResult, AssetTask, Inspect, Inspector};
 use crate::preview::{Album, CameraPreview, PhotoInput};
+use crate::timeline::{Timeline, TimelineInput, TimelineScreen};
 use crate::{
     Transfers,
     connection::{Access, Connect, Connection, ConnectionScreen, Device, Grant},
@@ -65,6 +67,7 @@ impl Operation for WriteSetting {
 #[derive(Serialize, Deserialize, Facet, Debug, Clone)]
 #[repr(C)]
 pub enum Event {
+    Timeline(TimelineInput),
     Inspect(Inspect),
     Photo {
         camera: String,
@@ -79,6 +82,8 @@ pub enum Event {
     Connection(Connect),
     History,
     HistoryPage(u32),
+    Cleanup(String, bool),
+    DismissCleanup,
     Apply(WriteSetting),
     ResetStudio,
     RefreshCamera(String),
@@ -173,6 +178,9 @@ struct Body {
 }
 #[derive(Default)]
 pub struct Model {
+    timeline: Option<Timeline>,
+    diagnostic_event: Option<String>,
+    pc_event: Option<String>,
     tab: Tab,
     inspector: Inspector,
     cameras: Vec<Body>,
@@ -206,6 +214,10 @@ pub struct Favorite {
 
 #[derive(Serialize, Facet)]
 pub struct Screen {
+    timeline: Option<TimelineScreen>,
+    diagnostic_event: Option<String>,
+    pc_event: Option<String>,
+    metrics: std::collections::BTreeMap<String, i64>,
     preview: Option<CameraPreview>,
     ticking: bool,
     destinations: Vec<Destination>,
@@ -220,6 +232,8 @@ pub struct Screen {
     settings: Browser,
     connection: ConnectionScreen,
     history: Option<u32>,
+    cleanup: Option<crate::cleanup::CleanupPrompt>,
+    cleanup_result: Option<String>,
     apply: Option<SettingAction>,
     needs_refresh: bool,
     can_reset: bool,
@@ -269,13 +283,51 @@ impl Model {
         })
     }
 }
+impl Companion {
+    // Only a visible Review can initiate browsing. The selected camera
+    // keeps an open gallery when the user visits another tab or history.
+    fn sync_review(&self, m: &Model) {
+        let visible = m.tab == Tab::Review && m.history.is_none();
+        let camera = m
+            .connection
+            .review_camera()
+            .filter(|id| !self.studio && (visible || self.transfers.owns_gallery(id)));
+        if camera.is_some() {
+            *self.transfers.review_sources.lock().unwrap() = m.connection.review_sources();
+        }
+        let remote = camera.clone().zip(m.connection.remote_wifi);
+        self.transfers.review(camera);
+        self.transfers.remote_review(remote);
+    }
+}
+
 impl App for Companion {
     type Event = Event;
     type Model = Model;
     type ViewModel = Screen;
     type Effect = Effect;
     fn update(&self, event: Event, m: &mut Model) -> Command<Effect, Event> {
+        // Receiver diagnostics are delivered once, even if navigation renders
+        // another screen before the next network callback.
+        m.connection.signals.clear();
+        m.diagnostic_event = match &event {
+            Event::Pulse
+            | Event::Connection(Connect::Sample(_) | Connect::Refresh | Connect::Code(_)) => None,
+            _ => event.diagnostic_name().map(str::to_owned),
+        };
+        m.pc_event = None;
         match event {
+            Event::Timeline(input) => {
+                return if m
+                    .timeline
+                    .get_or_insert_with(Default::default)
+                    .update(input)
+                {
+                    render::render()
+                } else {
+                    Command::done()
+                };
+            }
             Event::Inspect(input) if m.history.is_some() && !self.studio => {
                 return m.inspector.update(input, &self.transfers);
             }
@@ -306,6 +358,7 @@ impl App for Companion {
                 for body in &mut m.cameras {
                     body.album.advance();
                 }
+                m.connection.geo.tick();
             }
 
             Event::SelectCamera(id) => {
@@ -314,6 +367,8 @@ impl App for Companion {
                 }
             }
             Event::OpenLibrary => m.library = true,
+            Event::Cleanup(id, erase) => self.transfers.cleanup.respond(&id, erase),
+            Event::DismissCleanup => self.transfers.cleanup.report(None),
             Event::History => m.history = Some(0),
             Event::HistoryPage(page) if m.history.is_some() => m.history = Some(page as usize),
             Event::HistoryPage(_) => {}
@@ -356,7 +411,10 @@ impl App for Companion {
                         cmd = cmd.and(Command::notify_shell(f).build());
                     }
                 }
+                let previous = m.connection.pc_state();
                 let (tasks, authorize) = m.connection.update(e, &self.transfers);
+                self.sync_review(m);
+                m.pc_event = m.connection.pc_change(&previous).map(str::to_owned);
                 for task in tasks {
                     cmd = cmd.and(Command::notify_shell(task).build());
                 }
@@ -374,13 +432,11 @@ impl App for Companion {
             }
             Event::Connection(_) => {}
             Event::Permission { attempt, grant } => {
-                return m
-                    .connection
-                    .grant(attempt, grant.allowed)
-                    .into_iter()
-                    .fold(render::render(), |cmd, t| {
-                        cmd.and(Command::notify_shell(t).build())
-                    });
+                let tasks = m.connection.grant(attempt, grant.allowed);
+                self.sync_review(m);
+                return tasks.into_iter().fold(render::render(), |cmd, t| {
+                    cmd.and(Command::notify_shell(t).build())
+                });
             }
             Event::Apply(target) => {
                 if self.studio
@@ -455,14 +511,19 @@ impl App for Companion {
                 }
             }
         }
+        self.sync_review(m);
         render::render()
     }
     fn view(&self, m: &Model) -> Screen {
         let body = m.cameras.get(m.selected);
         let slots = body.map_or(&[][..], |b| b.slots.as_slice());
-        Screen {
+        let mut screen = Screen {
+            timeline: m.timeline.as_ref().map(Timeline::view),
+            diagnostic_event: m.diagnostic_event.clone(),
+            pc_event: m.pc_event.clone(),
+            metrics: Default::default(),
             preview: body.map(|c| c.album.view(&c.name)),
-            ticking: m.cameras.iter().any(|c| c.album.running()),
+            ticking: m.connection.geo.busy() || m.cameras.iter().any(|c| c.album.running()),
             destinations: [
                 (Tab::Camera, "Camera", "camera"),
                 (Tab::Record, "Record", "record.circle"),
@@ -513,11 +574,21 @@ impl App for Companion {
             connection: m
                 .connection
                 .view(&self.transfers, m.history.filter(|_| m.tab == Tab::Review)),
+            cleanup: self.transfers.cleanup.prompt().map(|mut prompt| {
+                prompt.camera = m
+                    .connection
+                    .import_camera(&prompt.camera)
+                    .unwrap_or_else(|| "Camera".into());
+                prompt
+            }),
+            cleanup_result: self.transfers.cleanup.result(),
             history: m.history.map(|p| p as u32),
             apply: m.action(),
             can_reset: self.studio && !m.cameras.iter().any(|body| body.pending),
             needs_refresh: body.is_some_and(|c| c.uncertain),
-        }
+        };
+        screen.metrics = screen.diagnostics();
+        screen
     }
 }
 
@@ -629,12 +700,111 @@ mod tests {
         assert_eq!(core.view().current, None);
     }
     #[test]
+    fn verified_remote_gallery_survives_navigation_until_wifi_changes() {
+        let app = Companion::default();
+        let mut m = Model::default();
+        let update = |m: &mut Model, event| {
+            let _ = app.update(event, m);
+        };
+        update(
+            &mut m,
+            Event::Connection(Connect::Launch(Launch {
+                camera: None,
+                paired: None,
+                resume: None,
+            })),
+        );
+        update(
+            &mut m,
+            Event::Permission {
+                attempt: 1,
+                grant: Grant { allowed: true },
+            },
+        );
+        let address = u32::from(std::net::Ipv4Addr::new(192, 168, 115, 2));
+        update(
+            &mut m,
+            Event::Connection(Connect::RemoteWifi(Some(address))),
+        );
+        assert!(!app.transfers.remote_pending());
+        update(&mut m, Event::Navigate(Tab::Review));
+        let first = app.transfers.take_remote().unwrap();
+        assert_eq!(first.camera, "remote:primary");
+        update(&mut m, Event::Connection(Connect::Refresh));
+        assert!(app.transfers.take_remote().is_none());
+        update(&mut m, Event::History);
+        assert!(!app.transfers.current_remote(&first));
+        update(&mut m, Event::Back);
+        let second = app.transfers.take_remote().unwrap();
+        assert!(!app.transfers.current_remote(&first));
+        assert!(app.transfers.current_remote(&second));
+        app.transfers
+            .observe(crate::Event::Connecting(second.camera.clone()));
+        app.transfers
+            .observe(crate::Event::Browse(crate::browse::Event::Open(3)));
+        for tab in [Tab::Record, Tab::Camera, Tab::Settings, Tab::Review] {
+            update(&mut m, Event::Navigate(tab));
+            assert!(app.transfers.current_remote(&second));
+            assert!(app.transfers.reviewing(&second.camera));
+            assert!(app.transfers.take_remote().is_none());
+        }
+        update(&mut m, Event::History);
+        assert!(app.transfers.current_remote(&second));
+        update(&mut m, Event::Connection(Connect::RemoteWifi(None)));
+        assert!(!app.transfers.current_remote(&second));
+        assert!(!app.transfers.reviewing(&second.camera));
+    }
+
+    #[test]
+    fn review_only_routes_the_visible_camera_and_never_intercepts_history() {
+        let app = Companion::default();
+        let mut m = Model::default();
+        let update = |m: &mut Model, event| {
+            let _ = app.update(event, m);
+        };
+        update(
+            &mut m,
+            Event::Connection(Connect::RestoreCameras(vec!["A".into(), "B".into()])),
+        );
+        update(
+            &mut m,
+            Event::Connection(Connect::Launch(Launch {
+                camera: None,
+                paired: None,
+                resume: None,
+            })),
+        );
+        update(
+            &mut m,
+            Event::Permission {
+                attempt: 1,
+                grant: Grant { allowed: true },
+            },
+        );
+        assert!(!app.transfers.reviewing("A"));
+        update(&mut m, Event::Navigate(Tab::Review));
+        assert!(app.transfers.reviewing("A"));
+        update(
+            &mut m,
+            Event::Connection(Connect::InspectCamera("B".into())),
+        );
+        assert!(!app.transfers.reviewing("A"));
+        assert!(app.transfers.reviewing("B"));
+        update(&mut m, Event::History);
+        assert!(!app.transfers.reviewing("B"));
+        update(&mut m, Event::Back);
+        assert!(app.transfers.reviewing("B"));
+        update(&mut m, Event::Navigate(Tab::Camera));
+        assert!(!app.transfers.reviewing("B"));
+    }
+
+    #[test]
     fn canceled_permission_cannot_start_a_new_run() {
         let core = Core::<Companion>::new();
         let _ = core.process_event(Event::Connection(Connect::Launch(Launch {
             camera: Some("X70".into()),
             paired: None,
-            resume: false,
+            resume: Some(false),
         })));
         let start = || {
             core.process_event(Event::Connection(Connect::Start))
@@ -669,9 +839,12 @@ mod tests {
         let service = Arc::new(Transfers::default());
         let core = Core::new_with(Companion::new(service.clone(), false), Model::default());
         let size = || bincode::serialized_size(&core.view()).unwrap();
+        let _ = core.process_event(Event::Navigate(Tab::Camera));
         let empty = size();
         for i in 0..1200 {
             service.archive.lock().unwrap().items.push(Receipt {
+                run_id: (i / 12).to_string(),
+                run_started: (i / 12) as f64,
                 item: Delivery {
                     id: i.to_string(),
                     camera: "X70".into(),

@@ -115,3 +115,105 @@ fn explicit_write_only_and_rejection() {
         }
     });
 }
+
+#[test]
+fn legacy_access_and_version_gate_disclosure() {
+    use fujimod_fuji_wireless::{client::Access, geotag::send};
+    use std::time::Duration;
+    struct Peer {
+        commands: Vec<u32>,
+        writes: Vec<Vec<u8>>,
+        state: u32,
+        xapp: u32,
+        version: u32,
+        data: bool,
+        tx: u32,
+    }
+    impl Transport for Peer {
+        async fn send(&mut self, c: Container<&[u8]>) -> fujimod_ptp::Result<()> {
+            self.tx = c.transaction;
+            self.data = c.code == 0x1015;
+            if c.kind == ContainerKind::Command {
+                self.commands
+                    .push(u32::from_le_bytes(c.payload.try_into().unwrap()));
+            } else {
+                self.writes.push(c.payload.to_vec());
+            }
+            Ok(())
+        }
+        async fn receive(&mut self) -> fujimod_ptp::Result<Container<Vec<u8>>> {
+            let mut reply = Container {
+                kind: ContainerKind::Response,
+                code: 0x2001,
+                transaction: self.tx,
+                payload: vec![],
+            };
+            if std::mem::take(&mut self.data) {
+                reply.kind = ContainerKind::Data;
+                reply.code = 0x1015;
+                reply.payload = match *self.commands.last().unwrap() {
+                    0xd212 => [
+                        1u16.to_le_bytes().as_slice(),
+                        &0xdf00u16.to_le_bytes(),
+                        &self.state.to_le_bytes(),
+                    ]
+                    .concat(),
+                    0xdf28 => self.xapp.to_le_bytes().to_vec(),
+                    0xdf31 => self.version.to_le_bytes().to_vec(),
+                    _ => 1u32.to_le_bytes().to_vec(),
+                };
+            }
+            Ok(reply)
+        }
+    }
+    for (state, xapp, version, consent) in [
+        (2, 0, 2, true),
+        (2, 0, 2, false),
+        (2, 0, 3, true),
+        (2, 1, 2, true),
+        (1, 0, 2, true),
+        (3, 0, 2, true),
+    ] {
+        let mut s = Session::attached(
+            Peer {
+                commands: vec![],
+                writes: vec![],
+                state,
+                xapp,
+                version,
+                data: false,
+                tx: 0,
+            },
+            2,
+        );
+        let fix = LegacyLocation::parse(TEXT).unwrap();
+        let mut asked = false;
+        let result = block_on(send(
+            &mut s,
+            Access {
+                polls: 1,
+                interval: Duration::ZERO,
+            },
+            || {
+                asked = true;
+                consent.then(|| fix.clone())
+            },
+        ));
+        let p = s.into_inner();
+        let eligible = state == 2 && xapp == 0;
+        assert_eq!(asked, eligible && version == 2);
+        assert_eq!(result.is_ok(), asked && consent);
+        let mut expected = vec![];
+        if eligible {
+            expected.push(10u16.to_le_bytes().to_vec());
+        }
+        if asked {
+            expected.push(2u32.to_le_bytes().to_vec());
+        }
+        if asked && consent {
+            assert_eq!(&p.commands[5..], &[0xdf01, 0xdf31, 0xdf31, 0xd500]);
+            expected.push(fix.encode());
+        }
+        assert_eq!(p.writes, expected);
+    }
+}

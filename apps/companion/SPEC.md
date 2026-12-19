@@ -1,4 +1,4 @@
-# FujiMod Companion
+# Fujimod Companion
 
 **The target experience** — Pair an X70 once, put the phone in your pocket
 and keep shooting. New photos appear in the system photo library. When you
@@ -20,8 +20,8 @@ The first targets are X70 1.10 and X100T 1.11.
 | Apple       | Shared SwiftUI on iPhone, iPad and Mac, four destinations, offline recipe library and editor                                                      | Read assignments from a connected camera and compare copies                             |
 | Android     | [Compose Design Studio and arm64 library](README.md#android-library)                                                                              | Add native camera and MediaStore adapters                                               |
 | Shared core | Crux 0.17 owns the [app model](#crux-application-architecture), screen state, receiver policy and platform commands.                              | Exercise editing and photo selection through both native bindings                       |
-| Transfers   | Stock PC AUTO SAVE registration, automatic or selective import, X70 QR pairing and encrypted delivery, local receipts, optional location matching | Verify both bodies, including zero new photos. Prove uninterrupted shooting separately. |
-| FujiMod     | Recipe QR, camera control and transfer building blocks exist in the [SDK](../../SDK.md)                                                           | Establish which operations each body and connection can actually perform                |
+| Transfers   | Stock PC AUTO SAVE registration, automatic or selective import, X70 QR pairing and authenticated plaintext delivery, local receipts, optional location matching | Verify both bodies, including zero new photos. Prove uninterrupted shooting separately. |
+| Fujimod     | Recipe QR, camera control and transfer building blocks exist in the [SDK](../../SDK.md)                                                           | Establish which operations each body and connection can actually perform                |
 
 ## Four destinations
 
@@ -35,9 +35,9 @@ connected cameras can continue transferring.
 - **Review** opens the selected camera's gallery. Import History is a
   separate view of batches across cameras.
 - **Settings** shows C1–C7 directly, with Library, Packs, camera settings,
-  FujiMod configuration, backup and restore.
+  Fujimod configuration, backup and restore.
 
-On stock bodies, disable FujiMod-only actions and offer a route to
+On stock bodies, disable Fujimod-only actions and offer a route to
 installation. Distinguish a missing feature from a disconnected camera
 or a denied permission.
 
@@ -140,14 +140,71 @@ ownership, who opens a socket and who initiates an import are separate choices.
 | Path                           | User experience                                                                         | Contract                                                                                                                                                                            |
 | ------------------------------ | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Stock PC AUTO SAVE             | Register a destination once. Start each batch from camera playback.                     | Camera announces itself, app connects back over PTP. Registration checks names and addresses.                                                                                       |
-| FujiMod pairing on iPhone      | Pair Camera → enter hotspot credentials → Show QR Code → PAIR on camera → Done on phone | A private code provisions one reusable device key. Forget Camera revokes it locally. A future one-use exchange should limit the impact of copied codes.                             |
+| Fujimod pairing on iPhone      | Pair Camera → enter hotspot credentials → Show QR Code → PAIR on camera → Done on phone | A private code provisions one reusable device key. Forget Camera revokes it locally. A future one-use exchange should limit the impact of copied codes.                             |
 | USB, proposed                  | Connect by cable for supported direct operations or choose to pair for wireless use     | Verify device identity and approve provisioning. Unplug and reconnect wirelessly without a second pairing.                                                                          |
-| FujiMod live transfer          | Start receiving once and continue shooting in REC                                       | A paired sender offers each JPEG over authenticated TCP. The receiver checks its receipt before requesting the body. Measure capture latency, battery use and recovery on hardware. |
+| Fujimod live transfer          | Open Companion and continue shooting in REC                                            | A paired sender offers each JPEG over authenticated TCP. The receiver checks its receipt before requesting the body. Measure capture latency, battery use and recovery on hardware. |
 | Direct Wi-Fi gallery or remote | Explicitly enter a compatible camera-hosted session                                     | Explain any network change before switching. Restore the previous session when finished.                                                                                            |
 
 Guide manual hotspot setup when the OS requires it. Never put credentials
 in logs, shareable recipe codes or history. Pairing needs a separate scanner
-protocol. A stock registration alone cannot authorize FujiMod writes.
+protocol. A stock registration alone cannot authorize Fujimod writes.
+
+**iPhone network settings** — Open Wi-Fi Settings and Open Personal Hotspot
+Settings on Camera offer **FugakuLink Wi-Fi Settings** and **FugakuLink Personal
+Hotspot Settings**. Choose Add Shortcut, confirm
+in Shortcuts, then return to Fujimod and choose Run Shortcut. After the first
+run request, tapping the same button runs the shortcut directly by name.
+
+Only errors return to Fujimod. If Shortcuts reports a failure, offer Add
+Shortcut and Try Again. Clear the remembered run for that destination so
+canceling recovery leaves setup available. A new run supersedes an earlier
+error callback. Touch and hold a Camera button to reinstall manually.
+
+The shortcuts open the corresponding `settings-navigation` URLs from Shortcuts.
+Opening these links directly from Fujimod can land in app preferences even
+when iOS accepts a URL. To reissue the signed files on macOS, run
+`python3 apple/settings_shortcuts.py` and verify each destination on an iPhone.
+
+**iPhone Live Activities** — Listen on foreground launch unless paused. The first
+camera HELLO alerts once while the user is in Settings. Tapping Check Personal Hotspot
+on the Lock Screen or Dynamic Island uses the same shortcut as Open
+Personal Hotspot Settings on Camera. All other states open Camera.
+Track each camera in its own activity.
+Pause and Resume apply to both paired delivery and PC AUTO SAVE.
+Keep the model and status together on the left and the cropped camera drawing
+on the right. During imports, replace the drawing with Photo and Queue meters.
+Show the last contact time after an interruption or 20 seconds of stalled
+progress. Suggest checking Personal Hotspot only if the phone also switched to
+Wi-Fi. After completion, show the saved count for eight seconds and return to
+Listening. Silence between shots is normal.
+
+**Fujimod Sync setup on iPhone** — On an unpaired camera, Set Up Fujimod Sync
+explains how photos reach Photos. The camera runs Fujimod and joins the
+iPhone’s Personal Hotspot over Wi-Fi. Enter the hotspot name and password,
+scan the QR code from Companion App Setup on the camera, choose Pair and save
+the pairing on the iPhone. Saving starts the receiver and opens Hotspot Setup.
+Return to Hotspot Setup from Camera without pairing again.
+
+- Enable Geotagging selects Record and Tag Later. Allow location access to add
+  locations to imported photos and help the receiver stay active in Settings.
+  Preserve an existing geolocation mode.
+- For a manual connection, confirm Listening, open Settings → Personal Hotspot,
+  turn on Allow Others to Join and, for X70, Maximize Compatibility if available.
+  Wait for Personal Hotspot activity indicating the camera joined, then return.
+- When Fujimod Opens offers **FugakuLink Enable Hotspot** on iOS 27. The signed
+  shortcut includes the app-open trigger for the installed build. In Shortcuts,
+  tap the shortcut name, tap Edit, expand Opened and turn on Automation.
+  Offer a captioned Picture in Picture guide during import and a direct Add
+  Shortcut option. On earlier systems, show the steps to create the automation.
+  Switching back to Fujimod also triggers it. Only turn on sharing. Never
+  restart the hotspot or reopen Fujimod from this automation.
+- **FugakuLink Personal Hotspot Settings** and **FugakuLink Wi-Fi Settings**
+  open Settings on demand. Run each by name and offer recovery after a
+  missing-shortcut error. Opening an import alone does not establish installation.
+
+**Proposed Action Button shortcuts** — Start Fujimod turns on Personal Hotspot
+and starts receiving. Restart Fujimod Hotspot confirms the interruption,
+turns sharing off, waits one second and turns it on before starting the receiver.
 
 **Record** keeps live view, shutter, focus, exposure compensation,
 shutter speed, aperture, ISO and white balance directly accessible where the
@@ -157,8 +214,8 @@ and original transfers off the UI thread. Coordinate exclusive camera modes.
 **Camera Settings** reads capabilities for the connected body, firmware,
 mode and transport. Confirm writes by reading back. Keep stock
 [PTP settings and slots](../../crates/fuji-ptp/SETTINGS.md) separate from the
-FujiMod file library. Installation guides the owner through one compatible
-FujiMod build and SD card setup. Configuration reflects features on that build.
+Fujimod file library. Installation guides the owner through one compatible
+Fujimod build and SD card setup. Configuration reflects features on that build.
 
 **Editing photos** can later send development settings to a compatible
 camera and retrieve its rendered result. Qualify a [camera conversion
@@ -168,7 +225,10 @@ companion UI native. Embedding the camera editor is outside this milestone.
 ## Photos and location
 
 **Review** browses originals on one camera. For stock PC AUTO SAVE,
-**Choose photos** applies to the next offer. Selection survives paging.
+iPhone and iPad wait for Review or Import All New by default. Automatic
+import is opt-in there. Opening Review before connecting chooses selection
+even when automatic import is enabled. Selection survives paging.
+Leaving before import ends selection.
 Unselected photos remain eligible. **Import History** groups receipts by
 batch, camera and transfer method. Open a batch to inspect previews,
 saved originals and location corrections. If the original is inaccessible,
@@ -188,8 +248,11 @@ Nagle on the camera TCP path.
 location. Match usable samples to capture time, skip stale fixes, surface
 clock mismatch and discard session samples on stop. The current app tags the
 Photos asset. Sending fresh fixes to the camera is a separate capability.
-The [legacy location write](../../crates/fuji-wireless/GEOTAG.md) needs
-its own compatible session and testing.
+On Apple platforms, the Camera screen exposes Off, Push to Camera, Record
+and Tag Later and Both. Push and Both automatically send fresh fixes as
+the user moves. Updates use a dedicated experimental
+[Camera Remote session](../../crates/fuji-wireless/GEOTAG.md). Verify
+embedding on hardware separately from Photos asset tagging.
 
 When the OS suspends a receiver, show the last confirmed state and catch up
 when execution resumes. Test locked-screen transfer with location both on
@@ -235,7 +298,7 @@ may adapt layout to its window, never reconstruct a menu by inspecting
 firmware, permissions or connection phase.
 
 **Current example.** The Camera screen exposes one primary action. Crux chooses
-Register Camera, Start Receiving or Stop and supplies its label, icon role,
+Pause or Resume and supplies its label, icon role,
 availability and event. SwiftUI and Compose render the supplied action.
 While stopping, Crux disables it and rejects a stale tap. The same action
 can also appear in a Mac menu without a second implementation.
@@ -283,8 +346,8 @@ platforms given the same capabilities. Layout may differ.
 
 - Add a settings row using an existing control and effect. Both shells
   render it and dispatch its action with no handwritten platform changes.
-- Register successfully and authorize photo access. Start exactly one
-  receiver. Stop while authorization is pending, then grant it. Stay stopped.
+- On first launch, authorize photo access. Start exactly one receiver.
+  Pause while authorization is pending, then grant it. Stay paused.
 - In Review, verify that a background import updates the history
   and saved indicators without navigating away. A zero-photo completion
   preserves selection. A failed publication must never produce a saved receipt.
@@ -349,13 +412,13 @@ platforms given the same capabilities. Layout may differ.
 
 - [ ] Map each body and mode against [receiver](../../crates/fuji-wireless/RECEIVER.md),
       [gallery](../../crates/fuji-wireless/GALLERY.md), [remote](../../crates/fuji-wireless/REMOTE.md)
-      and USB APIs. Identify missing FujiMod operations. Reuse the SDK
+      and USB APIs. Identify missing Fujimod operations. Reuse the SDK
       receiver wherever it preserves selective import and durable delivery.
 - [ ] Run the [receiver tests](README.md#repeatable-tests) and repeat the import
       on both physical bodies. Cover zero new photos, cancel, partial file, denied permission,
       interrupted publication, reconnect and duplicate offers.
 - [x] Implement the iPhone hotspot form, QR rendering, Keychain storage,
-      revocation and encrypted JPEG offers. Keep stock registration separate.
+      revocation and authenticated plaintext JPEG offers. Keep stock registration separate.
 - [ ] Test physical QR setup and USB-to-wireless handoff. Test revoked trust,
       reused codes, wrong network, unplugging and a second camera.
 - [ ] Measure a fixed shooting sequence with transfer off and each live

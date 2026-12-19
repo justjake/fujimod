@@ -589,6 +589,9 @@ impl Camera {
 }
 
 #[cfg(test)]
+mod camera_remote;
+
+#[cfg(test)]
 mod pc_auto_save;
 
 #[cfg(test)]

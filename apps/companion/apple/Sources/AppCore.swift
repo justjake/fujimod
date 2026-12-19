@@ -5,7 +5,10 @@ import CoreLocation
 // the retained handle for its separate transfer store, never the Crux event loop.
 final class AppCore: @unchecked Sendable {
   let pointer: UnsafeMutableRawPointer
-  init(studio: Bool = false) { pointer = fm_new(studio)! }
+  init(studio: Bool = false) {
+    pointer = fm_new(studio)!
+    fm_thumbnail_folder(pointer, URL.cachesDirectory.appending(path: "com.fujimod.companion/Review").path)
+  }
   deinit { fm_free(pointer) }
 
   private func take(_ buffer: FMBytes) -> [UInt8] {
@@ -31,7 +34,12 @@ final class AppCore: @unchecked Sendable {
 }
 
 final class Worker: @unchecked Sendable {
-  let token = fm_receiver_new()!
+  private var tracing = false
+  #if DEBUG && targetEnvironment(simulator)
+    let token = fm_receiver_new(UInt16(exactly: UserDefaults.standard.integer(forKey: "LiveTestPort")) ?? 0)!
+  #else
+    let token = fm_receiver_new(0)!
+  #endif
   let core: AppCore
   let send: (Connect) -> Void
   init(core: AppCore, send: @escaping (Connect) -> Void) {
@@ -40,12 +48,15 @@ final class Worker: @unchecked Sendable {
   }
   deinit { fm_receiver_free(token) }
 
-  func run(camera: String?, guid: UUID, key: [UInt8]?) {
-    let name = "FUJI-" + guid.uuidString.prefix(6)
+  func run(destination: String, camera: String?, guid: UUID, key: [UInt8]?, address: String?) {
     let bytes = withUnsafeBytes(of: guid.uuid) { Array($0) }
     precondition(key == nil || key?.count == 32)
+    tracing = key != nil && UserDefaults.standard.bool(forKey: "TraceDelivery")
+    #if os(iOS)
+    Diagnostics.shared.record("workerStart", ["paired": key == nil ? 0 : 1])
+    #endif
     fm_receive(
-      core.pointer, token, Library.folder.path, String(name), camera, bytes, key,
+      core.pointer, token, Library.folder.path, destination, camera, bytes, key, address, tracing,
       Unmanaged.passUnretained(self).toOpaque()
     ) { ptr, data, length, publication in
       guard let ptr else { return false }
@@ -58,7 +69,16 @@ final class Worker: @unchecked Sendable {
         do {
           let file = try CaptureFile.bincodeDeserialize(
             input: Array(UnsafeBufferPointer(start: data, count: length)))
+          #if os(iOS)
+          Diagnostics.shared.record("photosBegin")
+          #endif
           try Library.save(file, core: worker.core, publication: publication)
+          #if os(iOS)
+          Diagnostics.shared.record("photosSaved")
+          #endif
+          if worker.tracing {
+            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "LastDelivery")
+          }
           #if DEBUG && targetEnvironment(simulator)
             if UserDefaults.standard.bool(forKey: "LiveTestPeer"),
               UserDefaults.standard.bool(forKey: "InterruptAfterSave")
@@ -68,11 +88,17 @@ final class Worker: @unchecked Sendable {
           #endif
           return true
         } catch {
+          #if os(iOS)
+          Diagnostics.shared.record("photosFailure", ["code": (error as NSError).code])
+          #endif
           worker.send(.failure(error.localizedDescription))
           return false
         }
       }
     }
+    #if os(iOS)
+    Diagnostics.shared.record("workerEnd")
+    #endif
     send(.ended)
   }
 }

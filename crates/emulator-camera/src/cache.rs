@@ -339,6 +339,13 @@ fn identity(request: &Request, plan: &Plan) -> Result<String, OpenError> {
         })?;
         part(&bytes);
     }
+    if let Some(phone) = &request.phone {
+        part(b"virtual-phone");
+        let bytes = serde_json::to_vec(phone).map_err(|failure| {
+            OpenError::at(Stage::BootRom, format!("virtual phone: {failure}"))
+        })?;
+        part(&bytes);
+    }
     part(request.policy.name().as_bytes());
     part(execution_name(resolved).as_bytes());
     match &request.face_result_profile {

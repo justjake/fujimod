@@ -37,14 +37,14 @@
     {
       "name": "X-Processor Pro",
       "years": "2016–2018",
-      "models": ["X-Pro2", "X-T2", "X-T20", "X100F", "X-E3", "X-H1", "GFX 50R", "GFX 50S"]
+      "models": ["X-Pro2", "X-T2", "GFX 50S", "X-T20", "X100F", "X-E3", "X-H1", "GFX 50R"]
     }
   ],
   [
     {
       "name": "X-Processor 4",
       "years": "2018–2021",
-      "models": ["X-T3", "X-T30", "X-Pro3", "X-T4", "X100V", "X-S10", "X-E4", "X-T30 II", "GFX100S"]
+      "models": ["X-T3", "X-T30", "X-Pro3", "X-T4", "X100V", "X-S10", "GFX100S", "X-E4", "X-T30 II"]
     }
   ],
   [
@@ -59,9 +59,9 @@
         "X100VI",
         "X-T50",
         "X-M5",
+        "GFX100RF",
         "X-E5",
-        "X-T30 III",
-        "GFX100RF"
+        "X-T30 III"
       ]
     }
   ]

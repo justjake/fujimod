@@ -30,9 +30,9 @@ const STATE_POLLS: usize = 100;
 /// The most bytes one [`download_part`] asks for.
 pub const PART: u32 = 0x10_0000;
 
-/// Wait for the camera to offer an import, accept it, and return the number of
-/// photos offered.
-pub async fn begin_import<T: Transport>(session: &mut Session<T>) -> Result<u32> {
+/// Wait for the offer without committing to an import. A camera may
+/// report its object count before, during or after the state change.
+pub(crate) async fn offer<T: Transport>(session: &mut Session<T>) -> Result<Option<u32>> {
     let mut state = None;
     let mut count = None;
     let mut note = |changes: Vec<(u16, u32)>, state: &mut Option<CameraState>| {
@@ -61,8 +61,19 @@ pub async fn begin_import<T: Transport>(session: &mut Session<T>) -> Result<u32>
             "the camera never offered PC AUTO SAVE".into(),
         ));
     }
+    Ok(count)
+}
+
+/// Wait for the camera to offer an import, accept it, and return the number of
+/// photos offered.
+pub async fn begin_import<T: Transport>(session: &mut Session<T>) -> Result<u32> {
+    let mut count = offer(session).await?;
     set(session, CLIENT_STATE, &IMPORT_CLIENT.to_le_bytes()).await?;
-    note(events(session).await?, &mut state);
+    for (code, value) in events(session).await? {
+        if code == OBJECT_COUNT {
+            count = Some(value);
+        }
+    }
     let version = session
         .call(GET_DEVICE_PROP_VALUE, &[u32::from(AUTOSAVE_VERSION)], None)
         .await?

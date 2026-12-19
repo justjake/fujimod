@@ -36,6 +36,8 @@ pub struct SessionInfo {
 /// a camera reset, firmware cleanup or service-mode transition.
 pub struct Session {
     core: Core<crate::trace::Observed<Backend>>,
+    product: Option<String>,
+    internal_version: Option<String>,
 }
 impl Session {
     pub(crate) async fn open(
@@ -44,6 +46,8 @@ impl Session {
         trace: Option<crate::trace::Trace>,
     ) -> Result<Self> {
         Ok(Self {
+            product: None,
+            internal_version: None,
             core: Core::open(crate::trace::Observed::new(io, trace), max_reply_bytes).await?,
         })
     }
@@ -53,6 +57,8 @@ impl Session {
         trace: Option<crate::trace::Trace>,
     ) -> Result<Self> {
         Ok(Self {
+            product: None,
+            internal_version: None,
             core: Core::open(
                 crate::trace::Observed::new(Backend::Replay(script), trace),
                 max_reply_bytes,
@@ -66,6 +72,8 @@ impl Session {
         trace: Option<crate::trace::Trace>,
     ) -> Result<Self> {
         Ok(Self {
+            product: None,
+            internal_version: None,
             core: Core::open(
                 crate::trace::Observed::new(Backend::Model(peer), trace),
                 max_reply_bytes,
@@ -112,6 +120,28 @@ impl Session {
     }
     pub async fn device_info(&mut self, selector: InfoSelector) -> Result<DeviceInfo> {
         self.core.device_info(selector).await
+    }
+    /// Product and internal version are fixed for one exclusive FF80 session.
+    /// Keep raw device_info requests live for callers inspecting the wire.
+    pub async fn product(&mut self) -> Result<&str> {
+        if self.state() != SessionState::Ready {
+            return Err(Error::CompletionUnknown);
+        }
+        if self.product.is_none() {
+            self.product = Some(self.device_info(InfoSelector::Product).await?.text);
+        }
+        Ok(self.product.as_deref().unwrap())
+    }
+
+    pub async fn internal_version(&mut self) -> Result<&str> {
+        if self.state() != SessionState::Ready {
+            return Err(Error::CompletionUnknown);
+        }
+        if self.internal_version.is_none() {
+            self.internal_version =
+                Some(self.device_info(InfoSelector::InternalVersion).await?.text);
+        }
+        Ok(self.internal_version.as_deref().unwrap())
     }
     pub async fn read_memory(&mut self, command: ReadMemory) -> Result<Vec<u8>> {
         self.core.read_memory(command).await
@@ -451,11 +481,14 @@ impl<I: Io> Core<I> {
         let packet = NonZeroU32::new(u32::from_be_bytes(bytes[4..8].try_into().unwrap()))
             .ok_or(ProtocolError::ZeroPacketLimit)?;
         if bytes[..2] == [0, 0] {
-            return Err(if packet.get() == 256 {
-                Error::SessionAlreadyOpen
-            } else {
-                ProtocolError::ExpectationMismatch.into()
-            });
+            if packet.get() != 256 {
+                return Err(ProtocolError::ExpectationMismatch.into());
+            }
+            // The camera explicitly refused this open. Release only our transport
+            // claim so the next owner can reclaim the existing camera session.
+            // No FF80 close belongs to us, and uncertain replies stay fenced.
+            io.release().await?;
+            return Err(Error::SessionAlreadyOpen);
         }
         Ok(Self {
             io,

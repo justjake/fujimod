@@ -27,7 +27,12 @@ fn payload(name: &[u8], password: &[u8], key: &[u8; 32]) -> Result<String, i32> 
     Ok(format!("FM1:{}", URL_SAFE_NO_PAD.encode(bytes)))
 }
 
-fn render(name: &[u8], password: &[u8], key: &[u8; 32], out: &mut [u8]) -> Result<i32, i32> {
+pub(crate) fn render(
+    name: &[u8],
+    password: &[u8],
+    key: &[u8; 32],
+    out: &mut [u8],
+) -> Result<i32, i32> {
     let qr =
         QrCode::encode_text(&payload(name, password, key)?, QrCodeEcc::Medium).map_err(|_| -3)?;
     let side = qr.size() + 8;
@@ -71,6 +76,34 @@ pub unsafe extern "C" fn fm_pairing_qr(
         )
         .unwrap_or_else(|error| error)
     }
+}
+
+// Use a distinct receipt namespace even when PC AUTO SAVE has the same camera name.
+pub(crate) fn identity(key: &[u8; 32]) -> String {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::new()
+        .chain_update(b"FujiMod receipt scope")
+        .chain_update(key)
+        .finalize();
+    format!(
+        "{:032x}",
+        u128::from_be_bytes(hash[..16].try_into().unwrap())
+    )
+}
+
+/// # Safety
+/// The secret and output are separate 32-byte buffers valid for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fm_pairing_identity(secret: *const [u8; 32], out: *mut [u8; 32]) -> bool {
+    // SAFETY: input and output are supplied by the shell as specified above.
+    let (Some(secret), Some(out)) = (unsafe { secret.as_ref() }, unsafe { out.as_mut() }) else {
+        return false;
+    };
+    if secret == &[0; 32] {
+        return false;
+    }
+    out.copy_from_slice(identity(secret).as_bytes());
+    true
 }
 
 #[cfg(test)]

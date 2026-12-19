@@ -51,12 +51,45 @@ recreation keeps the selected camera and outstanding requests alive.
 
 ## Transfer services
 
-The receiver has a separate lifetime. It reports observations to a
-[transfer store](core/src/transfer.rs) and wakes the Apple shell. The main
-actor sends a refresh event. The worker never drives a second Crux app or
+The receiver has a separate lifetime. Rust handles camera Protobuf in
+[live_protocol.rs](core/src/receiver/live_protocol.rs). The generated bridge
+carries bincode views and effects to both native shells. Neither shell needs
+a camera protocol decoder.
+
+The receiver writes observations to the [transfer store](core/src/transfer.rs).
+Swift and Kotlin dispatch a refresh through their existing Crux instance. The worker never drives a second Crux app or
 calls the bridge concurrently. The [connection model](core/src/connection.rs)
 decides when to ask for Photos access, begin a session, stop or recover.
 A permission response must still match the pending attempt.
+
+[DeliveryScreen](core/src/delivery.rs) projects current photo bytes, rates,
+time remaining, queue progress, the last authenticated peer, last contact,
+errors and the last 32 connection events. Depth counts the current photo.
+Total includes completed photos as well. A pause resets the rate sample and
+a lost receipt can be retried without counting that photo twice. PC AUTO SAVE
+uses the same projection with the selected file count. Only a verified offer
+can set the remembered peer. Early camera reports appear as unverified history.
+
+One Device.Receive starts one worker. The optional stock camera name and
+the paired key are independent. With both present the worker services the
+paired TCP listener during discovery or direct contact, then serializes
+publication through the existing inbox. The same worker accepts registration
+requests and asks before remembering a new camera. Crux tracks which
+camera is visible in Review. Only that camera's next playback session
+opens a selection while Review is visible. The shell keeps keys outside
+Crux messages.
+
+[Activity](core/src/activity.rs) projects the current and stale notification
+phases, deadlines and publication hints. [Timeline](core/src/timeline.rs)
+classifies receiver and phone signals, correlates authentication failures,
+and projects the shared filters and last-contact summary. The iOS log uses
+an independent instance of the same Crux model to keep history out of
+progress snapshots. Send TimelineInput through Event.Timeline to consume
+the same view in Kotlin. Persistence, export, ActivityKit and the diagnostics
+upload transport remain native.
+
+The SwiftUI Review tab shows PC AUTO SAVE selection and import history.
+The full gallery and rating controls belong to Design Studio.
 
 The blocking publication callback uses a generated CaptureFile and a
 borrowed publication handle. PhotoKit reserves the asset identifier before

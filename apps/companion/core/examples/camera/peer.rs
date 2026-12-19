@@ -29,6 +29,10 @@ pub fn accept(listener: &TcpListener, ip: Ipv4Addr) -> Result<TcpStream> {
     Err("Phone did not respond within 30 seconds".into())
 }
 pub fn offer(phone: Ipv4Addr, target: &str) -> Result<()> {
+    offer_named(phone, target, "FUJIFILM-X70-TEST")
+}
+
+pub fn offer_named(phone: Ipv4Addr, target: &str, camera: &str) -> Result<()> {
     let registering = target == "*";
     let port = if registering {
         REGISTER_PORT
@@ -39,7 +43,9 @@ pub fn offer(phone: Ipv4Addr, target: &str) -> Result<()> {
     socket.connect((phone, port))?;
     let ip = socket.local_addr()?.ip();
     let listener = TcpListener::bind((ip, NOTIFY_PORT))?;
-    socket.send(format!("DISCOVER {target} HTTP/1.1\r\nDSCADDR:{ip}\r\n").as_bytes())?;
+    if std::env::var_os("DIRECT_ONLY").is_none() {
+        socket.send(format!("DISCOVER {target} HTTP/1.1\r\nDSCADDR:{ip}\r\n").as_bytes())?;
+    }
     let mut notify = accept(&listener, phone)?;
     let mut lines = BufReader::new((&notify).take(4096)).lines();
     let importer = lines.nth(2).ok_or("missing importer")??;
@@ -55,7 +61,7 @@ pub fn offer(phone: Ipv4Addr, target: &str) -> Result<()> {
     };
     write!(
         &mut callback,
-        "{method} HTTP/1.1\r\nDSCNAME:FUJIFILM-X70-TEST\r\n{field}\r\n"
+        "{method} HTTP/1.1\r\nDSCNAME:{camera}\r\n{field}\r\n"
     )?;
     let mut reply = String::new();
     callback.take(4096).read_to_string(&mut reply)?;

@@ -1,16 +1,6 @@
 import CompanionTypes
 import SwiftUI
 
-private struct CameraToolbar: ToolbarContent {
-  var body: some ToolbarContent {
-    #if os(iOS)
-      ToolbarItem(placement: .topBarLeading) { CameraPicker() }
-    #else
-      ToolbarItem(placement: .navigation) { CameraPicker() }
-    #endif
-  }
-}
-
 private struct ImportProgressRow: View {
   @EnvironmentObject private var session: Session
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -134,19 +124,15 @@ struct Dashboard: View {
 }
 
 struct Gallery: View {
+  @State private var confirmingTrash = false
   @EnvironmentObject var session: Session
   let camera: CameraPreview
   private func send(_ input: PhotoInput) {
     session.send(.photo(camera: camera.name, input: input))
   }
 
-  private var download: some View {
-    Button(camera.importTitle, systemImage: "square.and.arrow.down") { send(.download) }
-      .labelStyle(.titleAndIcon).disabled(!camera.canImport)
-  }
-
   @ViewBuilder private var controls: some View {
-    if let transfer = camera.transfer {
+    if let transfer = camera.transfer, !useTabAccessory {
       let row = ImportProgressRow(camera: camera, transfer: transfer)
         .padding(.horizontal, 16).padding(.vertical, 6).frame(maxWidth: 560)
       if #available(iOS 26, macOS 26, *) {
@@ -154,43 +140,21 @@ struct Gallery: View {
       } else {
         row.background(.regularMaterial, in: .rect(cornerRadius: 24))
       }
-    } else if camera.selecting {
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: 12) {
-          selectAll.fixedSize()
-          Spacer(minLength: 0)
-          importSelection.fixedSize()
-        }
-        VStack(spacing: 8) {
-          selectAll
-          importSelection
-        }
-      }.controlSize(.large).frame(maxWidth: 560)
-    } else {
-      Group {
-        if #available(iOS 26, macOS 26, *) {
-          download.buttonStyle(.glass)
-        } else {
-          download.buttonStyle(.bordered)
-        }
-      }.controlSize(.large)
     }
-  }
-
-  @ViewBuilder private var selectAll: some View {
-    let button = Button("Select All") { send(.selectVisible) }
-    if #available(iOS 26, macOS 26, *) {
-      button.buttonStyle(.glass)
-    } else {
-      button.buttonStyle(.bordered)
-    }
-  }
-
-  @ViewBuilder private var importSelection: some View {
-    if #available(iOS 26, macOS 26, *) {
-      download.buttonStyle(.glassProminent)
-    } else {
-      download.buttonStyle(.borderedProminent)
+    if camera.selecting {
+      ReviewActionBar(
+        importTitle: camera.importTitle, canImport: camera.canImport,
+        canSelectAll: !camera.days.isEmpty,
+        download: { send(.download) }, selectAll: { send(.selectVisible) },
+        trash: {
+          Button("Trash", systemImage: "trash", role: .destructive) {
+            confirmingTrash = true
+          }.disabled(camera.trashConfirmation == nil)
+        }
+      )
+    } else if camera.transfer == nil {
+      Button(camera.importTitle, systemImage: "square.and.arrow.down") { send(.download) }
+        .labelStyle(.titleAndIcon).disabled(!camera.canImport).reviewActions()
     }
   }
 
@@ -232,8 +196,15 @@ struct Gallery: View {
                 Button {
                   send(.tap(shot.id))
                 } label: {
-                  FrameTile(shot: shot, selecting: camera.selecting)
-                }.buttonStyle(.plain).accessibilityIdentifier(shot.filename)
+                  SettingPhoto(id: shot.photo)
+                    .reviewTile(
+                      saved: shot.saved, protected: shot.protected, rating: shot.rating,
+                      selected: camera.selecting && shot.selected)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(shot.filename)
+                .accessibilityAddTraits(shot.selected ? .isSelected : [])
+                .accessibilityIdentifier(shot.filename)
               }
             }
           }
@@ -250,15 +221,18 @@ struct Gallery: View {
       }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
-      if camera.transfer == nil || !useTabAccessory {
-        controls.padding(.horizontal, 20).padding(.vertical, 8)
-      }
+      VStack(spacing: 8) { controls }
+        .padding(.horizontal, 16).padding(.vertical, 8)
+    }
+    .alert(camera.trashConfirmation ?? "", isPresented: $confirmingTrash) {
+      Button("Delete", role: .destructive) { send(.trash) }
+      Button("Cancel", role: .cancel) {}
     }
     .background(.black).navigationTitle("Review")
     .toolbar {
       CameraToolbar()
       ToolbarItem(placement: .primaryAction) {
-        Button(camera.selectionTitle) { send(.select) }.accessibilityIdentifier("selectPhotos")
+        ReviewSelectionButton(selecting: camera.selecting) { send(.select) }
       }
     }
     .navigationDestination(
@@ -268,44 +242,6 @@ struct Gallery: View {
     ) {
       if let shot = camera.detail { ShotView(shot: shot, send: send) }
     }
-  }
-}
-
-private struct FrameTile: View {
-  let shot: Shot
-  let selecting: Bool
-  var body: some View {
-    SettingPhoto(id: shot.photo).aspectRatio(1.5, contentMode: .fit)
-      .overlay {
-        LinearGradient(
-          colors: [.black.opacity(0.42), .clear, .black.opacity(0.72)],
-          startPoint: .top, endPoint: .bottom)
-      }.overlay {
-        VStack {
-          HStack {
-            if shot.saved {
-              Label("Saved", systemImage: "checkmark").font(.caption2.bold())
-                .padding(.horizontal, 8).padding(.vertical, 4).background(
-                  .black.opacity(0.48), in: Capsule())
-            }
-            Spacer()
-            if shot.protected { Image(systemName: "lock.fill") }
-            if shot.flagged { Image(systemName: "flag.fill") }
-            if shot.rejected { Image(systemName: "xmark.circle.fill") }
-            if selecting {
-              Image(systemName: shot.selected ? "checkmark.circle.fill" : "circle")
-                .font(.title3).foregroundStyle(shot.selected ? Color.accentColor : .white)
-            }
-          }
-          Spacer()
-          HStack {
-            Text(shot.filename).monospacedDigit()
-            Spacer(minLength: 2)
-            Text(String(repeating: "★", count: Int(shot.rating))).foregroundStyle(.yellow)
-          }.font(.caption.weight(.semibold)).minimumScaleFactor(0.7)
-        }.padding(9).foregroundStyle(.white).shadow(radius: 2)
-      }.contentShape(Rectangle())
-      .accessibilityElement(children: .combine)
   }
 }
 
@@ -327,26 +263,17 @@ private struct ShotView: View {
             }.accessibilityLabel("\(star) stars")
           }
         }.buttonStyle(.plain)
-        HStack(spacing: 24) {
-          action(shot.flagged, "Flag", "flag", .flag)
-          action(shot.rejected, "Reject", "xmark.circle", .reject)
-          action(shot.protected, shot.protected ? "Unprotect" : "Protect", "lock", .protect)
-        }
+        Button {
+          send(.protect)
+        } label: {
+          VStack(spacing: 7) {
+            Image(systemName: shot.protected ? "lock.fill" : "lock").font(.title2)
+            Text(shot.protected ? "Unprotect" : "Protect").font(.caption)
+          }.frame(minWidth: 66, minHeight: 56)
+            .foregroundStyle(shot.protected ? Color.accentColor : .white)
+        }.buttonStyle(.plain).accessibilityLabel(shot.protected ? "Unprotect" : "Protect")
+          .accessibilityAddTraits(shot.protected ? .isSelected : [])
       }.frame(maxWidth: 780).frame(maxWidth: .infinity)
     }.background(.black).navigationTitle(shot.filename)
-  }
-
-  private func action(_ active: Bool, _ title: String, _ icon: String, _ event: PhotoInput)
-    -> some View
-  {
-    Button {
-      send(event)
-    } label: {
-      VStack(spacing: 7) {
-        Image(systemName: active ? icon + ".fill" : icon).font(.title2)
-        Text(title).font(.caption)
-      }.frame(minWidth: 66, minHeight: 56).foregroundStyle(active ? Color.accentColor : .white)
-    }.buttonStyle(.plain).accessibilityLabel(title).accessibilityAddTraits(
-      active ? .isSelected : [])
   }
 }

@@ -6,13 +6,15 @@ use crate::{
 };
 use fujimod_fuji_wireless::{
     Client, PTP_PORT, connect,
-    discovery::{self, Discover, Purpose, Request},
-    import,
+    discovery::{Discover, Purpose, Request, listener::Listener},
 };
 use futures_lite::{future::block_on, io::AssertAsync};
+#[cfg(target_os = "macos")]
+pub use live::benchmark_once;
+pub use live::idle_probe_once;
 use std::{
-    io::{self, Read, Write},
-    net::{Ipv4Addr, TcpListener, TcpStream, UdpSocket},
+    io,
+    net::{Ipv4Addr, TcpStream},
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -25,26 +27,9 @@ pub(super) struct Options {
     pub camera: Option<String>,
     pub guid: [u8; 16],
     pub live_key: Option<[u8; 32]>,
-    pub live_only: bool,
-}
-
-fn header(stream: &mut impl Read, last: &[u8]) -> Result<Vec<u8>> {
-    let mut buf = Vec::new();
-    for _ in 0..4096 {
-        let mut byte = [0];
-        stream.read_exact(&mut byte)?;
-        buf.push(byte[0]);
-        if discovery::complete(&buf)
-            && (last.is_empty()
-                || buf.split(|&b| b == b'\n').any(|s| {
-                    s.get(..last.len())
-                        .is_some_and(|p| p.eq_ignore_ascii_case(last))
-                }))
-        {
-            return Ok(buf);
-        }
-    }
-    Err("Camera response too large".into())
+    pub loopback_port: Option<u16>,
+    pub direct: Option<String>,
+    pub trace: bool,
 }
 
 fn open(ip: Ipv4Addr, port: u16) -> io::Result<TcpStream> {
@@ -55,54 +40,6 @@ fn open(ip: Ipv4Addr, port: u16) -> io::Result<TcpStream> {
     Ok(socket)
 }
 
-fn handshake(offer: &Discover, opts: &Options, shell: &Shell) -> Result<String> {
-    let ip = offer.camera;
-    let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, offer.purpose.port()))?;
-    listener.set_nonblocking(true)?;
-    let mut notify = open(ip, discovery::NOTIFY_PORT)?;
-    notify.write_all(&offer.notify(&opts.name))?;
-    if !discovery::accepted(&header(&mut notify, b"")?) {
-        return Err("Camera refused destination".into());
-    }
-    drop(notify);
-    let start = Instant::now();
-    while start.elapsed() < DEADLINE && !shell.stopped() {
-        let (mut stream, address) = match listener.accept() {
-            Ok(x) => x,
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(25));
-                continue;
-            }
-            Err(e) => return Err(e.into()),
-        };
-        if address.ip() != ip {
-            continue;
-        }
-        stream.set_nonblocking(false)?;
-        stream.set_read_timeout(Some(DEADLINE))?;
-        stream.set_write_timeout(Some(DEADLINE))?;
-        let last: &[u8] = match offer.purpose {
-            Purpose::Register => b"DSCMODEL:",
-            Purpose::Import => b"DSCPORT:",
-        };
-        let request = Request::parse(&header(&mut stream, last)?)?;
-        let name = request
-            .camera_name
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .ok_or("Missing camera name")?;
-        if request.purpose != offer.purpose || opts.camera.as_deref().is_some_and(|c| c != name) {
-            return Err("Unexpected camera. Check the PC AUTO SAVE destination.".into());
-        }
-        if shell.stopped() {
-            return Err("Stopped".into());
-        }
-        stream.write_all(request.answer())?;
-        return Ok(name.into());
-    }
-    Err("Timed out waiting for the camera".into())
-}
-
 fn resume_listening(shell: &Shell, error: &(dyn std::error::Error + 'static)) {
     // A canceled offer (including a held import) already has a UI state.
     if !matches!(
@@ -111,103 +48,254 @@ fn resume_listening(shell: &Shell, error: &(dyn std::error::Error + 'static)) {
     ) {
         shell.event(Event::Failed(error.to_string()));
     }
-    shell.event(Event::Listen(false));
+    shell.event(Event::Listen);
 }
 
-pub(super) fn run(opts: Options, shell: &Shell, actions: &Actions) -> Result<()> {
-    let live = live::Listener::bind(&opts)?;
-    if opts.live_only {
-        let listener = live.ok_or("Missing transfer pairing")?;
-        shell.event(Event::Listen(false));
-        while !shell.stopped() {
-            if let Err(error) = listener.wait_and_accept(shell)
+pub(super) fn run(
+    opts: Options,
+    shell: &Shell,
+    actions: &Actions,
+    #[cfg(unix)] wake: Option<&std::os::unix::net::UnixStream>,
+) -> Result<()> {
+    // Keep the other service available if one port is occupied. A listener
+    // failure lasts for the whole run, even across successful transfers.
+    let live = live::Listener::bind(&opts, Some(shell.core));
+    *shell.core.listener_issue.lock().unwrap() = live
+        .as_ref()
+        .err()
+        .map(|error| format!("Fujimod unavailable · {error}"));
+    let live = live.unwrap_or(None);
+    let pc = || -> Result<()> {
+        let direct = opts.direct.as_deref().map(local_address).transpose()?;
+        let mut ports = Ports {
+            register: Listener::bind(Purpose::Register, &opts.name)?,
+            import: Listener::bind(Purpose::Import, &opts.name)?,
+        };
+        ports.listen(direct, live.as_ref(), &opts, shell, actions)
+    };
+    let outcome = match (pc(), live.as_ref()) {
+        (Err(error), Some(listener)) if !shell.stopped() => {
+            // A bad address or unavailable discovery socket must not disable paired delivery.
+            *shell.core.listener_issue.lock().unwrap() =
+                Some(format!("PC AUTO SAVE unavailable · {error}"));
+            shell.event(Event::Listen);
+            while !shell.stopped() {
+                browse::remote::serve(&opts.folder, shell, actions);
+                if let Err(error) = listener.wait_and_accept(
+                    shell,
+                    #[cfg(unix)]
+                    wake,
+                ) && !shell.stopped()
+                {
+                    resume_listening(shell, error.as_ref());
+                }
+            }
+            Ok(())
+        }
+        (result, _) => result,
+    };
+    if let Some(listener) = live {
+        listener.stop_probe(shell);
+    }
+    outcome
+}
+
+pub(crate) fn local_address(address: &str) -> Result<Ipv4Addr> {
+    let ip: Ipv4Addr = address
+        .parse()
+        .map_err(|_| "Check the camera IPv4 address.")?;
+    if ip.is_private()
+        || ip.is_link_local()
+        || (cfg!(debug_assertions) || cfg!(test)) && ip.is_loopback()
+    {
+        return Ok(ip);
+    }
+    Err("Use a local camera address.".into())
+}
+
+struct Ports {
+    register: Listener,
+    import: Listener,
+}
+
+impl Ports {
+    fn discover(&self, registered: bool) -> io::Result<Option<Discover>> {
+        if let Some(offer) = self.register.try_discover()? {
+            return Ok(Some(offer));
+        }
+        // Only a named destination and a remembered camera may start an import.
+        Ok(self
+            .import
+            .try_discover()?
+            .filter(|offer| registered && offer.importer.is_some()))
+    }
+
+    fn listen(
+        &mut self,
+        direct: Option<Ipv4Addr>,
+        live: Option<&live::Listener<'_>>,
+        opts: &Options,
+        shell: &Shell,
+        actions: &Actions,
+    ) -> Result<()> {
+        let mut cameras = shell.core.registrations.known();
+        if let Some(name) = &opts.camera
+            && !cameras.contains(name)
+        {
+            cameras.push(name.clone());
+            shell.core.registrations.restore(cameras);
+        }
+        let mut pending = None;
+        let mut declined = None;
+        shell.event(Event::Listen);
+        let service = || {
+            if !shell.stopped()
+                && let Some(live) = live
+                && let Err(error) = live.accept(shell)
+                && !shell.stopped()
+            {
+                resume_listening(shell, error.as_ref());
+            }
+            shell.stopped()
+        };
+        while !service() {
+            if shell.core.remote_pending() {
+                browse::remote::serve(&opts.folder, shell, actions);
+                continue;
+            }
+            let offer = match pending.take() {
+                Some(next) => Some(next),
+                None => self.discover(shell.core.registrations.has_cameras())?,
+            };
+            let Some(ip) = offer.as_ref().map(|o| o.camera).or(direct) else {
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            };
+            let mut refused = false;
+            let mut approve = |peer: std::net::SocketAddr, req: &Request| {
+                let Some(name) = req.camera_name.as_deref().filter(|s| valid_name(s)) else {
+                    return false;
+                };
+                if shell.core.registrations.accepts(
+                    name,
+                    req.purpose == Purpose::Register
+                        || shell
+                            .core
+                            .confirm_imports
+                            .load(std::sync::atomic::Ordering::Acquire),
+                ) {
+                    return true;
+                }
+                if req.purpose != Purpose::Register {
+                    return false;
+                }
+                // Ignore retransmissions of the same declined request.
+                let repeated = declined.as_ref().is_some_and(
+                    |(addr, old, when): &(Ipv4Addr, String, Instant)| {
+                        *addr == ip && old == name && when.elapsed() < Duration::from_secs(30)
+                    },
+                );
+                if !repeated && shell.core.registrations.confirm(shell, name, peer.ip()) {
+                    return true;
+                }
+                if !repeated {
+                    declined = Some((ip, name.to_owned(), Instant::now()));
+                }
+                refused = true;
+                false
+            };
+            let result = if let Some(offer) = offer {
+                let listener = match offer.purpose {
+                    Purpose::Register => &mut self.register,
+                    Purpose::Import => &mut self.import,
+                };
+                listener.contact(ip, Duration::from_secs(45), &mut approve, service)
+            } else {
+                // A cached peer may be offline. Let a different camera's broadcast
+                // interrupt that wait, even when a QR pairing already exists.
+                let mut discovery_error = None;
+                let result = self.import.contact_either(
+                    &self.register,
+                    ip,
+                    Duration::from_secs(180),
+                    &mut approve,
+                    || {
+                        if service() || shell.core.remote_pending() {
+                            return true;
+                        }
+                        match self.discover(shell.core.registrations.has_cameras()) {
+                            Ok(Some(next)) if next.camera != ip => pending = Some(next),
+                            Err(e) => discovery_error = Some(e),
+                            _ => (),
+                        }
+                        pending.is_some() || discovery_error.is_some()
+                    },
+                );
+                if let Some(e) = discovery_error {
+                    return Err(e.into());
+                }
+                if pending.is_some() || shell.core.remote_pending() {
+                    continue;
+                }
+                result
+            };
+            if shell.stopped() {
+                break;
+            }
+            let request = match result {
+                Ok(req) => req,
+                Err(_) if refused => {
+                    shell.refresh();
+                    continue;
+                }
+                Err(e) if e.kind() == io::ErrorKind::TimedOut && direct.is_some() => continue,
+                Err(e) => {
+                    resume_listening(shell, &e);
+                    std::thread::sleep(Duration::from_millis(250));
+                    continue;
+                }
+            };
+            let name = request.camera_name.ok_or("Missing camera name")?;
+            {
+                let mut monitor = shell.core.monitor();
+                monitor.activate(&name);
+                monitor.contacted();
+            }
+            if request.purpose == Purpose::Register {
+                // Persist only after the positive reply was written successfully.
+                shell.event(Event::Registered(name));
+                continue;
+            }
+            if let Err(error) = receive_from(ip, name, opts, shell, actions)
                 && !shell.stopped()
             {
                 resume_listening(shell, error.as_ref());
             }
         }
-        return Ok(());
+        Ok(())
     }
-    let registering = opts.camera.is_none();
-    let purpose = if registering {
-        Purpose::Register
-    } else {
-        Purpose::Import
-    };
-    if opts.name.is_empty()
-        || opts.name.len() > 25
-        || !opts
-            .name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-    {
-        return Err("Invalid destination name".into());
-    }
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, purpose.port()))?;
-    socket.set_read_timeout(Some(if live.is_some() {
-        Duration::from_millis(250)
-    } else {
-        Duration::from_secs(2)
-    }))?;
-    shell.event(Event::Listen(registering));
-    let mut buf = [0; 4096];
-    let start = Instant::now();
-    while !shell.stopped() {
-        if !registering {
-            browse::waiting(shell, actions);
-        }
-        if registering && start.elapsed() > Duration::from_secs(120) {
-            return Err("Registration timed out".into());
-        }
-        if let Some(listener) = &live
-            && !shell.core.receiver().choose
-            && let Err(error) = listener.accept(shell)
-            && !shell.stopped()
-        {
-            resume_listening(shell, error.as_ref());
-        }
-        let (len, source) = match socket.recv_from(&mut buf) {
-            Ok(x) => x,
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::WouldBlock
-                        | io::ErrorKind::TimedOut
-                        | io::ErrorKind::Interrupted
-                ) =>
-            {
-                continue;
-            }
-            Err(e) => return Err(e.into()),
-        };
-        let Ok(offer) = Discover::parse(purpose.port(), &buf[..len]) else {
-            continue;
-        };
-        if source.ip() != offer.camera
-            || !offer.is_for(&opts.name)
-            || (!registering && offer.importer.is_none())
-        {
-            continue;
-        }
-        if registering {
-            shell.event(Event::Registered(handshake(&offer, &opts, shell)?));
-            return Ok(());
-        }
-        browse::waiting(shell, actions);
-        if let Err(error) = receive_offer(&offer, &opts, shell, actions) {
-            if shell.stopped() {
-                break;
-            }
-            resume_listening(shell, error.as_ref());
-        }
-    }
-    Ok(())
 }
 
-fn receive_offer(offer: &Discover, opts: &Options, shell: &Shell, actions: &Actions) -> Result<()> {
-    let name = handshake(offer, opts, shell)?;
+fn valid_name(name: &str) -> bool {
+    !name.trim().is_empty() && name.len() <= 128 && !name.chars().any(char::is_control)
+}
+
+fn receive_from(
+    ip: Ipv4Addr,
+    name: String,
+    opts: &Options,
+    shell: &Shell,
+    actions: &Actions,
+) -> Result<()> {
+    {
+        let mut monitor = shell.core.monitor();
+        monitor.activate(&name);
+        monitor.stop();
+        monitor.last_stock = None;
+        monitor.receiving_stock = true;
+    }
     shell.event(Event::Connecting(name.clone()));
-    let stream = open(offer.camera, PTP_PORT)?;
+    let stream = open(ip, PTP_PORT)?;
     let mut inbox = Inbox::new(&opts.folder, shell)?;
     let client = Client {
         name: opts.name.clone(),
@@ -215,32 +303,8 @@ fn receive_offer(offer: &Discover, opts: &Options, shell: &Shell, actions: &Acti
     };
     let result = block_on(async {
         let (session, _) = connect(AssertAsync::new(stream), &client).await?;
-        if shell.core.receiver().choose {
-            return browse::receive(session, &name, &mut inbox, shell, actions).await;
-        }
-        import::receive(session, &name, &mut inbox, |p| {
-            shell.event(Event::Transfer(p));
-            !shell.stopped()
-        })
-        .await
+        browse::receive(session, &name, &mut inbox, shell, actions).await
     })?;
     shell.event(Event::Finished(result));
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn header_waits_for_the_last_field_and_leaves_trailing_bytes() {
-        let mut reader = &b"IMPORT /guest HTTP/1.1\r\nDSCNAME:X70\r\ndscport:55740\r\nextra"[..];
-        let result = header(&mut reader, b"DSCPORT:").unwrap();
-        assert_eq!(
-            Request::parse(&result).unwrap().camera_name.as_deref(),
-            Some("X70")
-        );
-        assert_eq!(reader, b"extra");
-        assert!(header(&mut &b"DSCNAME:short\r\n"[..], b"DSCPORT:").is_err());
-        assert!(header(&mut &[0; 4097][..], b"").is_err());
-    }
 }

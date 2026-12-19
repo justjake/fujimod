@@ -196,6 +196,25 @@ fn legacy_resize_is_rejected_before_io() {
     });
 }
 #[test]
+fn empty_sd_card_slot_means_single_slot_but_malformed_values_fail() {
+    block_on(async {
+        let mut s = Session::attached(
+            Script::new(vec![
+                get(SD_CARD_SLOT, vec![]),
+                get(SD_CARD_SLOT, vec![1, 0, 2]),
+            ]),
+            1,
+        );
+        assert_eq!(
+            current_sd_card_slot(&mut s).await.unwrap(),
+            SdCardSlot::Single
+        );
+        assert!(current_sd_card_slot(&mut s).await.is_err());
+        s.into_inner().done();
+    });
+}
+
+#[test]
 fn sd_card_switch_commits_slot_but_invalidates_old_list_on_error() {
     block_on(async {
         // Missing preview response fails after the camera accepts the new slot.
@@ -352,6 +371,32 @@ fn negotiation_records_access_and_versions() {
         s.into_inner().done();
     });
 }
+#[test]
+fn stock_x70_reports_no_xapp_revision() {
+    block_on(async {
+        for xapp in [vec![], vec![1, 2, 3]] {
+            let empty = xapp.is_empty();
+            let steps = vec![
+                get(EVENTS, vec![1, 0, 0, 0xdf, 2, 0, 0, 0]),
+                get(0xdf22, vec![3, 0, 0, 0]),
+                get(0xdf24, vec![12, 0, 2, 0]),
+                get(0xdf25, vec![5, 0, 0, 0]),
+                get(0xdf28, xapp),
+            ];
+            let mut s = Session::attached(Script::new(steps), 1);
+            let result = negotiate(&mut s, 1, std::time::Duration::ZERO).await;
+            if empty {
+                let n = result.unwrap();
+                assert_eq!(n.profile(), Profile::LegacyRemote);
+                assert_eq!(n.xapp_view_version, None);
+            } else {
+                assert!(result.is_err());
+            }
+            s.into_inner().done();
+        }
+    });
+}
+
 #[test]
 fn access_timeout_performs_no_mode_writes() {
     block_on(async {

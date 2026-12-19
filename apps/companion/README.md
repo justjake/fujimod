@@ -1,14 +1,25 @@
-# FujiMod Companion
+# Fujimod Companion
 
 The iPhone, iPad and Mac app listens for PC AUTO SAVE on the same Wi-Fi network as
 the camera. The initial targets are X70 1.10 and X100T 1.11. Stock cameras
 start each import from playback. Paired iPhones can also receive
-encrypted JPEGs directly from a paired sender. Pairing on a physical device and
+plaintext JPEGs over a connection authenticated with the pairing key. Pairing on a physical device and
 shooting-mode transfers on a camera still need qualification.
 
 The instructions below describe the current build. For the next design, see
 [Moving the prototype into Crux](#moving-the-prototype-into-crux), the
 [product specification](SPEC.md) and the [binding decision](BRIDGE.md).
+
+## Camera models
+
+The shared [product catalog](../web/data/cameras.json) supplies the website and
+Companion. Crux embeds it for offline use. The picker sorts by announcement month
+and derives illustration names from the display name by replacing spaces with
+hyphens. Each model needs a matching [camera illustration](../web/src/ui/camera-illustrations/).
+
+Record the highest Wi-Fi standard in `wifi`, the Bluetooth LE version in
+`bluetooth_le`, and the preferred Fujifilm app in `preferred_app`. Omit unknown
+fields. App compatibility and radio capabilities are independent.
 
 ## Developer Preview
 
@@ -52,15 +63,17 @@ to Evergreen and reset the scenario to replay the initial offer.
 
 | Studio camera | Simulated connection                      | Location          |
 | ------------- | ----------------------------------------- | ----------------- |
-| X70           | FujiMod on the phone hotspot              | Sent to camera    |
+| X70           | Fujimod on the phone hotspot              | Sent to camera    |
 | X100T         | PC AUTO SAVE on the home network          | Applied on import |
 | X100VI        | Bluetooth and Wi-Fi on the camera hotspot | Off               |
 | X-T5          | Offline, with cached thumbnails           | Off               |
 
-Review groups a dozen photographs by date per camera. Tap a photo to rate,
-flag, reject or protect it. **Select** keeps a selection across filters.
-**Select All** adds the visible photos. The import count excludes previously
-saved photos. Try an import on X100T while the X70 transfer is active.
+Review groups a dozen photographs by date per camera. Tap a photo to rate
+or protect it. Tap **Select** to open the bottom bar. **Select All** selects
+every photo matching the current filter. Switching filters clears the selection.
+**Import** skips saved photos. **Trash** asks for confirmation and removes
+only unprotected samples from this camera. Reset Design Studio to restore them.
+Try an import on X100T while the X70 transfer is active.
 The [Studio album](core/src/preview.rs) advances in memory. No files are
 transferred or saved to a system photo library in these scenarios.
 
@@ -137,7 +150,7 @@ mise run companion-android
 ```
 
 The task installs the Rust target, uses the JDK and Gradle pinned in [mise.toml](mise.toml),
-generates the Kotlin bindings and installs FujiMod Studio. Set `ANDROID_SERIAL`
+generates the Kotlin bindings and installs Fujimod Studio. Set `ANDROID_SERIAL`
 to select a specific test device. Open the wrench menu to change the next
 simulated reply. Try Set as Current, then switch cameras and return to the
 first camera. The first camera shows **Current on X70**.
@@ -177,40 +190,163 @@ outside the editor, including processor overrides, stay in the file.
 Edit updates a writable setting in place. Remix creates a new editable copy of
 any custom setting, including an existing remix. It records the parent file and
 retains the original author and source. Protected settings only offer Remix. Mine
-includes remixes. Share QR uses the [FujiMod recipe format](../../crates/qr/README.md)
+includes remixes. Share QR uses the [Fujimod recipe format](../../crates/qr/README.md)
 when the document fits. Share JSON remains available for larger documents.
 
 The library stays on this device. Registration exposes the C1–C7 positions,
 but neither photo receiver reads or writes camera recipes. Unavailable slots
 have no confirmed assignment.
 
+## Apple build settings
+
+Run `sh apple/generate.sh` to generate one Xcode project. Open the Companion
+scheme for both simulator development and Archive. Release builds for a
+physical iPhone use `com.openfugaku.companion` and its delivery extension.
+For local signing settings copy `apple/Local.example.xcconfig` to
+`apple/Local.xcconfig` and set the team there. Both targets include the
+same optional file. Signing keys stay in Keychain.
+
+Internal builds can set `COMPANION_DIAGNOSTICS_PLIST` to an ignored
+`apple/Diagnostics.local.plist` containing two strings, `endpoint` (an HTTPS
+URL) and `writeKey`. The app embeds these values. Use a write-only
+credential and keep it out of public builds. Omit the setting to disable
+uploads. Local connection history works either way.
+
 ## PC AUTO SAVE
 
-1. Enable Personal Hotspot on the iPhone. Start registration on Camera. Allow
-   local network access. In PC AUTO SAVE SETTING on the camera, select the
-   phone’s hotspot and enter its password. A shared trusted Wi-Fi network
-   can also be used. The app never joins a network hosted by the camera.
-   The camera announces itself and the app opens the PTP connection back
-   to the camera over the same network.
-   Check the destination name on both screens. This protocol checks names and
-   source addresses but provides no cryptographic authentication.
-2. Allow Photos additions. The app remembers one registered camera and
-   resumes listening on launch until stopped. To change cameras, stop the
-   receiver and choose Register Another Camera on Camera.
+Companion listens when you open it. Allow Photos additions and local
+network access. **Pause** and **Resume** control all cameras. An explicit
+pause persists across launches. The app remembers multiple PC AUTO SAVE
+cameras alongside QR pairings.
+
+On iPhone, **Destination Name** defaults to the hotspot name saved when
+generating the pairing QR code, or `iPhone-` and six receiver ID characters
+if unavailable. Tap **Destination Name** to set one name for all cameras or
+**Camera IP** to set the address for just the selected camera. Tap **Done**
+or leave the field to save. Clearing the name restores the default. Clearing
+the address restores automatic discovery. Companion replaces spaces with hyphens and
+limits the destination to 26 printable ASCII characters. The Wi-Fi name
+in the QR code stays unchanged. Register the new destination on the camera
+after changing names.
+
+1. Enable Personal Hotspot on the iPhone or use a shared trusted network.
+   In PC AUTO SAVE SETTING on the camera, select the same network and
+   enter its password. Leave Companion open.
+2. Check the destination name on both screens and tap **Allow** on the
+   phone for each new camera. Registration checks names and source
+   addresses without cryptographic authentication.
 3. For geotags, match the camera clock to the phone's local time and turn on
-   Geotag on Import before shooting. Leave it on until the import finishes.
+   **Geolocation → Record and Tag Later** before shooting. Leave it on until the import finishes.
    The app requests approximate location by default and enables background
    updates only during this session. iOS can suspend or terminate an app.
 4. In PLAYBACK MENU, select PC AUTO SAVE and the registered destination.
-   By default the receiver imports all unsaved photos and listens again.
+   On iPhone and iPad, tap **Review Photos** or **Import All New** after the
+   camera connects. **Automatically Import New Photos** enables unattended
+   PC Auto Save. Mac continues to import automatically by default.
+
+### Geolocation on Apple devices
+
+All three enabled modes request background location updates to help
+Companion keep listening for photos, including while the screen is locked.
+The operating system can still suspend the app. **Off** stops updates,
+clears the session track and cancels pending sends.
+
+| Mode | Send updates as you move | Save a track on the phone |
+| --- | --- | --- |
+| Push to Camera | Yes | No |
+| Record and Tag Later | No | Yes |
+| Both | Yes | Yes |
+
+The track stays in memory. At import, the nearest usable location within
+five minutes of capture sets the Photos asset location. The original stays
+intact. Switching to Push to Camera also discards the track.
+
+For paired shooting, turn on GEOTAGGING and AUTO IMAGE TRANSFER on the X70.
+Enable Fujimod Sync receiving on the phone and select **Push to Camera** or **Both**.
+The camera joins the phone's hotspot and opens an idle Sync connection.
+It announces readiness once. The phone pushes its latest usable fix if
+it is at most one minute old, then sends new samples as they arrive.
+The camera sends no location requests. Each push is authenticated and
+visible to anyone who can observe the stream. Use a trusted hotspot.
+
+Shooting takes priority. Sync reconnects after the transfer queue drains.
+Off and Record and Tag Later send no coordinates and close the idle connection
+to save camera power. If you switch back to Push to Camera or Both while
+disconnected, updates resume on the next Sync connection. Restarting the
+camera also reconnects.
+Allow time for the first fix before shooting. Sync never sends the import track.
+
+PC AUTO SAVE imports use the local track only. In the X70 1.10 emulator,
+`the_x70_accepts_location_during_pc_auto_save` sent property `0xd500` during
+an import and verified an unchanged original. The camera accepted and stored
+the property. The position snapshot stayed unchanged during the transfer
+and at the check five seconds later.
+
+For an unpaired camera, enable GEOTAGGING on the X70, start WIRELESS
+COMMUNICATION and join the camera's Wi-Fi network. Use only a trusted
+network. Camera Remote checks a reported X70 name without authentication
+or encryption. It requires a separate connection from PC AUTO SAVE and
+paired delivery. The phone cannot wake a disconnected camera. If the
+camera exits wireless mode, reconnect before expecting another update.
+
+The [experimental Wi-Fi exchange](../../crates/fuji-wireless/GEOTAG.md)
+sends the first fresh fix and updates after movement. It uses UTC sample
+time, rejects fixes older than one minute and sends at most once per
+ten seconds within a mode. It keeps only the newest pending fix during
+a transfer. Confirm embedding in a subsequent original before importing
+it. The timestamp convention and handshake still need hardware verification.
+
+Location Accuracy sets desired accuracy and minimum movement for recording.
+Battery Saver requests 1 km and 200 m, Balanced requests 100 m and 50 m,
+and High Accuracy requests 10 m and 10 m. These are requests to Core
+Location. Approximate access remains valid. Long gaps between samples
+can leave photos without a match. Selecting Off does not clear a location
+already sent to the camera.
 
 ### Review
 
-Turn on **Choose photos** in Camera before an offer. Use Review to select
-unsaved originals from the current camera and import them. Selection spans
-pages within the offer. Done ends browsing. The clock button opens Import
-History. Tap a receipt to see its preview and metadata. Open Original asks
-for access to Photos and enables location updates on editable assets.
+Select the registered camera. On iPhone and iPad, open **Review** before
+or after starting PC AUTO SAVE. The connected offer waits up to two minutes
+for your choice. With automatic import enabled, open Review before connecting
+to choose photos. Review starts a gallery on the selected camera. Switching
+tabs keeps an open gallery on that connection. Pause on the Camera tab
+releases the session. Idle timeout and connection loss can also end it.
+
+Review stores camera thumbnails in the system cache. Reopening the gallery
+checks the current file metadata before reusing a thumbnail. The camera can
+still supply new rating metadata. Companion evicts the least recently used
+previews to stay within 128 MiB and 4,096 files. The import history and Photos
+originals are separate from this cache.
+
+Scroll for more photos. **Rating** combines **At Least**, **Exactly** or
+**At Most** with a star count. **No Stars** includes photos with no readable
+rating. Local ratings override camera ratings in Review. The stock X70
+Camera Remote service supplies the camera rating in the original JPEG header
+when present. PC AUTO SAVE can only show ratings available from the thumbnail,
+the saved import or a local edit.
+
+**Select All** includes every match on the camera, even beyond the loaded
+grid. Switching filters clears the selection. **Import** skips saved originals.
+Trash in connected Review directs you to the camera’s playback menu. Stock
+X70 1.10 refuses wireless deletion over both Camera Remote and PC AUTO SAVE
+in the emulator, even after importing the original.
+
+Saved means Companion recorded a successful import. It matches the camera,
+filename, capture timestamp and original byte count. Review also checks
+linked camera connections when the timestamp is present. Independently
+imported photos and subsequent deletions in Photos are outside that history.
+
+Import History groups photos by import run. Starting another import creates
+a separate group, even for the same camera in the same minute. A receipt
+requires both the run ID and its start time to appear in history or count
+as saved. Tap a photo for its preview and metadata. Open Original asks for
+access to Photos and enables location updates on editable assets.
+
+At the end of a Fujimod Sync run, a connected camera can offer to remove
+the JPEGs just imported. Companion checks that Photos can still find the
+assets before sending a confirmed request. Keep Originals or let the
+prompt expire to leave the files on the SD card. Camera removal targets
+only the matching JPEG. RAW files stay on the camera.
 
 ## Moving the prototype into Crux
 
@@ -249,7 +385,7 @@ below describe the intended scope of the new tabs.
 | -------- | ----------------------------------------------------------------------------------------------------- |
 | Camera   | Pair and switch cameras, inspect connections and battery, set transfer and location behavior          |
 | Record   | Open live view directly, change drive mode, adjust exposure and shoot                                 |
-| Review   | Browse one camera, rate, flag, protect, select and import photos, inspect metadata and import history |
+| Review   | Browse one camera, rate, protect, select, import and delete photos, inspect metadata and import history |
 | Settings | Manage camera settings, C1–C7, the unified Library, custom films, Packs, sync, backup and restore     |
 
 ### 1. Establish the architecture
@@ -459,7 +595,7 @@ the matching prototype logic.
 | Identity and name                     | Give settings and custom films stable IDs. Names, filenames and favorites can change. Unrelated items with identical names must stay distinct.     |
 | Library entries, slots and Current    | C1–C7 are assignments. A setting can occupy zero or more slots. Replacing C3 preserves its old entry. Applying a setting leaves assignments alone. |
 | Phone and camera copies               | Build one Library row from separate versions and their last confirmed common version. Detect edits on either side without losing a copy.           |
-| Editor draft and compatibility        | Default to the selected body and its FujiMod capabilities. Changing targets recomputes warnings and preserves unsupported values.                  |
+| Editor draft and compatibility        | Default to the selected body and its Fujimod capabilities. Changing targets recomputes warnings and preserves unsupported values.                  |
 | Operation identity and lifetime       | Track the operation, camera and item. A stale reply cannot complete a newer request or change another camera's state.                              |
 
 ### 7. Make cross-platform parity enforceable
@@ -476,8 +612,8 @@ tests use native typed calls to the same application. For example, the
 receiver must handle a user changing their mind during permission setup.
 
 ```text
-Start receiving     → ask for Photos access for run 1
-Stop                → return to idle
+Open Companion      → ask for Photos access for run 1
+Pause               → return to idle
 Grant arrives late  → stay idle, start no worker
 ```
 
@@ -530,9 +666,18 @@ See the [architecture decision](SPEC.md#crux-application-architecture).
 ### Receiver and platform adapters
 
 A paired session listens on TCP 55743 and never falls back to PC AUTO SAVE.
-Each side contributes fresh randomness for an HKDF-SHA256 session key.
-ChaCha20-Poly1305 authenticates the receiver before the sender offers metadata.
+Use a trusted network. Anyone who can observe the stream can read the
+JPEG, including Exif, the filename and the capture time.
+The [camera protocol](core/companion.proto) uses length-delimited Protobuf
+frames. The phone proves possession of the pairing key before accepting
+an offer. The proof, offer and decisions carry HMAC tags. JPEG bytes and
+advisories are unauthenticated. Use a trusted network for these transfers.
 The receiver requests a JPEG only when it has no valid matching receipt.
+
+Companion listens for both protocols. If one listener cannot start, the
+other stays available. PC AUTO SAVE can contact the last authenticated
+camera address or a manually entered local IPv4 address. With neither
+address available it waits for discovery.
 
 Crux requests additional execution time during a transfer. The Apple shell
 releases the system task when the transfer ends or time expires. Waiting for
@@ -546,7 +691,10 @@ Photos, location, secure storage and system sharing use native adapters.
 The Rust worker uses
 [fuji-wireless](../../crates/fuji-wireless/README.md) for discovery and transfers.
 Android renders camera selection and the custom settings workflow in Compose.
-Camera networking, MediaStore and location adapters remain open.
+The Kotlin library can run the shared receiver through JNI, publish through a
+host callback, restore receipts and read the same Crux transfer view as Swift.
+The Studio app still uses simulated cameras. A production Android host needs
+network permission, pairing storage, MediaStore, location and lifecycle adapters.
 
 Each completed file requires a PhotoKit commit and a receipt keyed by camera
 name, filename, capture date and size. A failed file starts from byte zero
@@ -579,7 +727,27 @@ cargo clippy --locked --all-targets -- -D warnings
 The second command runs real sockets through the app's C interface. It sends
 two entries, imports one selected multi-part object and offers it again.
 
-For the Photos test, use a JPEG you own. Start registration, then substitute
+### Stock X70 wireless deletion
+
+The emulator tests `x70_stock_camera_remote_browse` and
+`x70_pc_auto_save_refuses_delete_after_import` use a disposable virtual
+SD card. Both download an unprotected JPEG, verify its bytes and send
+`DeleteObject` (0x100b) for that handle. Both receive GeneralError (0x2002)
+and verify the original bytes directly on the virtual SD card. Camera Remote
+also refuses before download. PC AUTO SAVE still answers GetObjectInfo
+immediately before the probe, which precedes the final progress update.
+
+On X70 1.10, the handler at 0x01e6124c reads the delete callback at offset
+0x28 (instruction 0x01e61418). The active table pointer at 0x0190378c
+selects 0x01eb505c during Camera Remote browsing and 0x01eb4ea8 during
+PC AUTO SAVE. Both callbacks are null. The callback at 0x01e68a40 in the
+separate receive table (0x01eb4f4c) releases a network receive slot.
+These addresses refer to mapped `overlay4b.bin` (SHA-256
+`95c905155a0f93dddea193b89a55dfdc6310ca63fa573761dab38ae1c9b98fb2`).
+
+### Photos import
+
+For the Photos test, use a JPEG you own. Open Companion, then substitute
 the phone's Wi-Fi IPv4 address (127.0.0.1 on a simulator) and the destination
 printed by the first command. Keep the Mac and device in the same time zone.
 
@@ -594,7 +762,7 @@ Expect one asset and zero image bytes on the repeat. Check the location and
 capture time in Photos. For a stale-clock test, send a date from last year
 and check that the current location was omitted.
 
-For a selective import, tap Choose photos, then run
+For a selective import, open Review for the test camera, then run
 
 ```sh
 cargo run --locked --example camera -- gallery "$PHONE" "$DESTINATION" "$(date +%Y%m%dT%H%M%S)" "$JPEG" "$OTHER_JPEG"
@@ -614,6 +782,10 @@ xcrun simctl launch --terminate-running-process "$UDID" "$app" -LiveTestPeer YES
 data=$(xcrun simctl get_app_container "$UDID" "$app" data)
 peer="$data/Library/Caches/Peer/RECEIVE.BIN"
 ```
+
+Use `-LiveTestPort 55744` with `127.0.0.1:55744` in the commands below
+to run an isolated loopback test alongside another receiver. The optional
+last argument after the filename sets queue depth, including this photo.
 
 With the receiver running and the app open, send the same photo twice.
 
@@ -652,23 +824,25 @@ delivery.
 
 ### Pair an X70 with an iPhone
 
-Use an X70 with FujiMod shooting-mode transfers and QR pairing support.
+Use an X70 with Fujimod shooting-mode transfers and QR pairing support.
 
 1. In Settings → Personal Hotspot, turn on Allow Others to Join and
    Maximize Compatibility when available. The [X70 uses 2.4 GHz](https://fujifilm-dsc.com/en-int/manual/x70/X70_OMW_EN_S_F_02.pdf#page=158).
    [Apple’s compatibility mode](https://help.apple.com/pdf/security/en_US/apple-platform-security-guide.pdf#page=204)
-   selects that band with WPA2. On Camera, choose Pair with QR Code. If a stock
-   receiver is running, stop it and choose Pair with QR Code on Camera.
+   selects that band with WPA2. On Camera, choose Pair with QR Code. Wait for any
+   active transfer to finish first.
 2. Enter the iPhone’s hotspot name and Wi-Fi password. Show QR Code creates
    a fresh transfer secret. Keep the code private. It contains the network
    credentials and a reusable key that can impersonate either device.
 3. On the camera choose DRIVE → QR CODE SCANNER. Frame the code, review
    the network and choose PAIR. When the camera confirms, tap Save Pairing on the
    phone. This saves the secret in Keychain and requests Photos access.
-   Going back discards the unsaved key. The app never stores the Wi-Fi
-   password in preferences, Keychain or session activity.
+   Going back discards the unsaved key. After generating a QR code, the app
+   remembers the hotspot name and password in this device’s Keychain for
+   the next pairing. Edit either field before generating a new code to replace
+   them. Forget Camera leaves these phone settings intact.
 4. With the app open, shoot two JPEGs in succession. Verify both originals
-   in Photos. Stop receiving before choosing Forget Camera on Camera.
+   in Photos. Tap Pause before choosing Forget Camera on Camera.
    Forget removes the iPhone’s trust key. The camera retains its own copy.
 
 The phone keeps one active pairing. The QR goes from phone to camera.

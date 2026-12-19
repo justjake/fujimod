@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import Security
 import SwiftUI
@@ -34,8 +33,9 @@ struct TransferPairing {
 
   // Namespace receipts by this trust relationship without exposing the secret.
   func identity() throws -> String {
-    let scope = Data("FujiMod receipt scope".utf8) + Data(try key())
-    return SHA256.hash(data: scope).prefix(16).map { String(format: "%02x", $0) }.joined()
+    var scope = [UInt8](repeating: 0, count: 32)
+    guard fm_pairing_identity(try key(), &scope) else { throw CocoaError(.fileReadCorruptFile) }
+    return String(decoding: scope, as: UTF8.self)
   }
 
   func randomKey() throws -> [UInt8] {
@@ -81,15 +81,74 @@ struct TransferPairing {
   #endif
 }
 
-// Ephemeral secure inputs and pixels stay native. Crux owns the pairing steps.
+// The phone's hotspot is independent of any camera's transfer key. Store both
+// fields together so a changed network can never inherit the previous password.
+struct PersonalHotspot {
+  private struct Credentials: Codable {
+    let name: String
+    let password: String
+  }
+
+  var account = "personal-hotspot"
+  private var query: [String: Any] {
+    [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: "com.fujimod.companion.hotspot",
+      kSecAttrAccount as String: account,
+      kSecUseDataProtectionKeychain as String: true,
+    ]
+  }
+
+  func load() -> (name: String, password: String)? {
+    var search = query
+    search[kSecReturnData as String] = true
+    var value: CFTypeRef?
+    guard SecItemCopyMatching(search as CFDictionary, &value) == errSecSuccess,
+      let data = value as? Data,
+      let saved = try? JSONDecoder().decode(Credentials.self, from: data)
+    else { return nil }
+    return (saved.name, saved.password)
+  }
+
+  func save(name: String, password: String) {
+    guard let data = try? JSONEncoder().encode(Credentials(name: name, password: password))
+    else { return }
+    let attributes: [String: Any] = [
+      kSecValueData as String: data,
+      kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+    ]
+    let item = query.merging(attributes) { _, new in new }
+    if SecItemAdd(item as CFDictionary, nil) == errSecDuplicateItem {
+      SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+    }
+  }
+
+  func forget() {
+    SecItemDelete(query as CFDictionary)
+  }
+}
+
+// Credentials and QR pixels stay native. Crux owns the pairing steps.
 @MainActor final class PairingEntry: ObservableObject {
   @Published var name = ""
   @Published var password = ""
   @Published private(set) var image: CGImage?
   private var key = [UInt8]()
 
-  func render(for pair: TransferPairing) -> Int32 {
-    guard let bytes = try? pair.randomKey() else { return -3 }
+  private let hotspot: PersonalHotspot
+
+  init(hotspot: PersonalHotspot = PersonalHotspot()) {
+    self.hotspot = hotspot
+  }
+
+  func restoreHotspot() {
+    guard image == nil, name.isEmpty, password.isEmpty, let saved = hotspot.load() else { return }
+    name = saved.name
+    password = saved.password
+  }
+
+  func render(for pair: TransferPairing, reuse: Bool = false) -> Int32 {
+    guard let bytes = try? (reuse ? pair.key() : pair.randomKey()) else { return -3 }
     var pixels = [UInt8](repeating: 255, count: 128 * 128)
     let capacity = pixels.count
     let side = fm_pairing_qr(
@@ -103,6 +162,7 @@ struct TransferPairing {
         bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: [],
         provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     else { return -3 }
+    hotspot.save(name: name, password: password)
     key = bytes
     image = symbol
     password = ""
@@ -116,5 +176,76 @@ struct TransferPairing {
     key.removeAll()
     name = ""
     password = ""
+  }
+}
+
+// Keep the lookup ID and auto-receive preference in the same storage class as
+// the pairing. Losing the application container must not strand a saved key.
+struct PairingAnchor {
+  struct State: Codable, Equatable {
+    let guid: UUID
+    let receive: Bool
+  }
+  var account = "receiver"
+  var prefix = "hotspot-"
+  private var query: [String: Any] {
+    [kSecClass as String: kSecClassGenericPassword,
+     kSecAttrService as String: "com.fujimod.companion.identity",
+     kSecAttrAccount as String: account, kSecUseDataProtectionKeychain as String: true]
+  }
+  func save(_ state: State) throws {
+    let payload = try JSONEncoder().encode(state)
+    let attrs: [String: Any] = [kSecValueData as String: payload,
+      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+    var code = SecItemAdd(query.merging(attrs) { _, new in new } as CFDictionary, nil)
+    if code == errSecDuplicateItem {
+      code = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
+    }
+    guard code == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(code)) }
+  }
+  private func saved() throws -> State? {
+    var search = query
+    search[kSecReturnData as String] = true
+    var item: CFTypeRef?
+    let code = SecItemCopyMatching(search as CFDictionary, &item)
+    if code == errSecItemNotFound { return nil }
+    guard code == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(code)) }
+    guard let data = item as? Data else { throw CocoaError(.fileReadCorruptFile) }
+    return try JSONDecoder().decode(State.self, from: data)
+  }
+  // Older builds named their keys after a random UUID kept only in preferences.
+  // Fetch attributes alone. A saved anchor always wins, even after Forget Camera.
+  private func mostRecentPairing() throws -> UUID? {
+    let search: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: "com.fujimod.companion.transfer",
+      kSecUseDataProtectionKeychain as String: true, kSecReturnAttributes as String: true,
+      kSecMatchLimit as String: kSecMatchLimitAll]
+    var result: CFTypeRef?
+    let code = SecItemCopyMatching(search as CFDictionary, &result)
+    if code == errSecItemNotFound { return nil }
+    guard code == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(code)) }
+    let items = result as? [[String: Any]] ?? []
+    let found = items.compactMap { item -> (Date, UUID)? in
+      guard let name = item[kSecAttrAccount as String] as? String, name.hasPrefix(prefix),
+            let id = UUID(uuidString: String(name.dropFirst(prefix.count))),
+            let date = item[kSecAttrCreationDate as String] as? Date else { return nil }
+      return (date, id)
+    }.sorted { $0.0 > $1.0 }
+    if found.count > 1 && found[0].0 == found[1].0 { return nil }
+    return found.first?.1
+  }
+  func resolve(local: UUID?, receive: Bool?) throws -> State {
+    if let state = try saved() { return state }
+    let active: UUID?
+    if let local, try TransferPairing(account: prefix + local.uuidString).exists() {
+      active = local
+    } else if receive == nil {
+      active = try mostRecentPairing()
+    } else {
+      active = nil
+    }
+    let state = State(guid: active ?? local ?? UUID(), receive: receive ?? (active != nil))
+    try save(state)
+    return state
   }
 }
