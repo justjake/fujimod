@@ -53,7 +53,7 @@
         {
           "id": "restart-facts",
           "title": "USB restart request located",
-          "result": "stale"
+          "result": "pass"
         },
         {
           "id": "card-files",
@@ -68,7 +68,7 @@
         {
           "id": "settings-layout",
           "title": "Settings layout located",
-          "result": "stale"
+          "result": "pass"
         },
         {
           "id": "sd-facts",
@@ -158,7 +158,7 @@
           "id": "restart-facts",
           "label": "USB restart request located",
           "stage": "restart-facts",
-          "result": "stale",
+          "result": "pass",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -184,7 +184,7 @@
           "id": "settings-layout",
           "label": "Settings layout located",
           "stage": "settings-layout",
-          "result": "stale",
+          "result": "pass",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -297,7 +297,7 @@
           "id": "stock/record-picture",
           "label": "Record picture",
           "stage": "stock",
-          "result": "stale",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -306,7 +306,7 @@
           "id": "stock/record-movie",
           "label": "Record movie",
           "stage": "stock",
-          "result": "stale",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -315,7 +315,7 @@
           "id": "stock/control-input",
           "label": "Control input",
           "stage": "stock",
-          "result": "stale",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -342,7 +342,7 @@
           "id": "stock/focus",
           "label": "Focus",
           "stage": "stock",
-          "result": "stale",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -351,7 +351,7 @@
           "id": "stock/lens",
           "label": "Lens",
           "stage": "stock",
-          "result": "stale",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -360,7 +360,7 @@
           "id": "stock/film-simulations",
           "label": "Film simulations",
           "stage": "stock",
-          "result": "stale",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -369,7 +369,7 @@
           "id": "stock/playback-picture",
           "label": "Playback picture",
           "stage": "stock",
-          "result": "stale",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -378,7 +378,7 @@
           "id": "stock/playback-movie",
           "label": "Playback movie",
           "stage": "stock",
-          "result": "stale",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -387,7 +387,7 @@
           "id": "stock/develop-raw",
           "label": "Develop RAW",
           "stage": "stock",
-          "result": "stale",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -396,7 +396,7 @@
           "id": "stock/sd",
           "label": "SD",
           "stage": "stock",
-          "result": "stale",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -458,7 +458,7 @@
         {
           "id": "camera-fast-memory",
           "title": "Memory capture measured at 8 MiB/s or more",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "camera-fast-flash",
@@ -552,9 +552,9 @@
           "id": "camera-fast-memory",
           "label": "Memory capture measured at 8 MiB/s or more",
           "stage": "camera-fast-memory",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0
+          "result": "pass",
+          "passed": 1,
+          "total": 1
         },
         {
           "id": "camera-fast-flash",
@@ -2100,54 +2100,54 @@
   ],
   "stock": {
     "record-picture": {
-      "result": "stale",
+      "result": "fail",
       "passed": 0,
       "total": 1
     },
     "record-movie": {
-      "result": "stale",
+      "result": "fail",
       "passed": 0,
-      "total": 1
+      "total": 2
     },
     "control-input": {
-      "result": "stale",
+      "result": "fail",
       "passed": 0,
       "total": 1
     },
     "focus": {
-      "result": "stale",
+      "result": "fail",
       "passed": 0,
       "total": 1
     },
     "lens": {
-      "result": "stale",
+      "result": "fail",
       "passed": 0,
-      "total": 1
+      "total": 3
     },
     "film-simulations": {
-      "result": "stale",
+      "result": "fail",
       "passed": 0,
-      "total": 1
+      "total": 15
     },
     "playback-picture": {
-      "result": "stale",
+      "result": "fail",
       "passed": 0,
-      "total": 1
+      "total": 4
     },
     "playback-movie": {
-      "result": "stale",
+      "result": "fail",
       "passed": 0,
-      "total": 1
+      "total": 4
     },
     "develop-raw": {
-      "result": "stale",
+      "result": "fail",
       "passed": 0,
-      "total": 1
+      "total": 3
     },
     "sd": {
-      "result": "stale",
+      "result": "fail",
       "passed": 0,
-      "total": 1
+      "total": 2
     },
     "control-layout": {
       "result": "not-run"
