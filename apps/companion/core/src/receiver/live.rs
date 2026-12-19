@@ -219,20 +219,27 @@ impl<'a> Listener<'a> {
         let received = idle_probe::Receipt::now();
         self.push.take();
         self.stop_probe(shell);
-        if request != Request::IdleProbe
+        if !matches!(request, Request::IdleProbe(_))
             && let std::net::IpAddr::V4(ip) = remote.ip().to_canonical()
         {
             shell.core.monitor().authenticated(ip);
             shell.refresh();
         }
         let offer = match request {
-            Request::IdleProbe => {
+            Request::IdleProbe(contact) => {
+                shell
+                    .core
+                    .monitor()
+                    .begin_probe(conn.id(), received.time_ms, contact.seconds);
+                shell.refresh();
                 if !shell.stopped() {
                     self.probe.replace(Some(idle_probe::Worker::start(
                         stream,
                         session,
                         received,
                         conn.id(),
+                        self.camera.clone(),
+                        contact,
                     )?));
                 }
                 return Ok(());
@@ -304,7 +311,7 @@ impl Connection<'_> {
 #[derive(Debug, PartialEq)]
 enum Request {
     Ready,
-    IdleProbe,
+    IdleProbe(idle_probe::Contact),
     Photo(live_protocol::Offer),
     Benchmark(u32),
 }
@@ -466,7 +473,9 @@ fn read_offer(stream: &mut impl Read, session: &Session, conn: Connection<'_>) -
                 let frame = live_protocol::Frame::decode(wire)
                     .inspect_err(|e| conn.error(Stage::ReadOffer, e, 0))?;
                 match frame.body {
-                    Some(Body::IdleProbe(true)) if count == 0 => return Ok(Request::IdleProbe),
+                    Some(Body::IdleProbe(true)) if count == 0 => {
+                        return Ok(Request::IdleProbe(idle_probe::Contact::decode(&frame)?));
+                    }
                     Some(Body::Ready(true)) if count == 0 => return Ok(Request::Ready),
                     Some(Body::Offer(offer)) => return Ok(Request::Photo(offer)),
                     Some(Body::BenchmarkBytes(size)) => {

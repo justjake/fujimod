@@ -14,8 +14,8 @@ struct Delivery {
   var completed: Int { max(0, state.completed) }
   var finished: Bool { phase == .complete }
   var active: Bool { phase == .importing }
-  var waiting: Bool { phase == .waiting || phase == .disconnected }
-  var standby: Bool { phase == .listening || phase == .connected }
+  var waiting: Bool { phase == .waiting || phase == .disconnected || phase == .overdue }
+  var standby: Bool { phase == .listening || phase == .connected || phase == .standby }
   var photo: Double { state.progress.isFinite ? min(1, max(0, state.progress)) : 0 }
   var total: Int { completed + state.depth }
   var photoTitle: String { state.filename.flatMap { $0.isEmpty ? nil : $0 } ?? "Photo" }
@@ -25,6 +25,8 @@ struct Delivery {
 
   var status: LocalizedStringKey {
     switch phase {
+    case .standby: "Standby"
+    case .overdue: "Camera Contact Overdue"
     case .listening: "Listening"
     case .connected: "Connected"
     case .importing: "Importing"
@@ -37,6 +39,8 @@ struct Delivery {
 
   var symbol: String {
     switch phase {
+    case .standby: "clock"
+    case .overdue: "exclamationmark.triangle.fill"
     case .listening: "dot.radiowaves.left.and.right"
     case .connected: "personalhotspot"
     case .importing: "photo.badge.arrow.down.fill"
@@ -50,7 +54,7 @@ struct Delivery {
   var compactSymbol: String { active ? "arrow.down.circle.fill" : symbol }
   var tint: Color {
     switch phase {
-    case .listening, .importing: .blue
+    case .listening, .importing, .standby: .blue
     case .connected, .complete: .green
     default: .orange
     }

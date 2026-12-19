@@ -30,6 +30,8 @@ pub struct PhotoTransfer {
 pub struct DeliveryScreen {
     pub current: Option<PhotoTransfer>,
     pub last_contact_ms: Option<u64>,
+    pub expect_at_ms: Option<i64>,
+    pub alert_at_ms: Option<i64>,
     pub peer: Option<String>,
     pub address: String,
     pub issue: Option<String>,
@@ -70,6 +72,17 @@ impl Monitors {
             self.others.get(id)
         }
     }
+    pub fn for_camera_mut(&mut self, id: &str) -> Option<&mut Monitor> {
+        if self.active == id {
+            Some(&mut self.current)
+        } else {
+            self.others.get_mut(id)
+        }
+    }
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &Monitor)> {
+        std::iter::once((self.active.as_str(), &self.current))
+            .chain(self.others.iter().map(|(id, m)| (id.as_str(), m)))
+    }
     pub fn forget(&mut self, id: &str) {
         if self.active == id {
             self.current = Monitor::default();
@@ -100,6 +113,7 @@ impl std::ops::DerefMut for Monitors {
 #[derive(Default)]
 pub(crate) struct Monitor {
     pub view: DeliveryScreen,
+    contact_session: Option<u32>,
     pub last_stock: Option<PhotoTransfer>,
     pub stock_filename: Option<String>,
     pub report: bool,
@@ -182,7 +196,27 @@ impl Monitor {
     }
 
     pub fn contacted(&mut self) {
-        self.view.last_contact_ms = Some(timestamp());
+        self.contact_session = None;
+        self.contact_at(timestamp() as i64, None);
+    }
+
+    fn contact_at(&mut self, time_ms: i64, seconds: Option<u32>) {
+        self.view.last_contact_ms = u64::try_from(time_ms).ok();
+        self.view.expect_at_ms = seconds
+            .filter(|s| (1..=3600).contains(s))
+            .map(|s| time_ms.saturating_add(i64::from(s) * 1000));
+        self.view.alert_at_ms = self.view.expect_at_ms.map(|ms| ms.saturating_add(60_000));
+    }
+
+    pub fn begin_probe(&mut self, session: u32, time_ms: i64, seconds: Option<u32>) {
+        self.contact_session = Some(session);
+        self.contact_at(time_ms, seconds);
+    }
+
+    pub fn probe_contact(&mut self, session: u32, time_ms: i64, seconds: Option<u32>) {
+        if self.contact_session == Some(session) {
+            self.contact_at(time_ms, seconds);
+        }
     }
 
     pub fn authenticated(&mut self, ip: std::net::Ipv4Addr) {
@@ -367,6 +401,45 @@ impl Monitor {
 mod tests {
     use super::*;
     use fujimod_fuji_wireless::import::Progress;
+    #[test]
+    fn expectations_are_per_camera_and_old_sessions_cannot_restore_them() {
+        let mut monitors = Monitors::default();
+        monitors.activate("a");
+        monitors.begin_probe(1, 10_000, Some(3600));
+        assert_eq!(monitors.view.expect_at_ms, Some(3_610_000));
+        assert_eq!(monitors.view.alert_at_ms, Some(3_670_000));
+        monitors.activate("b");
+        monitors.begin_probe(2, 20_000, Some(1));
+        monitors
+            .for_camera_mut("a")
+            .unwrap()
+            .probe_contact(1, 30_000, Some(2));
+        assert_eq!(monitors.view.expect_at_ms, Some(21_000));
+        monitors.activate("a");
+        assert_eq!(monitors.view.last_contact_ms, Some(30_000));
+        assert_eq!(monitors.view.expect_at_ms, Some(32_000));
+        monitors.stop();
+        assert_eq!(monitors.view.alert_at_ms, Some(92_000));
+        monitors.begin_probe(3, 40_000, None);
+        monitors.probe_contact(1, 50_000, Some(20));
+        assert_eq!(monitors.view.last_contact_ms, Some(40_000));
+        assert_eq!(monitors.view.expect_at_ms, None);
+        monitors.probe_contact(3, 60_000, Some(20));
+        monitors.probe_contact(3, 61_000, Some(0));
+        assert_eq!(monitors.view.expect_at_ms, None);
+        monitors.probe_contact(3, 62_000, Some(20));
+        monitors.authenticated([127, 0, 0, 1].into());
+        let last = monitors.view.last_contact_ms;
+        monitors.probe_contact(3, 63_000, Some(20));
+        assert_eq!(monitors.view.last_contact_ms, last);
+        assert_eq!(monitors.view.expect_at_ms, None);
+        assert_eq!(monitors.view.alert_at_ms, None);
+        assert_eq!(
+            monitors.for_camera("b").unwrap().view.expect_at_ms,
+            Some(21_000)
+        );
+    }
+
     #[test]
     fn live_rate_excludes_pauses_and_retries_do_not_count_twice() {
         let mut m = Monitor::default();

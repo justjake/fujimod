@@ -883,12 +883,23 @@ impl Connection {
                         activity.reset();
                     }
                 } else if !monitor.active.is_empty() && self.run == Run::Running {
-                    let activity = self.activities.entry(monitor.active.clone()).or_default();
                     let now = crate::delivery::timestamp() as i64;
-                    if hello && monitor.view.current.is_none() && !activity.view().announced {
-                        activity.hello(now);
-                    } else {
-                        activity.render(&monitor.view, now);
+                    for (id, source) in monitor.iter().filter(|(id, _)| !id.is_empty()) {
+                        let activity = self.activities.entry(id.to_owned()).or_default();
+                        let announce = id == monitor.active
+                            && hello
+                            && source.view.current.is_none()
+                            && !activity.view().announced;
+                        activity.render(&source.view, now);
+                        if announce {
+                            activity.hello(
+                                source
+                                    .view
+                                    .last_contact_ms
+                                    .and_then(|ms| i64::try_from(ms).ok())
+                                    .unwrap_or(now),
+                            );
+                        }
                     }
                 }
                 if let Some(ip) = &monitor.view.peer
@@ -1325,6 +1336,50 @@ mod tests {
             tagged: false,
             asset_id: Some(format!("asset-{key}")),
         }
+    }
+
+    #[test]
+    fn idle_contact_projects_to_selected_camera_and_survives_receiver_end() {
+        let service = Transfers::default();
+        let mut c = Connection::default();
+        let (_, auth) = c.update(
+            Connect::Launch(Launch {
+                paired: Some("sync".into()),
+                camera: Some("X70".into()),
+                resume: Some(true),
+            }),
+            &service,
+        );
+        c.grant(auth.unwrap().attempt, true);
+        {
+            let mut monitor = service.monitor();
+            monitor.activate("sync");
+            monitor.begin_probe(1, 1000, Some(10));
+            monitor.report = true;
+        }
+        c.update(Connect::Refresh, &service);
+        let v = c.view(&service, None);
+        assert!(v.activity.notify && v.activity.publish);
+        assert_eq!(v.activity.last_contact_ms, Some(1000));
+        {
+            let mut monitor = service.monitor();
+            monitor.activate("other");
+            monitor.begin_probe(2, 2000, Some(20));
+        }
+        c.update(Connect::Refresh, &service);
+        let v = c.view(&service, None);
+        assert_eq!(v.activity.expect_at_ms, Some(11_000));
+        assert_eq!(v.activity.alert_at_ms, Some(71_000));
+        assert_eq!(
+            v.cameras[0].sync.as_ref().unwrap().activity.expect_at_ms,
+            Some(11_000)
+        );
+        assert_eq!(c.activities["other"].view().expect_at_ms, Some(22_000));
+        c.update(Connect::Ended, &service);
+        let v = c.view(&service, None);
+        assert_eq!(v.activity.last_contact_ms, Some(1000));
+        assert_eq!(v.activity.expect_at_ms, Some(11_000));
+        assert_eq!(v.activity.alert_at_ms, Some(71_000));
     }
 
     #[test]

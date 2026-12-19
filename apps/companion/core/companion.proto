@@ -26,6 +26,13 @@ package fujimod.sync.rec;
 // Unknown fields are ignored. Unknown advisories never add image bytes.
 // No capability handshake, manifest, RPC runtime or release version.
 message Frame {
+  // Authenticated contact metadata, covered by the existing control tag.
+  // Absent or zero clears; 1..3600 schedules the next contact in seconds.
+  optional uint32 expect_contact_seconds = 12;
+  // Exactly 64 bytes: little-endian uint32 run, seconds, phase, error,
+  // elapsed_ms, waits, probes, replies, last_rtt_ms, link, worker_wakes,
+  // adc_start, adc_end, sample_count, wait_ms, heartbeat.
+  optional bytes idle_report = 13;
   oneof body {
     bytes jpeg = 1;       // 1..131072 original bytes. No compression or escaping.
     Advisory advisory = 2;

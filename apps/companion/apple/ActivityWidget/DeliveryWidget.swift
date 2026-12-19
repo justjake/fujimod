@@ -8,7 +8,7 @@ struct DeliveryWidget: Widget {
     ActivityConfiguration(for: DeliveryActivity.self) { context in
       let transfer = Delivery(context)
       DeliveryPanel(transfer: transfer, asset: context.attributes.illustration)
-        .widgetURL(transfer.phase.tapURL)
+        .widgetURL(DeliveryActivity.cameraURL)
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .activitySystemActionForegroundColor(.primary)
@@ -38,7 +38,7 @@ struct DeliveryWidget: Widget {
             .accessibilityLabel(transfer.status)
         }
       }
-      .widgetURL(transfer.phase.tapURL)
+      .widgetURL(DeliveryActivity.cameraURL)
       .keylineTint(transfer.tint)
     }
   }
@@ -57,10 +57,10 @@ private struct CompactValue: View {
       switch transfer.phase {
       case .connected: Image(systemName: "checkmark").foregroundStyle(transfer.tint)
       case .listening where transfer.completed == 0: Image(systemName: "ellipsis")
-      case .listening, .complete:
+      case .listening, .complete, .standby:
         Text(transfer.completed, format: .number)
           .accessibilityLabel("\(transfer.completed) photos imported")
-      case .waiting, .disconnected:
+      case .waiting, .disconnected, .overdue:
         Image(systemName: "exclamationmark").foregroundStyle(transfer.tint)
       case .paused, .importing:
         Text(transfer.photo, format: .percent.precision(.fractionLength(0)))
@@ -74,7 +74,7 @@ private struct DeliveryPanel: View {
   let transfer: Delivery
   let asset: String?
   var body: some View {
-    if transfer.standby {
+    if transfer.standby || (transfer.phase == .overdue && transfer.total == 0) {
       HStack(spacing: 12) {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
           StatusIcon(transfer: transfer)

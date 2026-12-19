@@ -3,54 +3,54 @@ import XCTest
 @testable import FujiMod
 
 @MainActor final class CameraNetworkTests: XCTestCase {
-  private func callback(_ url: URL, name: String) throws -> URL {
+  private func callback(_ url: URL, pane: NetworkSettings) throws -> URL {
     let parts = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
     XCTAssertEqual(parts.scheme, "shortcuts")
     XCTAssertEqual(parts.host, "x-callback-url")
     XCTAssertEqual(parts.path, "/run-shortcut")
     let items = try XCTUnwrap(parts.queryItems)
-    XCTAssertEqual(items.map(\.name), ["name", "x-error"])
-    XCTAssertEqual(items.first?.value, name)
+    XCTAssertEqual(items.map(\.name), ["name", "input", "text", "x-error"])
+    XCTAssertEqual(items[0].value, "Fujimod iPhone")
+    XCTAssertEqual(items[1].value, "text")
+    XCTAssertEqual(items[2].value, pane.rawValue)
     let error = try XCTUnwrap(items.last?.value)
     return try XCTUnwrap(URL(string: error + "?errorDomain=NSCocoaErrorDomain&errorCode=4"))
   }
 
-  func testSignedHotspotAutomation() throws {
-    let file = try ShortcutFile.hotspotAutomation()
-    XCTAssertEqual(file.lastPathComponent, "FugakuLink Enable Hotspot.shortcut")
+  func testSignedIPhoneShortcut() throws {
+    let file = try ShortcutFile.importURL()
+    XCTAssertEqual(file.lastPathComponent, "Fujimod iPhone.shortcut")
     XCTAssertTrue(try Data(contentsOf: file).starts(with: "AEA1".utf8))
   }
 
   func testSettingsShortcuts() async throws {
-    let suite = UUID().uuidString
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
-    for (pane, name) in [
-      (NetworkSettings.wifi, "FugakuLink Wi-Fi Settings"),
-      (.hotspot, "FugakuLink Personal Hotspot Settings"),
-    ] {
+    for pane in NetworkSettings.allCases {
+      let suite = UUID().uuidString
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      defer { defaults.removePersistentDomain(forName: suite) }
       var opened = [URL]()
       let shortcuts = SettingsShortcuts(defaults: defaults) { opened.append($0); return true }
       await shortcuts.request(pane)
       XCTAssertEqual(shortcuts.prompt, .init(pane: pane, kind: .setup))
       XCTAssertTrue(opened.isEmpty)
-      shortcuts.prompt = nil
       await shortcuts.add(pane)
+      XCTAssertNil(shortcuts.prompt)
       let file = try XCTUnwrap(opened.first)
       XCTAssertTrue(file.isFileURL)
-      XCTAssertEqual(file.lastPathComponent, name + ".shortcut")
+      XCTAssertEqual(file.lastPathComponent, "Fujimod iPhone.shortcut")
       XCTAssertTrue(try Data(contentsOf: file).starts(with: "AEA1".utf8))
 
       // A canceled import must leave Add available.
       await shortcuts.request(pane)
       XCTAssertEqual(shortcuts.prompt, .init(pane: pane, kind: .setup))
       await shortcuts.run(pane)
-      let first = try callback(XCTUnwrap(opened.last), name: name)
+      XCTAssertNil(shortcuts.prompt)
+      let first = try callback(XCTUnwrap(opened.last), pane: pane)
       let nextLaunch = SettingsShortcuts(defaults: defaults) { opened.append($0); return true }
       await nextLaunch.request(pane)
       XCTAssertNil(nextLaunch.prompt)
       XCTAssertEqual(opened.count, 3)
-      let latest = try callback(XCTUnwrap(opened.last), name: name)
+      let latest = try callback(XCTUnwrap(opened.last), pane: pane)
       nextLaunch.handleError(first)
       XCTAssertNil(nextLaunch.prompt)
 
@@ -62,31 +62,50 @@ import XCTest
       XCTAssertNil(relaunched.prompt)
       await relaunched.request(pane)
       XCTAssertEqual(relaunched.prompt, .init(pane: pane, kind: .setup))
-
       await relaunched.run(pane)
       XCTAssertEqual(relaunched.prompt, .init(pane: pane, kind: .unavailable))
       await nextLaunch.request(pane)
       XCTAssertEqual(nextLaunch.prompt, .init(pane: pane, kind: .setup))
+      await relaunched.add(pane)
+      XCTAssertEqual(relaunched.prompt, .init(pane: pane, kind: .unavailable))
     }
   }
 
-  func testShortcutFailureOnlyResetsItsOwnDestination() async throws {
+  func testOneInstallationServesEveryCommandAndIgnoresStaleErrors() async throws {
     let suite = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     var opened = [URL]()
     let shortcuts = SettingsShortcuts(defaults: defaults) { opened.append($0); return true }
-    await shortcuts.run(.wifi)
-    await shortcuts.run(.hotspot)
-    let error = try callback(XCTUnwrap(opened.first), name: NetworkSettings.wifi.name)
-    shortcuts.handleError(error)
-    XCTAssertEqual(shortcuts.prompt, .init(pane: .wifi, kind: .failed))
-    shortcuts.prompt = nil
-    await shortcuts.request(.hotspot)
+    await shortcuts.run(.recovery)
+    let stale = try callback(XCTUnwrap(opened.last), pane: .recovery)
+    for pane in NetworkSettings.allCases {
+      await shortcuts.request(pane)
+      XCTAssertNil(shortcuts.prompt)
+      _ = try callback(XCTUnwrap(opened.last), pane: pane)
+    }
+    shortcuts.handleError(stale)
     XCTAssertNil(shortcuts.prompt)
-    XCTAssertEqual(opened.count, 3)
-    await shortcuts.request(.wifi)
-    XCTAssertEqual(shortcuts.prompt, .init(pane: .wifi, kind: .setup))
+    let latest = try callback(XCTUnwrap(opened.last), pane: NetworkSettings.allCases.last!)
+    shortcuts.handleError(URL(string: "fujimod://shortcut-error/not-a-uuid")!)
+    XCTAssertNil(shortcuts.prompt)
+    shortcuts.handleError(latest)
+    XCTAssertEqual(shortcuts.prompt, .init(pane: NetworkSettings.allCases.last!, kind: .failed))
+    for pane in NetworkSettings.allCases {
+      await shortcuts.request(pane)
+      XCTAssertEqual(shortcuts.prompt, .init(pane: pane, kind: .setup))
+    }
+  }
+
+  func testOldShortcutInstallationDoesNotSkipUnifiedSetup() async throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set(UUID().uuidString, forKey: "FugakuLink Personal Hotspot Settings")
+    defaults.set(UUID().uuidString, forKey: "Fujimod Hotspot Recovery")
+    let shortcuts = SettingsShortcuts(defaults: defaults) { _ in XCTFail("Must offer the new shortcut"); return false }
+    await shortcuts.request(.hotspot)
+    XCTAssertEqual(shortcuts.prompt, .init(pane: .hotspot, kind: .setup))
   }
 
   func testNetworkTypeRequiresEvidence() {

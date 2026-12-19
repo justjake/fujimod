@@ -8,11 +8,7 @@ struct DeliveryActivity: ActivityAttributes {
   var illustration: String?
 
   enum Phase: String, Codable {
-    case listening, connected, importing, paused, waiting, disconnected, complete
-
-    var tapURL: URL {
-      self == .disconnected ? DeliveryActivity.hotspotURL : DeliveryActivity.cameraURL
-    }
+    case listening, connected, importing, paused, waiting, disconnected, complete, standby, overdue
   }
 
   struct ContentState: Codable, Hashable {

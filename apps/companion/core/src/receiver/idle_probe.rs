@@ -9,7 +9,7 @@ use std::{
     io::{self, Read, Write},
     net::{IpAddr, Ipv4Addr, Shutdown, TcpStream},
     sync::{
-        Arc, Weak,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -22,17 +22,83 @@ const LIMIT: Duration = Duration::from_secs(3600 + 60);
 const SAMPLE_SECONDS: &[u64] = &[60, 120, 300, 600, 1200, 1800];
 const QUEUE: usize = 32;
 type Fields = BTreeMap<String, i64>;
+// Contact delivery must survive a full diagnostics queue. Keep only the latest
+// verified observation; the monitor checks its owning session before applying it.
+type PendingContact = Arc<Mutex<Option<(i64, Option<u32>)>>>;
 
 #[derive(Clone, Copy)]
 pub(super) struct Receipt {
     instant: Instant,
-    time_ms: i64,
+    pub time_ms: i64,
 }
 impl Receipt {
     pub fn now() -> Self {
         Self {
             instant: Instant::now(),
             time_ms: crate::delivery::timestamp() as i64,
+        }
+    }
+}
+
+// Decoded only after the exact record bytes pass authentication.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Contact {
+    pub seconds: Option<u32>,
+    report: Option<[u32; 16]>,
+}
+impl Contact {
+    pub fn decode(frame: &live_protocol::Frame) -> Result<Self> {
+        if frame.expect_contact_seconds.is_some_and(|s| s > 3600) {
+            return Err("Invalid contact expectation".into());
+        }
+        let report = frame
+            .idle_report
+            .as_ref()
+            .map(|bytes| {
+                let bytes: &[u8; 64] = bytes
+                    .as_ref()
+                    .try_into()
+                    .map_err(|_| "Invalid idle report length")?;
+                Ok::<_, Box<dyn std::error::Error>>(std::array::from_fn(|i| {
+                    u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap())
+                }))
+            })
+            .transpose()?;
+        Ok(Self {
+            seconds: frame.expect_contact_seconds,
+            report,
+        })
+    }
+
+    fn fields(&self, fields: &mut Fields) {
+        fields.insert(
+            "expectContactSeconds".into(),
+            i64::from(self.seconds.unwrap_or(0)),
+        );
+        if let Some(report) = self.report {
+            for (name, value) in [
+                "run",
+                "seconds",
+                "phase",
+                "error",
+                "elapsed_ms",
+                "waits",
+                "probes",
+                "replies",
+                "last_rtt_ms",
+                "link",
+                "worker_wakes",
+                "adc_start",
+                "adc_end",
+                "sample_count",
+                "wait_ms",
+                "heartbeat",
+            ]
+            .into_iter()
+            .zip(report)
+            {
+                fields.insert(format!("report_{name}"), value.into());
+            }
         }
     }
 }
@@ -47,6 +113,9 @@ struct Endpoint {
 pub(super) struct Worker {
     endpoint: Weak<Endpoint>,
     thread: Option<thread::JoinHandle<()>>,
+    camera: String,
+    connection: u32,
+    contact: PendingContact,
     samples: mpsc::Receiver<(&'static str, Fields)>,
 }
 
@@ -56,6 +125,8 @@ impl Worker {
         session: Session,
         start: Receipt,
         connection: u32,
+        camera: String,
+        first: Contact,
     ) -> io::Result<Self> {
         let owner = Arc::new(Endpoint {
             socket: stream,
@@ -63,10 +134,18 @@ impl Worker {
         });
         let endpoint = Arc::downgrade(&owner);
         let (tx, samples) = mpsc::sync_channel(QUEUE);
+        let contact = Arc::new(Mutex::new(None));
+        let pending = contact.clone();
         let thread = thread::Builder::new()
             .name("idle-probe".into())
             .spawn(move || {
-                let _ = run(&owner, session, start, LIMIT, |event, mut fields| {
+                let _ = run(&owner, session, start, first, LIMIT, |event, mut fields| {
+                    if event == "idle.Probe" {
+                        *pending.lock().unwrap() = Some((
+                            fields["receivedMs"],
+                            Some(fields["expectContactSeconds"] as u32),
+                        ));
+                    }
                     fields.insert("connection".into(), connection.into());
                     let _ = tx.try_send((event, fields));
                 });
@@ -75,17 +154,44 @@ impl Worker {
             endpoint,
             thread: Some(thread),
             samples,
+            camera,
+            connection,
+            contact,
         })
     }
 
     // Keep native callbacks on the listener thread. Limit work per accept
     // even if a peer pipelines requests faster than the shell can render.
     pub fn report(&self, shell: &crate::Shell) {
+        let mut monitors = shell.core.monitor();
+        let Some(monitor) = monitors.for_camera_mut(&self.camera) else {
+            return;
+        };
         let mut changed = false;
-        for (event, fields) in self.samples.try_iter().take(QUEUE) {
-            shell.core.monitor().record(event, fields);
+        if let Some((time_ms, seconds)) = self.contact.lock().unwrap().take() {
+            monitor.probe_contact(self.connection, time_ms, seconds);
             changed = true;
         }
+        for (event, fields) in self.samples.try_iter().take(QUEUE) {
+            if event == "idle.Probe" && fields.contains_key("report_run") {
+                monitor.history(
+                    "Idle report",
+                    format!(
+                        "Run {} · {} s · phase {} · error {} · {}/{} replies · RTT {} ms",
+                        fields["report_run"],
+                        fields["report_seconds"],
+                        fields["report_phase"],
+                        fields["report_error"],
+                        fields["report_replies"],
+                        fields["report_probes"],
+                        fields["report_last_rtt_ms"],
+                    ),
+                );
+            }
+            monitor.record(event, fields);
+            changed = true;
+        }
+        drop(monitors);
         if changed {
             shell.refresh();
         }
@@ -193,6 +299,7 @@ fn run(
     endpoint: &Endpoint,
     session: Session,
     start: Receipt,
+    mut contact: Contact,
     limit: Duration,
     mut report: impl FnMut(&'static str, Fields),
 ) -> Result<()> {
@@ -232,6 +339,7 @@ fn run(
                 ),
                 ("sent".into(), sent.is_ok().into()),
             ]);
+            contact.fields(&mut fields);
             network(stream.local, &mut fields);
             (stream.report)("idle.Probe", fields);
             sent?;
@@ -243,12 +351,13 @@ fn run(
             }
             let wire = live_protocol::read_frame(&mut first.as_slice().chain(&mut stream))?;
             session.verify(&mut stream, record, &wire)?;
-            if frame_kind(&wire)?.0 != 8
-                || live_protocol::Frame::decode(wire)?.body != Some(Body::IdleProbe(true))
-            {
+            let kind = frame_kind(&wire)?.0;
+            let frame = live_protocol::Frame::decode(wire)?;
+            if kind != 8 || frame.body != Some(Body::IdleProbe(true)) {
                 detail = Detail::WrongFrame;
                 return Err("Expected an idle probe".into());
             }
+            contact = Contact::decode(&frame)?;
             received = Receipt::now();
         }
     })();
@@ -333,14 +442,14 @@ pub fn idle_probe_once(
     stream.set_read_timeout(Some(DEADLINE))?;
     stream.set_write_timeout(Some(DEADLINE))?;
     let (session, request) = authenticate(&mut stream, key, Connection::new(None))?;
-    if request != Request::IdleProbe {
+    let Request::IdleProbe(contact) = request else {
         return Err("Expected an idle probe".into());
-    }
+    };
     let endpoint = Endpoint {
         socket: stream,
         stopped: AtomicBool::new(false),
     };
-    run(&endpoint, session, Receipt::now(), LIMIT, report)
+    run(&endpoint, session, Receipt::now(), contact, LIMIT, report)
 }
 
 #[cfg(test)]
@@ -374,9 +483,104 @@ mod tests {
             let result = read_offer(&mut data.as_slice(), &session, Connection::accepted());
             assert_eq!(
                 result.ok(),
-                (!hello && value && !tamper).then_some(Request::IdleProbe)
+                (!hello && value && !tamper).then_some(Request::IdleProbe(Contact::default()))
             );
         }
+    }
+
+    fn contact_frame(seconds: Option<u32>, report: Option<Vec<u8>>) -> live_protocol::Frame {
+        live_protocol::Frame {
+            body: PROBE,
+            expect_contact_seconds: seconds,
+            idle_report: report.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn first_contact_metadata_requires_authentication_and_valid_bounds() {
+        let session = Session::new(&KEY, &[1; 64]);
+        for (seconds, length, valid) in [
+            (None, None, true),
+            (Some(0), Some(64), true),
+            (Some(1), Some(64), true),
+            (Some(3600), None, true),
+            (Some(3601), None, false),
+            (Some(10), Some(63), false),
+            (Some(10), Some(65), false),
+        ] {
+            let frame = contact_frame(seconds, length.map(|n| vec![0; n]));
+            let mut data = vec![];
+            session.send_contact(&mut data, 1, frame).unwrap();
+            assert_eq!(
+                read_offer(&mut data.as_slice(), &session, Connection::accepted()).is_ok(),
+                valid
+            );
+            *data.last_mut().unwrap() ^= 1;
+            assert!(read_offer(&mut data.as_slice(), &session, Connection::accepted()).is_err());
+        }
+    }
+
+    #[test]
+    fn subsequent_contact_metadata_and_report_keep_boolean_reply() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut camera = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let endpoint = Endpoint {
+            socket: listener.accept().unwrap().0,
+            stopped: AtomicBool::new(false),
+        };
+        let session = Session::new(&KEY, &[1; 64]);
+        let report = (0u32..16).flat_map(u32::to_le_bytes).collect();
+        session
+            .send_contact(&mut camera, 3, contact_frame(Some(3600), Some(report)))
+            .unwrap();
+        session
+            .send_contact(&mut camera, 5, contact_frame(None, None))
+            .unwrap();
+        session
+            .send_contact(&mut camera, 7, contact_frame(Some(0), None))
+            .unwrap();
+        // Invalid report must never become a contact or receive a reply.
+        session
+            .send_contact(&mut camera, 9, contact_frame(Some(1), Some(vec![0; 63])))
+            .unwrap();
+        camera.shutdown(Shutdown::Write).unwrap();
+        let mut log = vec![];
+        assert!(
+            run(
+                &endpoint,
+                Session::new(&KEY, &[1; 64]),
+                Receipt::now(),
+                Contact {
+                    seconds: Some(10),
+                    report: None
+                },
+                Duration::from_secs(1),
+                |event, fields| log.push((event, fields))
+            )
+            .is_err()
+        );
+        drop(endpoint);
+        for record in [2, 4, 6, 8] {
+            reply(&mut camera, &session, record);
+        }
+        assert_eq!(camera.read(&mut [0]).unwrap(), 0);
+        let probes: Vec<_> = log
+            .iter()
+            .filter(|(e, _)| *e == "idle.Probe")
+            .map(|(_, f)| f)
+            .collect();
+        assert_eq!(probes.len(), 4);
+        assert_eq!(
+            probes
+                .iter()
+                .map(|f| f["expectContactSeconds"])
+                .collect::<Vec<_>>(),
+            [10, 3600, 0, 0]
+        );
+        assert_eq!(probes[1]["report_run"], 0);
+        assert_eq!(probes[1]["report_last_rtt_ms"], 8);
+        assert_eq!(probes[1]["report_heartbeat"], 15);
+        assert!(probes.iter().all(|f| f["receivedMs"] > 0));
     }
 
     fn reply(camera: &mut TcpStream, session: &Session, record: u32) {
@@ -443,6 +647,7 @@ mod tests {
             &endpoint,
             Session::new(&KEY, &[1; 64]),
             start,
+            Contact::default(),
             Duration::from_secs(62),
             |event, fields| {
                 if event == "idle.Sample" {
@@ -505,6 +710,7 @@ mod tests {
                 &endpoint,
                 session(),
                 Receipt::now(),
+                Contact::default(),
                 Duration::from_millis(250),
                 |name, fields| log.push((name, fields)),
             );
@@ -594,7 +800,16 @@ mod tests {
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
         connect(false);
-        session.send_control(&mut first, 3, PROBE).unwrap();
+        session
+            .send_contact(
+                &mut first,
+                3,
+                contact_frame(
+                    Some(30),
+                    Some((0u32..16).flat_map(u32::to_le_bytes).collect()),
+                ),
+            )
+            .unwrap();
         reply(&mut first, &session, 4);
         let (mut second, _) = connect(true);
         assert_eq!(first.read(&mut [0]).unwrap(), 0);
@@ -614,6 +829,22 @@ mod tests {
                 .any(|d| d.event == "idle.End" && d.fields["detail"] == Detail::Stopped as i64)
         );
         assert!(monitor.view.current.is_none() && monitor.view.peer.is_none());
+        assert!(monitor.view.last_contact_ms.is_some());
+        // The replacement's absent expectation clears the old worker's update.
+        assert_eq!(monitor.view.expect_at_ms, None);
+        assert!(
+            monitor
+                .view
+                .history
+                .iter()
+                .any(|entry| entry.title == "Idle report" && entry.detail.contains("7/6 replies"))
+        );
+        assert!(
+            monitor
+                .signals
+                .iter()
+                .any(|d| d.event == "idle.Probe" && d.fields.get("report_heartbeat") == Some(&15))
+        );
         assert!(!folder.exists());
     }
 }

@@ -10,20 +10,20 @@ import XCTest
 
   func testOpenWiFiSettings() {
     let app = XCUIApplication()
-    app.launchArguments = ["-receive", "NO", "-RemoteDiagnostics", "NO", "-camera", "X70", "-FugakuLink Wi-Fi Settings", "NO"]
+    app.launchArguments = ["-receive", "NO", "-RemoteDiagnostics", "NO", "-camera", "X70", "-Fujimod iPhone.run", "NO"]
     app.launch()
     let wifi = app.buttons["Open Wi-Fi Settings"]
     XCTAssertTrue(wifi.waitForExistence(timeout: 10))
     if !wifi.isHittable { app.swipeUp() }
     wifi.tap()
-    let setup = app.alerts["FugakuLink Wi-Fi Settings"]
+    let setup = app.alerts["Fujimod iPhone"]
     XCTAssertTrue(setup.waitForExistence(timeout: 10))
     XCTAssertTrue(setup.buttons["Run Shortcut"].exists)
     capture("WiFiSettings")
     setup.buttons["Add Shortcut"].tap()
     let shortcuts = XCUIApplication(bundleIdentifier: "com.apple.shortcuts")
     XCTAssertTrue(shortcuts.wait(for: .runningForeground, timeout: 30))
-    XCTAssertTrue(shortcuts.staticTexts["FugakuLink Wi-Fi Settings"].firstMatch.waitForExistence(timeout: 20))
+    XCTAssertTrue(shortcuts.staticTexts["Fujimod iPhone"].firstMatch.waitForExistence(timeout: 20))
     XCTAssertTrue(shortcuts.buttons["Add Shortcut"].waitForExistence(timeout: 10))
     capture("WiFiImport")
   }
@@ -31,8 +31,8 @@ import XCTest
   func testMissingWiFiShortcut() {
     let app = XCUIApplication()
     let id = UUID().uuidString
-    let name = "FugakuLink Wi-Fi Settings"
-    app.launchArguments = ["-receive", "NO", "-camera", "X70", "-" + name, id]
+    let name = "Fujimod iPhone"
+    app.launchArguments = ["-receive", "NO", "-camera", "X70", "-" + name + ".run", id, "-" + name + ".command", "wifi"]
     app.open(URL(string: "fujimod://shortcut-error/\(id)?errorDomain=NSCocoaErrorDomain&errorCode=4")!)
     let recovery = app.alerts[name]
     XCTAssertTrue(recovery.waitForExistence(timeout: 10))

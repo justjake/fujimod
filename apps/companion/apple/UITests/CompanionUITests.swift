@@ -8,22 +8,44 @@ import XCTest
     add(attachment)
   }
 
+  func testHotspotRecoveryShortcut() {
+    let app = XCUIApplication()
+    let name = "Fujimod iPhone"
+    app.launchArguments = ["-receive", "NO", "-RemoteDiagnostics", "NO", "-camera", "X70", "-" + name + ".run", "NO"]
+    app.open(URL(string: "fujimod://camera")!)
+    XCTAssertTrue(app.navigationBars["Camera"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Open Personal Hotspot Settings"].exists)
+    let recovery = app.buttons["Open Hotspot and Return"]
+    XCTAssertTrue(recovery.waitForExistence(timeout: 10))
+    if !recovery.isHittable { app.swipeUp() }
+    recovery.tap()
+    let setup = app.alerts[name]
+    XCTAssertTrue(setup.waitForExistence(timeout: 10))
+    capture("RecoverySetup")
+    setup.buttons["Add Shortcut"].tap()
+    let shortcuts = XCUIApplication(bundleIdentifier: "com.apple.shortcuts")
+    XCTAssertTrue(shortcuts.wait(for: .runningForeground, timeout: 30))
+    XCTAssertTrue(shortcuts.staticTexts[name].firstMatch.waitForExistence(timeout: 20))
+    XCTAssertTrue(shortcuts.buttons["Add Shortcut"].waitForExistence(timeout: 10))
+    capture("RecoveryImport")
+  }
+
   func testLiveActivityTapDestinations() {
     let app = XCUIApplication()
-    app.launchArguments = ["-LiveTestPeer", "YES", "-receive", "NO", "-FugakuLink Personal Hotspot Settings", "NO"]
+    app.launchArguments = ["-LiveTestPeer", "YES", "-receive", "NO", "-Fujimod iPhone.run", "NO"]
     app.open(URL(string: "fujimod://camera")!)
     XCTAssertTrue(app.navigationBars["Camera"].waitForExistence(timeout: 10))
     capture("ActivityCamera")
 
     app.open(URL(string: "fujimod://personal-hotspot")!)
-    let setup = app.alerts["FugakuLink Personal Hotspot Settings"]
+    let setup = app.alerts["Fujimod iPhone"]
     XCTAssertTrue(setup.waitForExistence(timeout: 10))
     XCTAssertTrue(setup.buttons["Run Shortcut"].exists)
     capture("ActivitySettings")
     setup.buttons["Add Shortcut"].tap()
     let shortcuts = XCUIApplication(bundleIdentifier: "com.apple.shortcuts")
     XCTAssertTrue(shortcuts.wait(for: .runningForeground, timeout: 30))
-    XCTAssertTrue(shortcuts.staticTexts["FugakuLink Personal Hotspot Settings"].firstMatch.waitForExistence(timeout: 20))
+    XCTAssertTrue(shortcuts.staticTexts["Fujimod iPhone"].firstMatch.waitForExistence(timeout: 20))
     XCTAssertTrue(shortcuts.buttons["Add Shortcut"].waitForExistence(timeout: 10))
     capture("HotspotImport")
   }
