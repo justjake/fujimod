@@ -4,7 +4,10 @@
 //! kernel tick timer (+0x00..0x08), two polled/application channels
 //! (+0x10, +0x20) and the application timer (+0x30). Units are board
 //! virtual ticks. X70 REC samples show channel zero counting up with
-//! control 0x23 and reload 30000. Other modes are inferred.
+//! control 0x23 and reload 30000. A zero write to channel zero's count
+//! takes effect only while the channel is stopped: an X-T1 ignored it at
+//! control 0x23. That it is also ignored at control 0x63 is inferred, as
+//! are the other modes.
 //! `tick` only advances elapsed-time bookkeeping unless a timer
 //! expires, which one later tick reproduces exactly.
 
@@ -445,9 +448,12 @@ impl SystemTimer {
                 if value != 0 {
                     return Err(format!("Unmodeled timer counter write {value:#x}").into());
                 }
-                self.count = 0;
-                self.count_written = true;
-                self.phase = 0;
+                // A running channel keeps counting through the write.
+                if self.control == 0 {
+                    self.count = 0;
+                    self.count_written = true;
+                    self.phase = 0;
+                }
             } else if offset == 4 {
                 self.reload = v;
                 if self.control == 0 && !self.count_written {
@@ -993,6 +999,55 @@ mod tests {
         assert_eq!(get(&mut timer, &mut host, 0), 2);
         assert_eq!(timer.state.expirations, 3);
         assert_eq!(timer.next_deadline(host.now), Some(480_000));
+    }
+
+    #[test]
+    fn x_t1_ignores_a_zero_write_to_the_running_count() {
+        // X-T1 5.52, 2026-12-19, interrupts masked. Ten times, at control 0x23
+        // and reload 30000, the count read 1 to 3 higher right after a zero
+        // write. After control 0 and a reload write it read 0. A loop that
+        // took 4500 counts then took 281 at control 0x63, from 0.
+        let (mut timer, mut host) = (timers(0), Clock::default());
+        put(&mut timer, &mut host, 4, 30_000);
+        put(&mut timer, &mut host, 8, 0x23);
+        let read = fast_counter(&timer, 0);
+        host.now = 4 * 26_950 + 3;
+        assert_eq!(get(&mut timer, &mut host, 0), 26_950);
+        put(&mut timer, &mut host, 0, 0);
+        assert_eq!(get(&mut timer, &mut host, 0), 26_950);
+        assert_eq!(read(host.now + 1), Some(26_951));
+        assert_eq!(timer.next_deadline(host.now), Some(120_000));
+
+        put(&mut timer, &mut host, 8, 0);
+        put(&mut timer, &mut host, 4, 30_000);
+        assert_eq!(get(&mut timer, &mut host, 0), 0);
+        put(&mut timer, &mut host, 0, 0);
+        put(&mut timer, &mut host, 4, u32::MAX);
+        put(&mut timer, &mut host, 8, 0x63);
+        assert_eq!(get(&mut timer, &mut host, 0), 0);
+        host.now += 4 * 4_500;
+        assert_eq!(get(&mut timer, &mut host, 0), 281);
+        // Inferred: the same holds in the boot mode.
+        put(&mut timer, &mut host, 0, 0);
+        assert_eq!(get(&mut timer, &mut host, 0), 281);
+
+        put(&mut timer, &mut host, 8, 0);
+        put(&mut timer, &mut host, 4, 30_000);
+        put(&mut timer, &mut host, 8, 0x23);
+        assert_eq!(get(&mut timer, &mut host, 0), 0);
+        assert_eq!(timer.next_deadline(host.now), Some(host.now + 120_000));
+        assert!(host.irqs.is_empty());
+    }
+
+    #[test]
+    fn boot_mode_still_needs_a_zero_write_while_stopped() {
+        let (mut timer, mut host) = (timers(0), Clock::default());
+        put(&mut timer, &mut host, 4, 30_000);
+        put(&mut timer, &mut host, 8, 0x23);
+        put(&mut timer, &mut host, 0, 0);
+        let mut cx = Cx::new(&mut host, 0, 0, 0);
+        timer.write(&mut cx, BASE + 8, 4, 0x63);
+        assert!(cx.refusal().unwrap().contains("counter-zero write"));
     }
 
     #[test]
