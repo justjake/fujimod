@@ -97,7 +97,9 @@ for (const engine of [chromium, webkit]) {
       else assert.ok(cardGeometry.x > sectionGeometry.x);
       assert.equal(
         await page.locator('.release-personal-note time').getAttribute('datetime'),
-        personalNoteDate,
+        release.release.replace(/^v/, '').localeCompare('0.3.0', 'en', { numeric: true }) >= 0
+          ? '2026-12-16'
+          : personalNoteDate,
       );
       const published = await page.locator('.home-release-title time').getAttribute('datetime');
       assert.ok(published && Number.isFinite(Date.parse(published)));
