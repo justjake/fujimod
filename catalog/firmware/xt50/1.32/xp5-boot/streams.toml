@@ -1,0 +1,50 @@
+update_sha256 = "2c360848736985531db407c8597911f1b701b4a854dc3b9b949ccc9f7b274212"
+verification = []
+
+[[sections]]
+name = "loader-000c02bc"
+address = 528384
+size = 123584
+dat_offset = 787132
+encoding = "raw"
+sha256 = "584e9c41123d139f570d8402eae9a48431a600615fc32009333233bf6defac23"
+
+[[sections]]
+name = "unit-0"
+address = 8916992
+size = 2093104
+dat_offset = 1311420
+encoding = "method4"
+sha256 = "3dc4518218eff9314c63d7f4747b181bbd8957b02df6e6c32ab50a7c5954e96a"
+
+[[sections]]
+name = "camera-app"
+address = 18616320
+size = 27751872
+dat_offset = 10224316
+encoding = "method4"
+sha256 = "5a32fc0cbf753ca0a246d4d195823541bef72872ec57bd46b295a19839feeb4b"
+
+[[sections]]
+name = "recording-app"
+address = 46321664
+size = 22417408
+dat_offset = 17826492
+encoding = "method4"
+sha256 = "f4484b281581cddd1255184662ce5efdf62fc112f2a8c3da2aa11c56c68056f0"
+
+[[sections]]
+name = "ui-overlays"
+address = 95694848
+size = 15470592
+dat_offset = 27525820
+encoding = "method4"
+sha256 = "2d1257d9e65020e2da6adcdda3065f57c095790496d350056747210c3bd0f6b1"
+
+[[sections]]
+name = "attribute-table-f"
+address = 6819840
+size = 8627304
+dat_offset = 45482684
+encoding = "method4"
+sha256 = "c778eeaf504275791ad0d86bc273db7d5959655ad3e6ae1e9b2c96ff0b87f928"

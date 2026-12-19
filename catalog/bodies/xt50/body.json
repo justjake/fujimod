@@ -6,7 +6,24 @@
   "hardware": {
     "board": {
       "dram_basis": "Installed capacity is unmeasured; the update's memory map and Linux device tree bound the address space only.",
-      "limits": []
+      "limits": [
+        "Basis: startup cause x21+0x150 is preloaded as 4 in xp5-boot/manifest.toml from the X100VI 1.31 / X-H2 5.30 cold-start convention; the X-T50 camera-app check 0x15c9a34 and power cut 0x1473f08 read it at 0xef000 after the loader copy 0x9c308.",
+        "Basis: spi4, spi5 and spi8 are declared polled like the X-T5/X-S20/X-H2S bodies; the X-T50 loader writes some PL022 registers on spi4 (e.g. 0xff914014=0xf at PC 0x9ed60).",
+        "Basis: the gpio reset outputs port 12 levels 1280 (bits 8 and 10 high) keep the two active-low SPI5 selects at GPIO 12.8 and 12.10 inactive at reset, as the X-T5 4.31 body declares; the X-T50 descriptor table 0x1a284f8 gives the same select pins but the reset latch word is not captured from an X-T50 camera.",
+        "Basis: bus_byte_times i2c1/i2c2 = 25000 ns (25 us), as the X-E5 1.12 and X-M5 1.30 bodies declare. The X-T50 body had the X-T5's 1 ms value; with 1 ms the X-T50 camera-app I2C init 0x147b044 writes BCR 0x40 while a byte is still in flight and the controller refuses. The same 1 ms driver wait failure on X-E5 is recorded in research/x-e5-112/emulator-boot-stops.md (I2C 1 times out and the driver re-initializes 0x14a63dc; byte latency 25 us instead of 1 ms). Byte timing is not measured on X-T50.",
+        "Basis: sensor-power-enable/sensor-power-sense are GPIO 4.4 (both active high) with gpio_feedback output->input, as the X-T5 4.31, X-S20 3.30, X-M5 1.30, X-H2 5.30, X-H2S 7.30 and X100VI 1.31 bodies declare. X-T50 0x1597974 reads GPIO 4.4 (0x40004) like X-T5 0x14a82f8 (research/xt50-132/README.md section 3.4); research/x100vi-131/boot-log.md and research/xt5-431/emulator/README.md record GPIO 4.4 as sensor-power enable/feedback. Without the feedback the X-T50 reaches REC state but live view never starts and the display stays at one black frame; with it the imaging pipeline runs and the drawn REC scanout appears at about 0.9e9 instructions. GPIO 4.4's sensor-power role is inherited from those siblings and not separately measured on an X-T50."
+      ],
+      "block_overrides": [
+        {
+          "block_id": "gpio",
+          "device": {
+            "model": "xp5_gpio",
+            "pad_model": "data-latch",
+            "basis": "X-T50 firmware clears GPIO port 9 register 0 (0xffff0000 mask to 0) during early initialization, so the shared X-S20/X-T5 GPIO power-latch assumption at port 9 pin 4 does not hold; X-T50 power is held by the SPI8 power controller (same descriptor and select GPIO 15.15 as the X-T5/X-E5), declared in power_supply.serial_hold."
+          }
+        }
+      ],
+      "control_bus_notes": "I2C1 targets 0x36, 0x39, 0x66 and 0x68 are declared from the X-T50 1.32 I2C client table 0x1a29c00 (rows 8, 2, 17 and 16 on bus 1) and the shared XP5 I2C target models that the X-T5 4.31, X100VI 1.31, X-E5 1.12, X-M5 1.30, X-H2 5.30 and X-H2S 7.30 bodies wire on i2c1: fuel-gauge at 0x36 and tmd2772-proximity at 0x39 (addresses confirmed on the X-T5 client table, part numbers unconfirmed), and retained-registers control-bus-device-66/68 at 0x66/0x68 (research/xt50-132/README.md sections 3.2 and 6; research/xt5-431/hvf-board.md Bus 1; research/xs20-330/device-identities.md). Addresses 0x60 and 0x67 on i2c1 are probed by the same X-T50 table (rows 13 and 18) but are unidentified on every sibling, so no part is declared and they keep NACKing; the X-T5 also leaves them unmodeled. M-core serial endpoints bis-configuration (select GPIO 11.5) and lsm6ds (select GPIO 11.3) are declared from the X-T50 M-core selects 0x000b0005/0x000b0003 (README section 3.3, whose transfer routines 0xb6f4/0xb780 are instruction-identical to the X100VI's), using the shared XP5 serial endpoint models (bis-configuration-registers, lsm6ds-configuration-registers) and the X-T5/X100VI/X-E5 GPIO 11.5/11.3 selects; revision/sample/motion values are the resting scenario inputs those siblings declare (zero), not camera measurements. SPI4 select GPIO 12.7 is descriptor row 2 of the X-T50 table 0x1a284f8, byte-identical to the X-T5 row (README section 3.1); SPI5 selects GPIO 12.8 and 12.10 are rows 3/4 and 11/12 (instance 5), the same addresses the X-T5/X-S20/X-H2S bodies wire. The parts on spi4/spi5 are the shared XP5 unidentified-serial placeholder protocols (serial-command-16-read, serial-command-8-read, serial-command-8-mode2); no part number is established (README section 3.4). SPI3 uses the X-T50 descriptor row 17 (instance 3, select GPIO 11.4, README section 3.4), which is select 0x000b0004 in the X-T50 table; the shared XP5 unidentified-serial-device (GenericSink: accepts every frame, answers the fixed MISO level) is the placeholder the X-T5 4.31 and X-S20 3.30 bodies use on spi3 because no part number is established."
     },
     "serial_attachments": [
       {
@@ -14,16 +31,194 @@
         "controller_id": "spi8",
         "connection_id": "power-controller-bus",
         "select_connection_id": "power-controller-select"
+      },
+      {
+        "part_id": "bis-configuration",
+        "controller_id": "serial",
+        "connection_id": "bis-configuration-serial-bus",
+        "select_connection_id": "bis-configuration-serial-select"
+      },
+      {
+        "part_id": "lsm6ds",
+        "controller_id": "serial",
+        "connection_id": "lsm6ds-serial-bus",
+        "select_connection_id": "lsm6ds-serial-select"
+      },
+      {
+        "part_id": "serial-command-16-read",
+        "controller_id": "spi4",
+        "connection_id": "serial-command-16-read-spi4-bus",
+        "select_connection_id": "serial-command-16-read-spi4-select"
+      },
+      {
+        "part_id": "serial-command-8-read",
+        "controller_id": "spi5",
+        "connection_id": "serial-command-8-read-spi5-bus",
+        "select_connection_id": "serial-command-8-read-spi5-select"
+      },
+      {
+        "part_id": "serial-command-8-mode2",
+        "controller_id": "spi5",
+        "connection_id": "serial-command-8-mode2-spi5-bus",
+        "select_connection_id": "serial-command-8-mode2-spi5-select"
+      },
+      {
+        "part_id": "unidentified-serial-device",
+        "controller_id": "spi3",
+        "connection_id": "unidentified-serial-device-spi3-bus",
+        "select_connection_id": "unidentified-serial-device-spi3-select"
       }
     ],
     "thermal_connection_ids": [
       "thermal-0"
+    ],
+    "inputs": {
+      "kind": "xp5",
+      "ticks_per_second": 1000000000,
+      "blocks": [
+        {
+          "kind": "adc",
+          "block_id": "adc",
+          "samples": [
+            2713,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095,
+            4095
+          ]
+        },
+        {
+          "kind": "flash",
+          "block_id": "flash-aperture",
+          "part_id": "xt50-serial-nor",
+          "source": "firmware_update",
+          "erased_tail": 255,
+          "seeds": []
+        },
+        {
+          "kind": "gpio",
+          "block_id": "gpio",
+          "levels": [],
+          "outputs": [
+            {
+              "port": 12,
+              "levels": 1280
+            }
+          ]
+        }
+      ],
+      "parts": [
+        {
+          "kind": "clock",
+          "part_id": "power-controller",
+          "seconds": 845151906,
+          "valid": true
+        },
+        {
+          "kind": "bis_revision",
+          "part_id": "bis-configuration",
+          "revision": [
+            0,
+            0
+          ],
+          "samples": [
+            0,
+            0
+          ],
+          "block": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "idle_high": false
+        },
+        {
+          "kind": "motion",
+          "part_id": "lsm6ds",
+          "temperature": 0,
+          "angular_rate": [
+            0,
+            0,
+            0
+          ],
+          "acceleration": [
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "timings": [],
+      "ladders": []
+    },
+    "polled_serial_blocks": [
+      "spi3",
+      "spi4",
+      "spi5",
+      "spi8"
+    ],
+    "bus_byte_times": [
+      {
+        "block_id": "i2c1",
+        "ticks": 25000
+      },
+      {
+        "block_id": "i2c2",
+        "ticks": 25000
+      }
+    ],
+    "gpio_feedback": [
+      {
+        "output_connection_id": "sensor-power-enable",
+        "input_connection_id": "sensor-power-sense"
+      }
     ]
+  },
+  "power_supply": {
+    "resource": "power-controller",
+    "serial_hold": {
+      "controller": "spi8",
+      "register": 17,
+      "off_value": 22272,
+      "retained_registers": [
+        31,
+        32,
+        33,
+        34
+      ]
+    },
+    "switch": {
+      "control": "power_switch",
+      "on": "ON"
+    }
   },
   "storage_slots": [
     {
       "id": "sd_card",
       "basis": "X-T50 specifications: one SD card slot (UHS-I)."
+    }
+  ],
+  "durable_media": [
+    {
+      "kind": "card",
+      "resource": "0xff9b0000"
+    },
+    {
+      "kind": "flash",
+      "resource": "0xf0000000"
     }
   ],
   "connections": [
@@ -52,16 +247,177 @@
           "channel": 0
         }
       ]
+    },
+    {
+      "id": "bis-configuration-serial-bus",
+      "kind": "control"
+    },
+    {
+      "id": "bis-configuration-serial-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 5,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "lsm6ds-serial-bus",
+      "kind": "control"
+    },
+    {
+      "id": "lsm6ds-serial-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 3,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "serial-command-16-read-spi4-bus",
+      "kind": "control"
+    },
+    {
+      "id": "serial-command-16-read-spi4-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 12,
+          "pin": 7,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "serial-command-8-read-spi5-bus",
+      "kind": "control"
+    },
+    {
+      "id": "serial-command-8-read-spi5-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 12,
+          "pin": 8,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "serial-command-8-mode2-spi5-bus",
+      "kind": "control"
+    },
+    {
+      "id": "serial-command-8-mode2-spi5-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 12,
+          "pin": 10,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "unidentified-serial-device-spi3-bus",
+      "kind": "control"
+    },
+    {
+      "id": "unidentified-serial-device-spi3-select",
+      "kind": "control",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 11,
+          "pin": 4,
+          "active_level": false
+        }
+      ]
+    },
+    {
+      "id": "sensor-power-enable",
+      "kind": "sensor",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 4,
+          "pin": 4,
+          "active_level": true
+        }
+      ]
+    },
+    {
+      "id": "sensor-power-sense",
+      "kind": "sensor",
+      "signals": [
+        {
+          "kind": "gpio",
+          "port": 4,
+          "pin": 4,
+          "active_level": true
+        }
+      ]
     }
   ],
   "parts": [
-    "power-controller"
+    "power-controller",
+    "xt50-serial-nor",
+    "x-trans-5-hr-image-sensor",
+    "bis-configuration",
+    "lsm6ds",
+    "fuel-gauge",
+    "tmd2772",
+    "control-bus-device-66",
+    "control-bus-device-68",
+    "serial-command-16-read",
+    "serial-command-8-read",
+    "serial-command-8-mode2",
+    "unidentified-serial-device"
   ],
   "wiring": [
     {
       "source_id": "spi8",
       "target_id": "power-controller",
       "signal": "serial_data"
+    },
+    {
+      "source_id": "flash",
+      "target_id": "xt50-serial-nor",
+      "signal": "storage"
+    },
+    {
+      "source_id": "i2c1",
+      "target_id": "fuel-gauge",
+      "signal": "serial_data",
+      "address": 54
+    },
+    {
+      "source_id": "i2c1",
+      "target_id": "tmd2772",
+      "signal": "serial_data",
+      "address": 57
+    },
+    {
+      "source_id": "i2c1",
+      "target_id": "control-bus-device-66",
+      "signal": "serial_data",
+      "address": 102
+    },
+    {
+      "source_id": "i2c1",
+      "target_id": "control-bus-device-68",
+      "signal": "serial_data",
+      "address": 104
     }
   ]
 }

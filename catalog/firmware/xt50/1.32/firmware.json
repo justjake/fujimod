@@ -1,0 +1,187 @@
+{
+  "$schema": "https://fujimod.com/schemas/firmware.schema.json",
+  "schema": 1,
+  "id": "xt50-132",
+  "body_id": "xt50",
+  "version": "1.32",
+  "update": {
+    "size": 110561484,
+    "sha256": "2c360848736985531db407c8597911f1b701b4a854dc3b9b949ccc9f7b274212"
+  },
+  "boot_rom": null,
+  "installation": null,
+  "generated_facts": null,
+  "start": {
+    "kind": "loader"
+  },
+  "dram_address_space": {
+    "limit_bytes": 3221225472,
+    "basis": "The firmware memory map 0x3172d7c and Linux device tree 079adf0d... end at 0x68000000 (memory@40000000 size 0x16e00000 plus shared arenas through 0x67f00000), but the application also uses DRAM through 0x80000000: function 0x030d26bc loads 0x7ec00000 and the bus-drain helper 0x15b92d4 reads 0x68000000, 0x80000000 and 0x1c0000000. As on the X-E5, the contiguous DRAM aperture (channels 1 and 2) reaches 0xc0000000 and channel 3 starts at 0x1c0004000. Installed capacity is unmeasured."
+  },
+  "layouts": {
+    "profiles": {
+      "xt50-132": {
+        "cpu": [
+          {
+            "id": 0,
+            "pc": 627180,
+            "cpsr": 964,
+            "running": true,
+            "regs": {
+              "x19": 0,
+              "x20": 22845384,
+              "x21": 101584
+            },
+            "sysregs": {
+              "CPACR_EL1": 3145728,
+              "ICC_IGRPEN0_EL1": 1,
+              "ICC_IGRPEN1_EL1": 1,
+              "ICC_PMR_EL1": 255,
+              "SCTLR_EL1": 818939904,
+              "SP_EL0": 131840,
+              "SP_EL1": 131840,
+              "VBAR_EL1": 632832
+            }
+          },
+          {
+            "id": 1,
+            "pc": 627180,
+            "cpsr": 964,
+            "running": true,
+            "regs": {
+              "x19": 1,
+              "x20": 22845384,
+              "x21": 101584
+            },
+            "sysregs": {
+              "CPACR_EL1": 3145728,
+              "ICC_IGRPEN0_EL1": 1,
+              "ICC_IGRPEN1_EL1": 1,
+              "ICC_PMR_EL1": 255,
+              "SCTLR_EL1": 818939904,
+              "SP_EL0": 160512,
+              "SP_EL1": 160512,
+              "VBAR_EL1": 632832
+            }
+          },
+          {
+            "id": 2,
+            "pc": 627180,
+            "cpsr": 964,
+            "running": true,
+            "regs": {
+              "x19": 2,
+              "x20": 22845384,
+              "x21": 101584
+            },
+            "sysregs": {
+              "CPACR_EL1": 3145728,
+              "ICC_IGRPEN0_EL1": 1,
+              "ICC_IGRPEN1_EL1": 1,
+              "ICC_PMR_EL1": 255,
+              "SCTLR_EL1": 818939904,
+              "SP_EL0": 189184,
+              "SP_EL1": 189184,
+              "VBAR_EL1": 632832
+            }
+          },
+          {
+            "id": 3,
+            "pc": 627180,
+            "cpsr": 964,
+            "running": true,
+            "regs": {
+              "x19": 3,
+              "x20": 22845384,
+              "x21": 101584
+            },
+            "sysregs": {
+              "CPACR_EL1": 3145728,
+              "ICC_IGRPEN0_EL1": 1,
+              "ICC_IGRPEN1_EL1": 1,
+              "ICC_PMR_EL1": 255,
+              "SCTLR_EL1": 818939904,
+              "SP_EL0": 217856,
+              "SP_EL1": 217856,
+              "VBAR_EL1": 632832
+            }
+          }
+        ],
+        "flash_image": {
+          "dat_origin": 700,
+          "xor": 255
+        },
+        "gic_initial": {
+          "0x0": 7
+        },
+        "gic_redistributor_initial": [
+          {
+            "core": 0,
+            "offset": 20,
+            "size": 4,
+            "value": 0
+          },
+          {
+            "core": 1,
+            "offset": 20,
+            "size": 4,
+            "value": 0
+          },
+          {
+            "core": 2,
+            "offset": 20,
+            "size": 4,
+            "value": 0
+          },
+          {
+            "core": 3,
+            "offset": 20,
+            "size": 4,
+            "value": 0
+          }
+        ],
+        "limits": [],
+        "preload": [
+          {
+            "address": 262144,
+            "dat_offset": 6554300,
+            "length": 2048,
+            "sha256": "502e6a387bccc149fe97d91faf49c0c93f9c37fbd67e4ecda4f49e66e6ee6d0d"
+          },
+          {
+            "address": 264192,
+            "dat_offset": 1180348,
+            "length": 2048,
+            "sha256": "4a62c3d10459edfd6949d69a7446217959214f0f1efe9c553b4005ee9a1ca08f"
+          },
+          {
+            "address": 74384,
+            "size": 8,
+            "value": 0
+          },
+          {
+            "address": 103068,
+            "size": 4,
+            "value": 1
+          },
+          {
+            "address": 103072,
+            "size": 4,
+            "value": 26
+          },
+          {
+            "address": 103080,
+            "size": 4,
+            "value": 257
+          },
+          {
+            "address": 103084,
+            "size": 4,
+            "value": 2906907
+          }
+        ]
+      }
+    },
+    "views": {}
+  }
+}
