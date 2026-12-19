@@ -548,6 +548,10 @@ impl Service {
         self.read_domain(|domain| domain.bus().device_costs(Some(domain.name())))
     }
 
+    pub(super) fn test_interventions(&self) -> Result<Vec<Value>, String> {
+        self.read_domain(|domain| domain.bus().test_interventions())
+    }
+
     pub(super) fn device_states(&self, kind: &str) -> Result<Vec<Value>, String> {
         self.read_domain(|domain| domain.bus().device_states(kind))
     }

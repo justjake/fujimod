@@ -104,9 +104,10 @@ impl Board {
         if track_interrupt_controllers {
             self.track_device_kind("exr2-interrupt-controller", &s.bus);
         }
+        let interventions = super::test_interventions(&s);
         Ok(serde_json::json!({
             "execution_mode":s.bus.mode().name(), "execution_policy":s.execution_policy.name(),
-            "counts_as_boot":s.bus.mode()==super::bus::Mode::Strict,
+            "counts_as_boot":super::counts_as_boot(&s, &interventions), "test_interventions":interventions,
             "timeline":s.timeline.save(), "instructions":s.instructions, "epoch_instructions":s.epoch_instructions, "power_off":s.power_off,
             "released":s.released, "waiting":s.waiting, "waiting_event":s.waiting_event,
             "events":s.events, "next_core":self.next_core.get(), "slice_left":self.slice_left.get(),

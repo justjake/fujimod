@@ -75,6 +75,7 @@ fn status_observation_matches_report_fields_without_saving_devices() {
         "execution_mode",
         "execution_policy",
         "counts_as_boot",
+        "test_interventions",
         "timeline",
         "instructions",
         "released",

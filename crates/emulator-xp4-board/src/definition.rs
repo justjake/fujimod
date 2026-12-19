@@ -373,6 +373,11 @@ pub struct Definition {
     /// The still DSP's host interface (see `crate::dsp`), when declared.
     #[serde(default)]
     pub dsp: Option<Dsp>,
+    /// The core behind the still DSP's host interface. `reference`, where
+    /// the test host supplies each job's effect, is a run option for tests:
+    /// every result reports it and the run never counts as a boot.
+    #[serde(default)]
+    pub dsp_core: crate::dsp::Core,
     /// The face detection engine with the XP4 driver's register contract, when declared.
     #[serde(default)]
     pub face_detector: Option<FaceDetector>,

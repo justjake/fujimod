@@ -108,6 +108,7 @@ pub(crate) fn build(
         jpeg_decoder,
         still_engines,
         dsp,
+        dsp_core,
         face_detector,
         filter_engine,
         kb_engine,
@@ -768,7 +769,9 @@ pub(crate) fn build(
     if let Some(wiring) = dsp {
         devices
             .get_or_insert_with(devices::Devices::empty)
-            .dsp(&wiring)?;
+            .dsp(&wiring, dsp_core)?;
+    } else if dsp_core != crate::dsp::Core::default() {
+        return Err("A DSP core selection requires a declared DSP".into());
     }
     if let Some(detector) = face_detector {
         devices
