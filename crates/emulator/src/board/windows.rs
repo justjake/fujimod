@@ -309,6 +309,9 @@ impl Board {
             epoch.set_fixed_clocks(end, budget, clocks)?;
             state.timeline.park(|_| false);
             state.parallel = Some(epoch);
+            // Every processor is parked: no early run is live without a
+            // `previous` window, and a held processor ends overlap.
+            state.spin_window_begin(&self.cpus)?;
             if let Some(events) = &state.window_events {
                 let waiters = state
                     .waiting_event
@@ -355,6 +358,12 @@ impl Board {
                 }
                 result => break result,
             }
+        };
+        // Every processor is parked: hold the processors that stopped in a
+        // spin with their budget spent, before the next window starts them.
+        let result = match result {
+            Ok(more) => self.spin_window_evaluate().map(|()| more),
+            error => error,
         };
         #[cfg(not(target_os = "emscripten"))]
         let interrupt_delivery = self.window_services.set_gic_cohort(None);
@@ -480,6 +489,8 @@ impl Board {
             || continuation::lock(&state.continuation).fired
             || state.bus.has_host_requests()
             || state.software_interrupt_work().active()
+            // A held processor's watch changes only with every vCPU parked.
+            || state.spins.any_held()
             || !self.cpus.iter().enumerate().any(|(core, cpu)| {
                 is_window_aprofile(cpu.model())
                     && cpu.features().guest_clock
@@ -533,6 +544,7 @@ impl Board {
                 && !cpu.supports_instruction_grants()
                 && state.released[core]
                 && !state.waiting[core]
+                && !state.spins.is_held(core)
             {
                 state.accounted[core] = 0;
                 runs.tokens[core] = self.start_window_processor(
@@ -633,6 +645,18 @@ impl Board {
                 .count()
                 == 1
         };
+        // Every vCPU is parked here unless early runs are live: hold the
+        // processors that stopped in a spin with their budget spent, before
+        // their peers can leave a wait and reuse its flags.
+        #[cfg(not(target_os = "emscripten"))]
+        let early_live = early
+            .as_ref()
+            .is_some_and(|runs| runs.tokens.iter().any(Option::is_some));
+        #[cfg(target_os = "emscripten")]
+        let early_live = false;
+        if !early_live {
+            self.spin_window_evaluate()?;
+        }
         let contexts: Vec<_> = self
             .cpus
             .iter()
@@ -932,6 +956,15 @@ impl Board {
                             failure = Some(error);
                         }
                         boundary_change |= state.software_interrupt_work() != bounded;
+                        // A processor that stopped with its budget spent in a
+                        // spin: park its peers now, hold it and watch its
+                        // reads before they run on.
+                        if failure.is_none()
+                            && !boundary_change
+                            && self.spin_window_candidate(&mut state, core)
+                        {
+                            boundary_change = true;
+                        }
                     }
                 }
                 if stopping
