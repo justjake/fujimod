@@ -1404,7 +1404,8 @@
       "event": 50,
       "debug_key": null,
       "target": {
-        "kind": "unclaimed"
+        "kind": "connection",
+        "connection_id": "xs10-lens-detect"
       },
       "scanner": {
         "index": 0,
@@ -1416,7 +1417,14 @@
           "upper": 0
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "xs10-lens-detect",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      }
     },
     {
       "id": "row-1",
@@ -2150,7 +2158,8 @@
       "event": 33,
       "debug_key": "FUNCTION",
       "target": {
-        "kind": "unclaimed"
+        "kind": "control",
+        "control_id": "function_button"
       },
       "scanner": {
         "index": 30,
@@ -2162,7 +2171,14 @@
           "upper": 0
         }
       },
-      "electrical": null
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-14",
+        "expected_level": false,
+        "scanner": {
+          "kind": "direct"
+        }
+      }
     },
     {
       "id": "row-31",
@@ -2793,6 +2809,28 @@
           "upper": 1
         }
       },
+      "electrical": null
+    },
+    {
+      "id": "debug-67",
+      "event": 67,
+      "debug_key": "CMD2_L",
+      "target": {
+        "kind": "control",
+        "control_id": "front_command_dial"
+      },
+      "scanner": null,
+      "electrical": null
+    },
+    {
+      "id": "debug-68",
+      "event": 68,
+      "debug_key": "CMD2_R",
+      "target": {
+        "kind": "control",
+        "control_id": "front_command_dial"
+      },
+      "scanner": null,
       "electrical": null
     }
   ],

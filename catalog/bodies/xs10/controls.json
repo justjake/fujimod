@@ -239,8 +239,17 @@
       "behavior": {
         "kind": "dial",
         "motion": {
-          "kind": "steps"
-        }
+          "kind": "steps",
+          "decrease": {
+            "kind": "debug_key",
+            "name": "CMD2_L"
+          },
+          "increase": {
+            "kind": "debug_key",
+            "name": "CMD2_R"
+          }
+        },
+        "endless": true
       }
     },
     "function_button": {
@@ -251,9 +260,16 @@
       "assignable": true,
       "pushable": true,
       "default_function": "WHITE BALANCE",
+      "connection_ids": [
+        "controls-gpio-0-14"
+      ],
       "mechanical": false,
       "behavior": {
-        "kind": "button"
+        "kind": "button",
+        "press": {
+          "kind": "debug_key",
+          "name": "FUNCTION"
+        }
       }
     },
     "function_dial": {
