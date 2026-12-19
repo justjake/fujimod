@@ -308,6 +308,11 @@ struct WiFiSection: View {
   private func settingsButton(_ pane: NetworkSettings) -> some View {
     Button(pane.buttonTitle) { Task { await shortcuts.request(pane) } }
       .contextMenu {
+        if pane == .hotspot {
+          ForEach([NetworkSettings.enable, .restart], id: \.self) { command in
+            Button(command.buttonTitle) { Task { await shortcuts.request(command) } }
+          }
+        }
         Button("Add Shortcut") { Task { await shortcuts.add(pane) } }
       }
   }

@@ -37,7 +37,17 @@ import XCTest
                            "-camera", "FUJIFILM-X70-AB12"]
     app.launch()
     let setup = app.buttons["Hotspot Setup"]
-    XCTAssertTrue(setup.waitForExistence(timeout: 12))
+    let hotspot = app.buttons["Open Personal Hotspot Settings"]
+    XCTAssertTrue(hotspot.waitForExistence(timeout: 12))
+    if !hotspot.isHittable { app.swipeUp() }
+    hotspot.press(forDuration: 1)
+    XCTAssertTrue(app.buttons["Enable Personal Hotspot"].waitForExistence(timeout: 6))
+    XCTAssertTrue(app.buttons["Restart Personal Hotspot"].exists)
+    capture("HotspotCommands")
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+    // SwiftUI materializes the Sync section below the Wi-Fi controls on scroll.
+    if !setup.exists { app.swipeUp() }
+    XCTAssertTrue(setup.waitForExistence(timeout: 6))
     if !setup.isHittable { app.swipeUp() }
     setup.tap()
     XCTAssertTrue(app.navigationBars["Hotspot Setup"].waitForExistence(timeout: 5))
