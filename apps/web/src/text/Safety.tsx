@@ -63,13 +63,15 @@ const sections: readonly TextSection[] = [
       <>
         <p>
           The Fujimod firmware is co-developed with{' '}
-          <a href="https://github.com/openfugaku/openfugaku-tools">an open source emulator framework</a> that
-          runs actual camera firmware talking to simulated hardware. This allows us to test firmware
-          changes on a computer in an automated way by feeding controlled inputs like button
-          presses, Wi-Fi signals, or SD card contents to the emulator and checking that the firmware
-          does what we expect. This is our most powerful and universal tool for catching and
-          preventing bugs, but our theoretical model of the camera hardware is not perfect. We may
-          model a hardware device incorrectly by making the wrong assumptions or deductions when
+          <a href="https://github.com/openfugaku/openfugaku-tools">
+            an open source emulator framework
+          </a>{' '}
+          that runs actual camera firmware talking to simulated hardware. This allows us to test
+          firmware changes on a computer in an automated way by feeding controlled inputs like
+          button presses, Wi-Fi signals, or SD card contents to the emulator and checking that the
+          firmware does what we expect. This is our most powerful and universal tool for catching
+          and preventing bugs, but our theoretical model of the camera hardware is not perfect. We
+          may model a hardware device incorrectly by making the wrong assumptions or deductions when
           studying the camera, or miss some kind of unknown-unknown entirely. Therefore, passing
           emulator tests can never be proof that the firmware is bug-free.
         </p>
