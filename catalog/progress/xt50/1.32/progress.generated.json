@@ -297,7 +297,7 @@
           "id": "stock/record-picture",
           "label": "Record picture",
           "stage": "stock",
-          "result": "not-run",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -306,7 +306,7 @@
           "id": "stock/record-movie",
           "label": "Record movie",
           "stage": "stock",
-          "result": "not-run",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -315,7 +315,7 @@
           "id": "stock/control-input",
           "label": "Control input",
           "stage": "stock",
-          "result": "not-run",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -342,7 +342,7 @@
           "id": "stock/focus",
           "label": "Focus",
           "stage": "stock",
-          "result": "not-run",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -351,7 +351,7 @@
           "id": "stock/lens",
           "label": "Lens",
           "stage": "stock",
-          "result": "not-run",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -360,7 +360,7 @@
           "id": "stock/film-simulations",
           "label": "Film simulations",
           "stage": "stock",
-          "result": "not-run",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -369,7 +369,7 @@
           "id": "stock/playback-picture",
           "label": "Playback picture",
           "stage": "stock",
-          "result": "not-run",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -378,7 +378,7 @@
           "id": "stock/playback-movie",
           "label": "Playback movie",
           "stage": "stock",
-          "result": "not-run",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -387,7 +387,7 @@
           "id": "stock/develop-raw",
           "label": "Develop RAW",
           "stage": "stock",
-          "result": "not-run",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -396,7 +396,7 @@
           "id": "stock/sd",
           "label": "SD",
           "stage": "stock",
-          "result": "not-run",
+          "result": "fail",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -428,12 +428,12 @@
         {
           "id": "camera-identity",
           "title": "Identified over FF80 in service mode",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "camera-read-gate",
           "title": "Debug read gate enabled in RAM",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "camera-code",
@@ -443,7 +443,7 @@
         {
           "id": "camera-bulk",
           "title": "Bulk reads at 1 MiB/s or more",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "camera-backup",
@@ -501,18 +501,18 @@
           "id": "camera-identity",
           "label": "Identified over FF80 in service mode",
           "stage": "camera-identity",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0,
+          "result": "pass",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
           "id": "camera-read-gate",
           "label": "Debug read gate enabled in RAM",
           "stage": "camera-read-gate",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0
+          "result": "pass",
+          "passed": 1,
+          "total": 1
         },
         {
           "id": "camera-code",
@@ -527,9 +527,9 @@
           "id": "camera-bulk",
           "label": "Bulk reads at 1 MiB/s or more",
           "stage": "camera-bulk",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0
+          "result": "pass",
+          "passed": 1,
+          "total": 1
         },
         {
           "id": "camera-backup",
@@ -2100,34 +2100,54 @@
   ],
   "stock": {
     "record-picture": {
-      "result": "not-run"
+      "result": "fail",
+      "passed": 0,
+      "total": 1
     },
     "record-movie": {
-      "result": "not-run"
+      "result": "fail",
+      "passed": 0,
+      "total": 1
     },
     "control-input": {
-      "result": "not-run"
+      "result": "fail",
+      "passed": 0,
+      "total": 1
     },
     "focus": {
-      "result": "not-run"
+      "result": "fail",
+      "passed": 0,
+      "total": 1
     },
     "lens": {
-      "result": "not-run"
+      "result": "fail",
+      "passed": 0,
+      "total": 1
     },
     "film-simulations": {
-      "result": "not-run"
+      "result": "fail",
+      "passed": 0,
+      "total": 1
     },
     "playback-picture": {
-      "result": "not-run"
+      "result": "fail",
+      "passed": 0,
+      "total": 1
     },
     "playback-movie": {
-      "result": "not-run"
+      "result": "fail",
+      "passed": 0,
+      "total": 1
     },
     "develop-raw": {
-      "result": "not-run"
+      "result": "fail",
+      "passed": 0,
+      "total": 1
     },
     "sd": {
-      "result": "not-run"
+      "result": "fail",
+      "passed": 0,
+      "total": 1
     },
     "control-layout": {
       "result": "not-run"
