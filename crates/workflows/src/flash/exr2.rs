@@ -338,13 +338,7 @@ pub(crate) async fn read(
         flash,
         payload,
         image,
-        target,
-        selection.controller_mode(),
-        selection.allows_uncorrectable(),
-        match selection {
-            super::Selection::Pages(spare, offsets) => Some((spare, offsets)),
-            _ => None,
-        },
+        selection,
         callbacks,
     )
     .await;
@@ -382,12 +376,16 @@ async fn execute(
     flash: &FirmwareFlash,
     p: &Payload,
     image: &[u8],
-    target: BulkRange,
-    controller_mode: u32,
-    allow_uncorrectable: bool,
-    pages: Option<(Option<&super::SpareReader>, &[u64])>,
+    selection: super::Selection<'_>,
     callbacks: &mut super::Callbacks<'_>,
 ) -> bulk::Result<Backup> {
+    let target = selection.range(flash);
+    let controller_mode = selection.controller_mode();
+    let allow_uncorrectable = selection.allows_uncorrectable();
+    let pages = match selection {
+        super::Selection::Pages(spare, offsets) => Some((spare, offsets)),
+        _ => None,
+    };
     // Stock code is read through its uncached view before publishing any callback.
     let checks: Vec<_> = p
         .checks
@@ -528,32 +526,34 @@ async fn execute(
                 buffer_bytes: capacity,
                 ..Default::default()
             };
-            let control = read_chunk(
-                reader,
-                bulk,
-                flash,
-                base,
-                BulkRange {
-                    address: flash.control.offset,
-                    size: flash.control.size,
-                },
-                &mut calls,
-                &mut uncorrectable_page_offsets,
-                &mut nand_read_stats,
-                base + u64::from(p.observer_offset - p.reader_offset),
-                lease,
-                0,
-                None,
-            )
-            .await?;
-            require(
-                uncorrectable_page_offsets.is_empty(),
-                "Control chunk has uncorrectable NAND pages",
-            )?;
-            require(
-                bulk::hex(&sha256_bytes(&control)) == p.control_sha256,
-                "Control chunk differs from update; no backup read",
-            )?;
+            if selection.requires_stock_control() {
+                let control = read_chunk(
+                    reader,
+                    bulk,
+                    flash,
+                    base,
+                    BulkRange {
+                        address: flash.control.offset,
+                        size: flash.control.size,
+                    },
+                    &mut calls,
+                    &mut uncorrectable_page_offsets,
+                    &mut nand_read_stats,
+                    base + u64::from(p.observer_offset - p.reader_offset),
+                    lease,
+                    0,
+                    None,
+                )
+                .await?;
+                require(
+                    uncorrectable_page_offsets.is_empty(),
+                    "Control chunk has uncorrectable NAND pages",
+                )?;
+                require(
+                    bulk::hex(&sha256_bytes(&control)) == p.control_sha256,
+                    "Control chunk differs from update; no backup read",
+                )?;
+            }
             if let Some((spare, offsets)) = pages {
                 let page = u64::from(
                     flash

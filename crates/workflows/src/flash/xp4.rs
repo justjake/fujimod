@@ -242,7 +242,7 @@ pub(crate) async fn read(
     (callbacks.progress)(0, target.size).map_err(BulkError::Check)?;
     bulk::check_identity(session, bulk).await?;
     let mut access = bulk::Access { session, limits };
-    execute(&mut access, flash, payload, image, target, callbacks).await
+    execute(&mut access, flash, payload, image, selection, callbacks).await
 }
 
 async fn execute(
@@ -250,9 +250,10 @@ async fn execute(
     flash: &FirmwareFlash,
     payload: &Payload,
     image: &[u8],
-    target: fujimod_catalog_bulk::BulkRange,
+    selection: super::Selection<'_>,
     callbacks: &mut super::Callbacks<'_>,
 ) -> bulk::Result<super::Backup> {
+    let target = selection.range(flash);
     check_code(access, &payload.transport.checks).await?;
     check_code(access, &payload.checks).await?;
     for check in &flash.state_checks {
@@ -282,20 +283,22 @@ async fn execute(
         let capture = async {
             slot.publish(access).await?;
             let mut calls = 0u64;
-            let control = read_chunk(
-                access,
-                flash,
-                payload,
-                flash.control.offset,
-                flash.control.size,
-                &mut calls,
-                &slot,
-            )
-            .await?;
-            require(
-                bulk::hex(&sha256_bytes(&control)) == payload.control_sha256,
-                "Control chunk differs from update; no backup read",
-            )?;
+            if selection.requires_stock_control() {
+                let control = read_chunk(
+                    access,
+                    flash,
+                    payload,
+                    flash.control.offset,
+                    flash.control.size,
+                    &mut calls,
+                    &slot,
+                )
+                .await?;
+                require(
+                    bulk::hex(&sha256_bytes(&control)) == payload.control_sha256,
+                    "Control chunk differs from update; no backup read",
+                )?;
+            }
             let mut digest = OrderedDigest::default();
             let mut done = 0;
             for (offset, size) in super::read_pieces(

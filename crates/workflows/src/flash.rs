@@ -15,7 +15,7 @@ pub use xp5::Backup;
 /// Capture buffers use the stock bulk transport's MiB-scale transfers.
 pub const CAPTURE_CHUNK_BYTES: u32 = 8 << 20;
 
-/// Stock NAND execution counts, including the control read and ECC fallback.
+/// Stock NAND execution counts, including any control read and ECC fallback.
 #[derive(Clone, Copy, Debug, Default, Serialize)]
 pub struct NandReadStats {
     pub buffer_bytes: u64,
@@ -133,8 +133,8 @@ impl MappedPayload {
         Ok(())
     }
 }
-/// Whole-device backups retain their recorded qualification sequence. File
-/// ranges borrow publication state without generating diagnostic scratch.
+/// Whole-device backups copy the flash window, including any modifications.
+/// Targeted operations additionally qualify the update-backed sample.
 #[derive(Clone, Copy)]
 pub(super) enum Selection<'a> {
     Whole,
@@ -156,6 +156,11 @@ impl Selection<'_> {
                 size: offsets.len() as u64 * spare.map_or_else(|| page_bytes(flash), |_| 16),
             },
         }
+    }
+    /// A backup preserves whatever is on the device. Targeted reads still
+    /// qualify their address mapping against the catalog before returning data.
+    fn requires_stock_control(self) -> bool {
+        !matches!(self, Self::Whole)
     }
     fn controller_mode(self) -> u32 {
         match self {
@@ -374,18 +379,7 @@ pub async fn backup(
                     source,
                 )
             })?;
-            mapped::read(
-                session,
-                bulk,
-                flash,
-                limits,
-                BulkRange {
-                    address: 0,
-                    size: flash.window.size,
-                },
-                callbacks,
-            )
-            .await
+            mapped::read(session, bulk, flash, limits, Selection::Whole, callbacks).await
         }
         Payload::XppCommand(p) => {
             xpp::read(
@@ -538,7 +532,15 @@ pub async fn read_range(
     };
     let report = match payload {
         Payload::MappedE1(_) => {
-            mapped::read(session, bulk, flash, limits, target, &mut callbacks).await?
+            mapped::read(
+                session,
+                bulk,
+                flash,
+                limits,
+                Selection::Range(target),
+                &mut callbacks,
+            )
+            .await?
         }
         Payload::XppCommand(p) => {
             xpp::read(
