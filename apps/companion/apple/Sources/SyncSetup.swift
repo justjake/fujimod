@@ -131,8 +131,6 @@ private struct HotspotAutomation: View {
         Text("2. Create an App automation for Fujimod, choose Is Opened and Run Immediately.")
         Text("3. Add a Text action containing enable, then Run Shortcut → Fujimod iPhone with that text as input.")
         Text("4. Save, then switch back to Fujimod to try it.")
-      } footer: {
-        Text("Reuse the same Fujimod iPhone shortcut for Settings, recovery and this automation.")
       }
       Section {
         if showingGuide {
