@@ -491,6 +491,59 @@ fn matching_control_reads_mapped_flash_in_registered_e1_capacity_chunks() {
 }
 
 #[test]
+fn only_the_reader_that_checks_the_guard_and_borrows_debug_access_skips_preparation() {
+    let (_, mut flash, _, _) = fixture();
+    assert!(!crate::flash::requires_service_session(&flash));
+    for transport in [
+        None,
+        Some("exr2-query-heap"),
+        Some("xpp-cmd-callback"),
+        Some("xp4-stock-query"),
+    ] {
+        flash.transport = transport.map(str::to_owned);
+        assert!(crate::flash::requires_service_session(&flash));
+    }
+}
+
+#[test]
+fn an_unarmed_reset_guard_or_other_camera_refuses_before_any_write() {
+    for other_camera in [false, true] {
+        let (bulk, flash, payload, image) = fixture();
+        let mut s = info(4, if other_camera { "X-T5" } else { "X-M5" });
+        if !other_camera {
+            s.extend(info(8, "2.06"));
+            s.extend(cfg(163, 0, false));
+        }
+        let (mut session, script) = opened(s);
+        let mut chunks = 0;
+        let error = block_on(read(
+            &mut session,
+            &bulk,
+            &flash,
+            &payload,
+            &image,
+            limits(),
+            crate::flash::Selection::Whole,
+            &mut crate::flash::Callbacks {
+                chunk: &mut |_, _| {
+                    chunks += 1;
+                    Ok(())
+                },
+                progress: &mut |_, _| Ok(()),
+            },
+        ))
+        .unwrap_err()
+        .to_string();
+        if !other_camera {
+            assert!(error.contains("Existing reset guard must be 1"), "{error}");
+        }
+        assert_eq!(chunks, 0);
+        assert_eq!(script.remaining(), 0, "nothing follows the refused check");
+        assert_eq!(session.state(), SessionState::Ready);
+    }
+}
+
+#[test]
 fn callback_unknown_completion_and_foreign_owner_withhold_cleanup() {
     use fujimod_usb::testing::Exchange as E;
     for unknown in [true, false] {

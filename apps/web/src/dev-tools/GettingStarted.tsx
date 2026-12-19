@@ -78,7 +78,10 @@ export function GettingStarted(props: {
     props.results.backup !== undefined || backupChoice(props.camera.identity?.serial) !== undefined;
   const restarted = () => props.camera.debugMode === 'on' && !props.camera.serviceMode;
 
-  /** Prepare the service session (idempotent) and run `operation` in the same session. */
+  /**
+   * Run `operation` in one session, after preparing the service session
+   * (idempotent) unless the firmware's flash backup makes its own checks.
+   */
   async function step<T>(
     kind: 'backup' | 'state',
     tool: string,
@@ -87,17 +90,21 @@ export function GettingStarted(props: {
     const firmware = firmwareId();
     const record = props.onResults;
     if (!firmware || !available()) return;
+    const label = kind === 'backup' ? 'Backing up flash' : 'Dumping memory';
     setRunning(kind);
     setFailure('');
-    setProgress('Preparing the service session');
     try {
+      const prepare = kind === 'state' || catalog.flashBackupRequiresServiceSession(firmware);
+      setProgress(prepare ? 'Preparing the service session' : label);
       return await props.model.withSession(props.camera.id, tool, async (session) => {
-        const prepared = await session.prepareServiceSession(firmware);
-        record((results) => ({
-          ...results,
-          prepared: results.prepared ?? prepared,
-        }));
-        setProgress(kind === 'backup' ? 'Backing up flash' : 'Dumping memory');
+        if (prepare) {
+          const prepared = await session.prepareServiceSession(firmware);
+          record((results) => ({
+            ...results,
+            prepared: results.prepared ?? prepared,
+          }));
+          setProgress(label);
+        }
         return operation(session, firmware);
       });
     } catch (error) {

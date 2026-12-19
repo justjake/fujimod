@@ -11,7 +11,14 @@ const selection = {
   bulk: { product: 'X-M5', internal_version: '2.06', scopes: [] },
 } as unknown as ResolvedSelection;
 const generationResults = vi.fn(() => [] as import('fujimod').FirmwareGeneration[]);
-vi.mock('fujimod', () => ({ catalog: { selections: () => [selection], generationResults } }));
+const flashBackupRequiresServiceSession = vi.fn((_firmware: string) => true);
+vi.mock('fujimod', () => ({
+  catalog: {
+    selections: () => [selection],
+    generationResults,
+    flashBackupRequiresServiceSession,
+  },
+}));
 const { GettingStarted } = await import('./GettingStarted');
 
 let cleanup: (() => void) | undefined;
@@ -21,6 +28,8 @@ afterEach(() => {
   localStorage.clear();
   generationResults.mockReset();
   generationResults.mockReturnValue([]);
+  flashBackupRequiresServiceSession.mockReset();
+  flashBackupRequiresServiceSession.mockReturnValue(true);
 });
 const button = (host: HTMLElement, name: string) =>
   [...host.querySelectorAll('button')].find((node) => node.textContent?.trim() === name);
@@ -108,6 +117,54 @@ test('the flash backup prepares the session, assembles chunks by offset and adds
   ]);
   expect(p.files[0]!.meta).toMatchObject({ firmware: 'xm5-130', flash: { size: 8 } });
   expect(button(p.host, 'Enable debug mode')!.disabled).toBe(false);
+});
+
+test('a flash backup whose reader makes its own checks runs without preparing a service session', async () => {
+  flashBackupRequiresServiceSession.mockReturnValue(false);
+  const statuses: string[] = [];
+  const prepareServiceSession = vi.fn(async () => prepared);
+  const p = mount({
+    prepareServiceSession,
+    async backupFlash(_firmware, chunk) {
+      flush();
+      statuses.push(p.host.querySelector('[role="status"]')?.textContent ?? '');
+      chunk({ offset: 0, data: new Uint8Array([1, 2, 3, 4]) });
+      return { device: { kind: 'serial-nor' }, size: 4, sha256: 'ab' };
+    },
+    async dumpState() {},
+  });
+  button(p.host, 'Back up flash')!.click();
+  await vi.waitFor(() => expect(p.results().backup).toBeTruthy());
+  expect(flashBackupRequiresServiceSession).toHaveBeenCalledExactlyOnceWith('xm5-130');
+  expect(prepareServiceSession).not.toHaveBeenCalled();
+  expect(statuses).toEqual(['Backing up flash']);
+  expect(p.results().prepared).toBeUndefined();
+  expect(p.files.map((file) => file.name)).toEqual(['flash.bin']);
+  // The memory dump has no such reader: it still prepares the session.
+  button(p.host, 'Dump memory')!.click();
+  await vi.waitFor(() => expect(p.results().state).toBeTruthy());
+  expect(prepareServiceSession).toHaveBeenCalledExactlyOnceWith('xm5-130');
+  expect(flashBackupRequiresServiceSession).toHaveBeenCalledTimes(1);
+});
+
+test('a refusal from a self-checking flash reader is shown and unlocks nothing', async () => {
+  flashBackupRequiresServiceSession.mockReturnValue(false);
+  const prepareServiceSession = vi.fn(async () => prepared);
+  const p = mount({
+    prepareServiceSession,
+    backupFlash: async () => {
+      throw Error('Existing reset guard must be 1');
+    },
+  });
+  button(p.host, 'Back up flash')!.click();
+  await vi.waitFor(() => {
+    flush();
+    expect(p.host.textContent).toContain('Existing reset guard must be 1');
+  });
+  expect(prepareServiceSession).not.toHaveBeenCalled();
+  expect(p.results().backup).toBeUndefined();
+  expect(p.files).toEqual([]);
+  expect(button(p.host, 'Enable debug mode')!.disabled).toBe(true);
 });
 
 test('a flash backup with a gap is refused and unlocks nothing', async () => {
