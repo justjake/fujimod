@@ -142,10 +142,21 @@
   "scopes": [
     {
       "name": "quick",
-      "basis": "Initialized firmware section containing the checked bulk probes; other RAM extents are not established.",
+      "basis": "Mapped update ranges in the RAM window, from the lowest rounded down to 1 MiB through the end of the window. The located transfer state lies above the window and is outside this scope.",
       "ranges": [
         {
           "name": "firmware",
+          "address": 46321664,
+          "size": 22417408
+        }
+      ]
+    },
+    {
+      "name": "full",
+      "basis": "The recorded RAM capture window that holds the checked bulk probes. The other recorded windows are outside this profile.",
+      "ranges": [
+        {
+          "name": "ram",
           "address": 46321664,
           "size": 22417408
         }

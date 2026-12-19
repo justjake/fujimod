@@ -53,7 +53,7 @@
         {
           "id": "restart-facts",
           "title": "USB restart request located",
-          "result": "pass"
+          "result": "stale"
         },
         {
           "id": "card-files",
@@ -158,7 +158,7 @@
           "id": "restart-facts",
           "label": "USB restart request located",
           "stage": "restart-facts",
-          "result": "pass",
+          "result": "stale",
           "passed": 1,
           "total": 1,
           "milestone": true
@@ -297,7 +297,7 @@
           "id": "stock/record-picture",
           "label": "Record picture",
           "stage": "stock",
-          "result": "fail",
+          "result": "stale",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -306,7 +306,7 @@
           "id": "stock/record-movie",
           "label": "Record movie",
           "stage": "stock",
-          "result": "fail",
+          "result": "stale",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -315,7 +315,7 @@
           "id": "stock/control-input",
           "label": "Control input",
           "stage": "stock",
-          "result": "fail",
+          "result": "stale",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -342,7 +342,7 @@
           "id": "stock/focus",
           "label": "Focus",
           "stage": "stock",
-          "result": "fail",
+          "result": "stale",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -351,7 +351,7 @@
           "id": "stock/lens",
           "label": "Lens",
           "stage": "stock",
-          "result": "fail",
+          "result": "stale",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -360,7 +360,7 @@
           "id": "stock/film-simulations",
           "label": "Film simulations",
           "stage": "stock",
-          "result": "fail",
+          "result": "stale",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -369,7 +369,7 @@
           "id": "stock/playback-picture",
           "label": "Playback picture",
           "stage": "stock",
-          "result": "fail",
+          "result": "stale",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -378,7 +378,7 @@
           "id": "stock/playback-movie",
           "label": "Playback movie",
           "stage": "stock",
-          "result": "fail",
+          "result": "stale",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -387,7 +387,7 @@
           "id": "stock/develop-raw",
           "label": "Develop RAW",
           "stage": "stock",
-          "result": "fail",
+          "result": "stale",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -396,7 +396,7 @@
           "id": "stock/sd",
           "label": "SD",
           "stage": "stock",
-          "result": "fail",
+          "result": "stale",
           "passed": 0,
           "total": 1,
           "milestone": true
@@ -438,7 +438,7 @@
         {
           "id": "camera-code",
           "title": "Uploaded code runs in RAM and is cleaned up",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "camera-bulk",
@@ -448,12 +448,12 @@
         {
           "id": "camera-backup",
           "title": "Internal flash backed up",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "camera-snapshot",
           "title": "Camera state dumped (RAM at least)",
-          "result": "not-run"
+          "result": "pass"
         },
         {
           "id": "camera-fast-memory",
@@ -518,9 +518,9 @@
           "id": "camera-code",
           "label": "Uploaded code runs in RAM and is cleaned up",
           "stage": "camera-code",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0,
+          "result": "pass",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
@@ -535,18 +535,18 @@
           "id": "camera-backup",
           "label": "Internal flash backed up",
           "stage": "camera-backup",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0,
+          "result": "pass",
+          "passed": 1,
+          "total": 1,
           "milestone": true
         },
         {
           "id": "camera-snapshot",
           "label": "Camera state dumped (RAM at least)",
           "stage": "camera-snapshot",
-          "result": "not-run",
-          "passed": 0,
-          "total": 0
+          "result": "pass",
+          "passed": 1,
+          "total": 1
         },
         {
           "id": "camera-fast-memory",
@@ -2100,52 +2100,52 @@
   ],
   "stock": {
     "record-picture": {
-      "result": "fail",
+      "result": "stale",
       "passed": 0,
       "total": 1
     },
     "record-movie": {
-      "result": "fail",
+      "result": "stale",
       "passed": 0,
       "total": 1
     },
     "control-input": {
-      "result": "fail",
+      "result": "stale",
       "passed": 0,
       "total": 1
     },
     "focus": {
-      "result": "fail",
+      "result": "stale",
       "passed": 0,
       "total": 1
     },
     "lens": {
-      "result": "fail",
+      "result": "stale",
       "passed": 0,
       "total": 1
     },
     "film-simulations": {
-      "result": "fail",
+      "result": "stale",
       "passed": 0,
       "total": 1
     },
     "playback-picture": {
-      "result": "fail",
+      "result": "stale",
       "passed": 0,
       "total": 1
     },
     "playback-movie": {
-      "result": "fail",
+      "result": "stale",
       "passed": 0,
       "total": 1
     },
     "develop-raw": {
-      "result": "fail",
+      "result": "stale",
       "passed": 0,
       "total": 1
     },
     "sd": {
-      "result": "fail",
+      "result": "stale",
       "passed": 0,
       "total": 1
     },
