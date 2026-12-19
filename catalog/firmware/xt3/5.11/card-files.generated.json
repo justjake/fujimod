@@ -242,6 +242,7 @@
     "drive_map": 25229076,
     "ui_address": 25985544,
     "normal_ui": 3,
+    "ui_mode_bytes": 1,
     "open": 13840092,
     "read": 18032124,
     "write": 18032208,
@@ -255,9 +256,9 @@
     "directory_next_code": 4966,
     "receiver_cell": 14189786,
     "directory_context_bytes": 120,
-    "directory_attribute_offset": 59,
-    "directory_size_offset": 80,
-    "directory_size_bytes": 8,
+    "directory_attribute_offset": 48,
+    "directory_size_offset": 52,
+    "directory_size_bytes": 4,
     "chunk_bytes": 65536,
     "end_of_directory_status": 6
   }
