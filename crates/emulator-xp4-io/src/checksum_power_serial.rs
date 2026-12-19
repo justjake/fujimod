@@ -1041,6 +1041,7 @@ mod tests {
             retained_commit_group: None,
             stage_readback: false,
             idempotent_retained_commit: false,
+            kept: None,
         };
         assert!(
             ChecksumPowerSerial::new(
@@ -1090,6 +1091,7 @@ mod tests {
             retained_commit_group: None,
             stage_readback: true,
             idempotent_retained_commit: true,
+            kept: None,
         };
         let mut peer = ChecksumPowerSerial::new(
             pins,
