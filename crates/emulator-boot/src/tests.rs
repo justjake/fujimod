@@ -1520,6 +1520,15 @@ fn xe2_declares_the_xe2s_x_mount_lens() {
 }
 
 #[test]
+fn xt1_declares_the_xe2s_x_mount_lens() {
+    // Stock X-T1 5.52 switches on the same two supplies, reads the same ready and contact pads
+    // and moves the same SPI2 pads to their serial function as the X-E2S when a lens is fitted.
+    let xt1 = prepare("xt1-552", &[]).unwrap();
+    let xe2s = prepare("xe2s-111", &[]).unwrap();
+    assert_eq!(model(&xt1, "lens"), model(&xe2s, "lens"));
+}
+
+#[test]
 fn xe2_bodies_leave_the_lens_frame_sync_line_out_of_lens_power() {
     // Port 2 pin 12 is the lens frame-sync strobe: a timer callback drives it low and high again
     // on consecutive writes, and the body talks to the lens about 150 us later without waiting

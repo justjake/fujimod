@@ -806,6 +806,10 @@
       "location": "top",
       "manual_page": 25,
       "short_name": "SHUTTER",
+      "connection_ids": [
+        "controls-gpio-0-2",
+        "controls-gpio-0-3"
+      ],
       "assignable": false,
       "pushable": true,
       "default_function": "Half-press to focus and lock focus and exposure; press the rest of the way down to take a picture.",

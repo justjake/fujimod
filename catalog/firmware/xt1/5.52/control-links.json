@@ -1,0 +1,38 @@
+{
+  "$schema": "https://fujimod.com/schemas/control-links.schema.json",
+  "schema": 1,
+  "id": "xt1-552-control-links",
+  "firmware_id": "xt1-552",
+  "inputs": [
+    {
+      "id": "row-2",
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-2",
+        "expected_level": false,
+        "scanner": {
+          "kind": "combined",
+          "source": 2,
+          "lower": 1,
+          "upper": 32
+        }
+      },
+      "basis": "A kind_4 scanner row on source 2 reads the combined contact on GPIO 0-2, with the same witness (physical key 7, bounds 1 and 32) as the X-E2, X-E2S and X-T10, whose generated control IDs place S1 there; the body declares the pin active low. In emulation, holding GPIO 0-2 low on stock 5.52 with a lens fitted starts the half-press FE80 luma pass."
+    },
+    {
+      "id": "row-3",
+      "electrical": {
+        "kind": "gpio",
+        "connection_id": "controls-gpio-0-3",
+        "expected_level": false,
+        "scanner": {
+          "kind": "combined",
+          "source": 3,
+          "lower": 1,
+          "upper": 34
+        }
+      },
+      "basis": "A kind_4 scanner row on source 3 reads the combined contact on GPIO 0-3, with the same witness (physical key 8, bounds 1 and 34) as the X-E2, X-E2S and X-T10, whose generated control IDs place S2 there; the body declares the pin active low. In emulation, holding GPIO 0-3 low after S1 on stock 5.52 writes DCIM/100_FUJI/DSCF0001.JPG."
+    }
+  ]
+}

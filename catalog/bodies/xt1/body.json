@@ -894,6 +894,28 @@
               "loader"
             ],
             "dependencies": [],
+            "name": "phase_detection",
+            "windows": [
+              {
+                "base": 4294066176,
+                "size": 208
+              },
+              {
+                "base": 4294070276,
+                "size": 164
+              }
+            ],
+            "model": {
+              "kind": "phase-detection",
+              "routes": "imaging_routes"
+            }
+          },
+          {
+            "boot_entries": [
+              "rom",
+              "loader"
+            ],
+            "dependencies": [],
             "name": "live_frames",
             "windows": [],
             "model": {
@@ -1017,18 +1039,6 @@
               {
                 "base": 4294459392,
                 "size": 32
-              },
-              {
-                "base": 4294205568,
-                "size": 16
-              },
-              {
-                "base": 4293927040,
-                "size": 64
-              },
-              {
-                "base": 4294542592,
-                "size": 8
               }
             ],
             "model": {
@@ -1170,117 +1180,129 @@
               "loader"
             ],
             "dependencies": [
-              "peripheral_8_pulseoutputs",
-              "serial_gpio"
+              "serial_gpio",
+              "irq0"
             ],
-            "name": "peripheral_10_spi2serial",
+            "name": "lens",
             "windows": [
               {
+                "base": 4293927040,
+                "size": 64
+              },
+              {
+                "base": 4293927104,
+                "size": 64
+              },
+              {
+                "base": 4294205568,
+                "size": 16
+              },
+              {
                 "base": 4294459520,
-                "size": 32
+                "size": 36
+              },
+              {
+                "base": 4294542592,
+                "size": 8
               }
             ],
             "model": {
-              "kind": "spi-controller",
-              "routes": [
-                {
-                  "endpoint": {
-                    "kind": "lens-unit",
-                    "completion": [
-                      {
-                        "Core": {
-                          "core": 0,
-                          "line": 14
-                        }
-                      },
-                      {
-                        "Core": {
-                          "core": 0,
-                          "line": 12
-                        }
-                      }
-                    ],
-                    "gpio": "serial_gpio",
-                    "options": {
-                      "motors": [
-                        {
-                          "counters": [
-                            {
-                              "channel": 4,
-                              "divider": 1
-                            },
-                            {
-                              "channel": 0,
-                              "divider": 4
-                            }
-                          ],
-                          "home": {
-                            "pin": {
-                              "pin": 0,
-                              "port": 0
-                            },
-                            "side": "above",
-                            "threshold": 8
-                          },
-                          "initial_position": 0,
-                          "settle_ticks": 4000,
-                          "ticks_per_step": 1000,
-                          "travel_limits": [
-                            -32767,
-                            32767
-                          ]
-                        },
-                        {
-                          "counters": [],
-                          "initial_position": 0,
-                          "settle_ticks": 4000,
-                          "ticks_per_step": 1000,
-                          "travel_limits": [
-                            -32767,
-                            32767
-                          ]
-                        }
-                      ],
-                      "protocol": {
-                        "kind": "banked",
-                        "clock": [
-                          {
-                            "kind": "fixed"
-                          },
-                          {
-                            "kind": "fixed"
-                          }
-                        ],
-                        "positive_direction_high": false,
-                        "stop_response": "settled"
-                      }
-                    },
-                    "pulses": "peripheral_8_pulseoutputs"
-                  },
-                  "gpio": "serial_gpio",
-                  "options": {
-                    "base": 4294459520,
-                    "queue": "single",
-                    "selection": [
-                      {
-                        "high": false,
-                        "pin": {
-                          "pin": 9,
-                          "port": 13
-                        }
-                      }
-                    ],
-                    "transfer_ticks": 4,
-                    "transports": [
-                      {
-                        "bits": 16,
-                        "configuration": 4,
-                        "control": 224,
-                        "receive": false
-                      }
-                    ]
-                  }
+              "kind": "x-mount-lens",
+              "transport": {
+                "serial_base": 4294459520,
+                "dma_base": 4293926912,
+                "routing_base": 4294542592,
+                "channels": [
+                  2,
+                  3
+                ],
+                "transmit_request": 9,
+                "receive_request": 8,
+                "frame_ticks": 64,
+                "irq_targets": [
+                  [
+                    2,
+                    0,
+                    93
+                  ],
+                  [
+                    3,
+                    0,
+                    94
+                  ]
+                ],
+                "uart": {
+                  "base": 4294205568,
+                  "transmit_request": 18,
+                  "byte_ticks": 4
                 }
+              },
+              "pins": {
+                "supplies": [
+                  {
+                    "pin": {
+                      "pin": 14,
+                      "port": 2
+                    },
+                    "mux": 0
+                  },
+                  {
+                    "pin": {
+                      "pin": 15,
+                      "port": 2
+                    },
+                    "mux": 0
+                  }
+                ],
+                "ready": {
+                  "pin": {
+                    "pin": 7,
+                    "port": 0
+                  },
+                  "mux": 1
+                },
+                "ready_line": 15,
+                "clock": {
+                  "pin": {
+                    "pin": 8,
+                    "port": 13
+                  },
+                  "mux": 1
+                },
+                "transmit": {
+                  "pin": {
+                    "pin": 2,
+                    "port": 13
+                  },
+                  "mux": 1
+                },
+                "receive": {
+                  "pin": {
+                    "pin": 5,
+                    "port": 13
+                  },
+                  "mux": 1
+                },
+                "contacts": [
+                  {
+                    "pin": {
+                      "pin": 8,
+                      "port": 13
+                    },
+                    "high": true
+                  },
+                  {
+                    "pin": {
+                      "pin": 5,
+                      "port": 13
+                    },
+                    "high": true
+                  }
+                ]
+              },
+              "gpio": "serial_gpio",
+              "controllers": [
+                "irq0"
               ]
             }
           },
@@ -2526,6 +2548,12 @@
           "initial_phase": 0,
           "capture_channel": null,
           "counts_per_tick": 2
+        },
+        "phase_detection": {
+          "kind": "phase-detection",
+          "arithmetic": "aperture_sad",
+          "data_ticks": 1800,
+          "stop_ticks": 2
         },
         "power_peripherals": {
           "kind": "power",
