@@ -17,6 +17,10 @@ pub struct ActivityScreen {
     pub remaining_seconds: Option<u32>,
     pub last_contact_ms: Option<i64>,
     pub stale_at_ms: Option<i64>,
+    /// Camera-requested next contact, without grace.
+    pub expect_at_ms: Option<i64>,
+    /// Next contact plus the receiver's 60-second grace period.
+    pub alert_at_ms: Option<i64>,
     pub switched_to_wifi: bool,
     pub announced: bool,
     /// Consume the following hints once per revision, even across repeated views.
@@ -77,10 +81,16 @@ fn due(last: Option<i64>, now: i64) -> bool {
 }
 
 impl Activity {
-    /// Reset before feeding a stopped receiver's empty snapshot to render.
+    /// Reset transfer presentation while retaining the last camera contact.
     pub fn reset(&mut self) {
         let revision = self.screen.revision.wrapping_add(1);
+        let contact = self.content.contact;
+        let expect_at_ms = self.screen.expect_at_ms;
+        let alert_at_ms = self.screen.alert_at_ms;
         *self = Self::default();
+        self.content.contact = contact;
+        self.screen.expect_at_ms = expect_at_ms;
+        self.screen.alert_at_ms = alert_at_ms;
         self.screen.revision = revision;
     }
 
@@ -133,6 +143,18 @@ impl Activity {
     pub fn render(&mut self, delivery: &DeliveryScreen, now_ms: i64) {
         self.clear_hints();
         let prior = self.content;
+        let contact = delivery
+            .last_contact_ms
+            .and_then(|ms| i64::try_from(ms).ok());
+        if self.screen.expect_at_ms != delivery.expect_at_ms
+            || self.screen.alert_at_ms != delivery.alert_at_ms
+            || (contact.is_some() && self.content.contact != contact)
+        {
+            self.screen.expect_at_ms = delivery.expect_at_ms;
+            self.screen.alert_at_ms = delivery.alert_at_ms;
+            self.screen.revision = self.screen.revision.wrapping_add(1);
+            self.screen.publish = delivery.current.is_none();
+        }
         let next = match &delivery.current {
             Some(photo) => {
                 let contact = delivery
@@ -153,15 +175,19 @@ impl Activity {
                     switched: prior.switched && contact == prior.contact,
                 }
             }
-            None if prior.depth == 0 => return,
+            None if prior.depth == 0 => {
+                self.content.contact = contact.or(prior.contact);
+                return;
+            }
             None if delivery.issue.is_some() => Content {
                 phase: Phase::Waiting,
+                contact: contact.or(prior.contact),
                 ..prior
             },
             None => Content {
                 phase: Phase::Complete,
                 completed: prior.completed.saturating_add(prior.depth),
-                contact: prior.contact,
+                contact: contact.or(prior.contact),
                 ..Default::default()
             },
         };
@@ -245,6 +271,35 @@ mod tests {
             last_contact_ms: Some(100_000),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn idle_contact_projects_deadlines_without_a_photo_or_disconnect_clear() {
+        let mut a = Activity::default();
+        let mut d = DeliveryScreen {
+            last_contact_ms: Some(1000),
+            expect_at_ms: Some(11_000),
+            alert_at_ms: Some(71_000),
+            ..Default::default()
+        };
+        a.render(&d, 1000);
+        assert_eq!(a.view().last_contact_ms, Some(1000));
+        assert_eq!(a.view().expect_at_ms, Some(11_000));
+        assert_eq!(a.view().alert_at_ms, Some(71_000));
+        assert!(a.view().publish);
+        let revision = a.view().revision;
+        d.issue = Some("Disconnected".into());
+        a.render(&d, 12_000);
+        assert_eq!(a.view().expect_at_ms, Some(11_000));
+        assert_eq!(a.view().revision, revision);
+        d.last_contact_ms = Some(13_000);
+        d.expect_at_ms = None;
+        d.alert_at_ms = None;
+        a.render(&d, 13_000);
+        assert!(a.view().publish);
+        assert_eq!(a.view().last_contact_ms, Some(13_000));
+        assert_eq!(a.view().expect_at_ms, None);
+        assert_eq!(a.view().alert_at_ms, None);
     }
 
     #[test]

@@ -63,7 +63,15 @@ impl Session {
         if tagged(record) {
             self.send_control(stream, record, body)
         } else {
-            self.write_frame(stream, record, body, false)
+            self.write_frame(
+                stream,
+                record,
+                Frame {
+                    body,
+                    ..Default::default()
+                },
+                false,
+            )
         }
     }
 
@@ -73,17 +81,29 @@ impl Session {
         record: u32,
         body: Option<Body>,
     ) -> Result<()> {
-        self.write_frame(stream, record, body, true)
+        self.write_frame(
+            stream,
+            record,
+            Frame {
+                body,
+                ..Default::default()
+            },
+            true,
+        )
+    }
+
+    #[cfg(test)]
+    pub fn send_contact(&self, stream: &mut impl Write, record: u32, frame: Frame) -> Result<()> {
+        self.write_frame(stream, record, frame, true)
     }
 
     fn write_frame(
         &self,
         stream: &mut impl Write,
         record: u32,
-        body: Option<Body>,
+        frame: Frame,
         signed: bool,
     ) -> Result<()> {
-        let frame = Frame { body };
         let size = frame.encoded_len();
         if size > MAX_FRAME {
             return Err(WireError::Oversized.into());

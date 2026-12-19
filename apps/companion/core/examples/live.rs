@@ -63,6 +63,7 @@ fn main() -> Result<()> {
                 depth: Some(depth),
                 ..Default::default()
             })),
+            ..Default::default()
         },
         &mut hello,
     )?;
