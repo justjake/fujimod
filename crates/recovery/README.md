@@ -524,7 +524,7 @@ system.
 
 `sd-boot-v2 FIRMWARE NEW_DIRECTORY` writes `marble_init.bin` for a start that runs the firmware
 already installed in the camera and patches it in RAM. It reads no update file: `marble_init.bin`
-holds no firmware bytes, and nothing writes internal flash. `FUJIMOD.BIN` carries the stock value of
+holds no firmware bytes, and nothing writes internal flash. Stage 3 carries the stock value of
 each word it changes (4 bytes each) and no other firmware data. A header flag makes the stub show its
 result on the status lamp: three orange blinks when the words are applied, three red blinks when
 they are refused. It takes the body's XP5 setup facts from the
@@ -533,9 +533,14 @@ stock words and CRC-32 values), and refuses a firmware without both.
 
 Offset zero branches to the loader, which sits above the stock stack and below the boot workspace.
 The loader copies the installed header and setup from serial NOR, checks them, runs them, reads
-`FUJIMOD.BIN` from the SD card and redirects the reset stage's section 4 load to a stub that applies
-checked word edits. A different installed firmware, a missing or damaged `FUJIMOD.BIN` or any
-unexpected word leaves a stock start. The command does not write `FUJIMOD.BIN`.
+stage 3 from the SD card and redirects the reset stage's section 4 load to a stub that applies
+checked word edits. It takes stage 3 from the release store on a FAT32 or exFAT SD card: of the
+slot manifests `FUJIMOD/SYSTEM/<folder>/A.JSN` and `B.JSN` for the installed firmware, the higher
+generation names `/boot/fujimod.bin` by SHA-256, and the loader reads that file from
+`FUJIMOD/SYSTEM/STORE` and checks its digest. If that slot's file is missing, short or differs from
+its digest, it tries the other slot. It opens files for reading only, so it keeps no attempt count.
+A different installed firmware, no usable stage 3 or any unexpected word leaves a stock start. The
+command writes neither the manifests nor stage 3.
 
 The compiled loader is `assets/sd-boot-v2-xp5-loader.generated.bin`; its `.json` companion gives the
 offsets the packager binds. This startup has not run on a camera.
